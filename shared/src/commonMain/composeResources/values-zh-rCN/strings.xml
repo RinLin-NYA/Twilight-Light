@@ -1,0 +1,19 @@
+<resources>
+    <string name="app_name">Twilight Light</string>
+    <string name="app_tagline">Nightcord 跨平台原生客户端</string>
+    <string name="nav_direct_messages">私信与好友</string>
+    <string name="nav_official_rooms">官方房间</string>
+    <string name="nav_managed_rooms">托管房间</string>
+    <string name="nav_add_server">添加服务器</string>
+    <string name="status_guest_mode">访客模式</string>
+    <string name="status_foundation_ready">M0 工程底座已就绪</string>
+    <string name="theme_section_title">主题外观</string>
+    <string name="theme_twilight_dark">暮光暗色</string>
+    <string name="theme_discord_dark">Discord 经典暗色</string>
+    <string name="theme_light">浅色</string>
+    <string name="theme_monet_dynamic">Monet 动态取色</string>
+    <string name="server_label">当前服务器</string>
+    <string name="platform_label">运行平台</string>
+    <string name="isolation_label">本地存储隔离</string>
+    <string name="isolation_value">按服务器与账号独立 SQLite 分库</string>
+</resources>

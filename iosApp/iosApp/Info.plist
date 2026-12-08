@@ -4,5 +4,18 @@
 <dict>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
+	<key>CFBundleDisplayName</key>
+	<string>Twilight Light</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>moe.asahinahotaru.twilight.light.oauth</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>moe.asahinahotaru.twilight.light</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>

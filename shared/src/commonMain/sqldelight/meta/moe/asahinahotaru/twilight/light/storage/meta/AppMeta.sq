@@ -1,0 +1,74 @@
+CREATE TABLE server_profile (
+    id TEXT NOT NULL PRIMARY KEY,
+    name TEXT NOT NULL,
+    chat_base_url TEXT NOT NULL,
+    origin TEXT NOT NULL,
+    auth_issuer TEXT,
+    oauth_client_id TEXT,
+    storage_base_url TEXT,
+    media_base_url TEXT,
+    nako_base_url TEXT,
+    sticker_base_url TEXT,
+    is_official INTEGER NOT NULL DEFAULT 0,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at_ms INTEGER NOT NULL
+);
+
+CREATE TABLE account_slot (
+    server_id TEXT NOT NULL,
+    account_key TEXT NOT NULL,
+    account_type TEXT NOT NULL,
+    display_name TEXT NOT NULL,
+    avatar_url TEXT,
+    db_file_name TEXT NOT NULL,
+    last_used_at_ms INTEGER NOT NULL,
+    PRIMARY KEY (server_id, account_key),
+    FOREIGN KEY (server_id) REFERENCES server_profile(id) ON DELETE CASCADE
+);
+
+CREATE TABLE app_setting (
+    key TEXT NOT NULL PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+selectAllServers:
+SELECT * FROM server_profile ORDER BY sort_order ASC, created_at_ms ASC;
+
+selectServerById:
+SELECT * FROM server_profile WHERE id = ?;
+
+upsertServer:
+INSERT OR REPLACE INTO server_profile(
+    id, name, chat_base_url, origin, auth_issuer, oauth_client_id,
+    storage_base_url, media_base_url, nako_base_url, sticker_base_url,
+    is_official, sort_order, created_at_ms
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+deleteServerById:
+DELETE FROM server_profile WHERE id = ?;
+
+selectAccountsForServer:
+SELECT * FROM account_slot WHERE server_id = ? ORDER BY last_used_at_ms DESC;
+
+selectAllAccounts:
+SELECT * FROM account_slot ORDER BY last_used_at_ms DESC;
+
+selectAccountSlot:
+SELECT * FROM account_slot WHERE server_id = ? AND account_key = ?;
+
+upsertAccountSlot:
+INSERT OR REPLACE INTO account_slot(
+    server_id, account_key, account_type, display_name, avatar_url, db_file_name, last_used_at_ms
+) VALUES (?, ?, ?, ?, ?, ?, ?);
+
+deleteAccountSlot:
+DELETE FROM account_slot WHERE server_id = ? AND account_key = ?;
+
+selectSetting:
+SELECT value FROM app_setting WHERE key = ?;
+
+upsertSetting:
+INSERT OR REPLACE INTO app_setting(key, value) VALUES (?, ?);
+
+deleteSetting:
+DELETE FROM app_setting WHERE key = ?;

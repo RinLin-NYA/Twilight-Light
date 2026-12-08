@@ -1,0 +1,107 @@
+CREATE TABLE cached_room (
+    room_id TEXT NOT NULL PRIMARY KEY,
+    room_kind TEXT NOT NULL,
+    display_name TEXT NOT NULL,
+    description TEXT,
+    visibility_policy TEXT,
+    last_message_id TEXT,
+    last_activity_at_ms INTEGER NOT NULL DEFAULT 0,
+    unread_count INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE cached_message (
+    message_id TEXT NOT NULL PRIMARY KEY,
+    channel_kind TEXT NOT NULL,
+    channel_id TEXT NOT NULL,
+    client_message_id TEXT,
+    sender_id TEXT,
+    sender_name TEXT NOT NULL,
+    sender_avatar_url TEXT,
+    content TEXT NOT NULL,
+    attachments_json TEXT,
+    created_at_ms INTEGER NOT NULL,
+    delivery_state TEXT NOT NULL DEFAULT 'SENT',
+    raw_json TEXT
+);
+
+CREATE INDEX idx_cached_message_channel_time
+    ON cached_message(channel_kind, channel_id, created_at_ms DESC);
+
+CREATE INDEX idx_cached_message_client_id
+    ON cached_message(client_message_id);
+
+CREATE TABLE cached_dm_conversation (
+    conversation_id TEXT NOT NULL PRIMARY KEY,
+    peer_account_id TEXT NOT NULL,
+    peer_display_name TEXT NOT NULL,
+    peer_avatar_url TEXT,
+    state TEXT NOT NULL,
+    revision INTEGER NOT NULL DEFAULT 0,
+    last_message_preview TEXT,
+    last_activity_at_ms INTEGER NOT NULL DEFAULT 0,
+    unread_count INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE draft_entry (
+    channel_kind TEXT NOT NULL,
+    channel_id TEXT NOT NULL,
+    content TEXT NOT NULL,
+    updated_at_ms INTEGER NOT NULL,
+    PRIMARY KEY (channel_kind, channel_id)
+);
+
+selectAllRooms:
+SELECT * FROM cached_room ORDER BY last_activity_at_ms DESC, room_id ASC;
+
+upsertRoom:
+INSERT OR REPLACE INTO cached_room(
+    room_id, room_kind, display_name, description, visibility_policy,
+    last_message_id, last_activity_at_ms, unread_count
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+
+deleteRoomById:
+DELETE FROM cached_room WHERE room_id = ?;
+
+selectMessagesByChannel:
+SELECT * FROM cached_message
+WHERE channel_kind = ? AND channel_id = ?
+ORDER BY created_at_ms DESC
+LIMIT ?;
+
+selectMessagesBefore:
+SELECT * FROM cached_message
+WHERE channel_kind = ? AND channel_id = ? AND created_at_ms < ?
+ORDER BY created_at_ms DESC
+LIMIT ?;
+
+selectMessageByClientId:
+SELECT * FROM cached_message WHERE client_message_id = ?;
+
+upsertMessage:
+INSERT OR REPLACE INTO cached_message(
+    message_id, channel_kind, channel_id, client_message_id,
+    sender_id, sender_name, sender_avatar_url, content,
+    attachments_json, created_at_ms, delivery_state, raw_json
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+deleteMessageById:
+DELETE FROM cached_message WHERE message_id = ?;
+
+selectAllDmConversations:
+SELECT * FROM cached_dm_conversation ORDER BY last_activity_at_ms DESC;
+
+upsertDmConversation:
+INSERT OR REPLACE INTO cached_dm_conversation(
+    conversation_id, peer_account_id, peer_display_name, peer_avatar_url,
+    state, revision, last_message_preview, last_activity_at_ms, unread_count
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+selectDraft:
+SELECT content FROM draft_entry WHERE channel_kind = ? AND channel_id = ?;
+
+upsertDraft:
+INSERT OR REPLACE INTO draft_entry(channel_kind, channel_id, content, updated_at_ms)
+VALUES (?, ?, ?, ?);
+
+deleteDraft:
+DELETE FROM draft_entry WHERE channel_kind = ? AND channel_id = ?;

@@ -1,0 +1,19 @@
+<resources>
+    <string name="app_name">Twilight Light</string>
+    <string name="app_tagline">Cross-platform client for Nightcord</string>
+    <string name="nav_direct_messages">Direct Messages</string>
+    <string name="nav_official_rooms">Official Rooms</string>
+    <string name="nav_managed_rooms">Managed Rooms</string>
+    <string name="nav_add_server">Add Server</string>
+    <string name="status_guest_mode">Guest</string>
+    <string name="status_foundation_ready">M0 Foundation Ready</string>
+    <string name="theme_section_title">Appearance</string>
+    <string name="theme_twilight_dark">Twilight Dark</string>
+    <string name="theme_discord_dark">Discord Dark</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_monet_dynamic">Monet Dynamic</string>
+    <string name="server_label">Active Server</string>
+    <string name="platform_label">Platform</string>
+    <string name="isolation_label">Storage Isolation</string>
+    <string name="isolation_value">Per-server, per-account SQLite</string>
+</resources>
