@@ -171,4 +171,23 @@
     <string name="voice_err_cleanup_pending">Previous voice connection is closing, please retry shortly.</string>
     <string name="voice_err_unsupported">Voice chat is not yet available on this platform.</string>
     <string name="voice_err_generic">Voice connection failed. Check your network and try again.</string>
+    <string name="theme_ash">Ash</string>
+    <string name="theme_onyx">Onyx</string>
+    <string name="theme_pure_black">Pure Black</string>
+    <string name="settings_density_section">Message Density</string>
+    <string name="density_cozy">Cozy</string>
+    <string name="density_compact">Compact</string>
+    <string name="settings_tab_appearance">Appearance</string>
+    <string name="settings_tab_language_scale">Language &amp; Scale</string>
+    <string name="settings_tab_account_server">Account &amp; Server</string>
+    <string name="settings_tab_voice_audio">Voice &amp; Audio</string>
+    <string name="settings_esc_hint">ESC</string>
+    <string name="action_copy_text">Copy Text</string>
+    <string name="action_mention">Mention</string>
+    <string name="nav_dms_home_tooltip">Direct Messages &amp; Friends</string>
+    <string name="nav_add_server_tooltip">Add Server</string>
+    <string name="composer_placeholder_room">Message #%1$s</string>
+    <string name="composer_placeholder_dm">Message @%1$s</string>
+    <string name="voice_participants_label">In Voice</string>
+    <string name="settings_voice_no_devices">System audio devices are managed automatically on this platform.</string>
 </resources>

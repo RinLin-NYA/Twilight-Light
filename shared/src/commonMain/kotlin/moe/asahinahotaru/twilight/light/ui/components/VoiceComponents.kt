@@ -654,7 +654,7 @@ private fun DeviceOptionRow(
 }
 
 @Composable
-private fun localizedVoiceNotice(code: String): String = when (code) {
+fun localizedVoiceNotice(code: String): String = when (code) {
     "login_required" -> stringResource(Res.string.voice_err_login_required)
     "voice_disabled" -> stringResource(Res.string.voice_err_disabled)
     "room_full" -> stringResource(Res.string.voice_err_room_full)

@@ -634,8 +634,8 @@ fun SettingsDialog(
                         label = { Text(stringResource(Res.string.theme_twilight_dark)) },
                     )
                     FilterChip(
-                        selected = activeTheme == ThemePreset.DISCORD_DARK,
-                        onClick = { onSelectTheme(ThemePreset.DISCORD_DARK) },
+                        selected = activeTheme == ThemePreset.ASH,
+                        onClick = { onSelectTheme(ThemePreset.ASH) },
                         label = { Text(stringResource(Res.string.theme_discord_dark)) },
                     )
                     FilterChip(

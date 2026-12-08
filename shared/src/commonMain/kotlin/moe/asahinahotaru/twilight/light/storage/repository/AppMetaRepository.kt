@@ -18,6 +18,7 @@ import moe.asahinahotaru.twilight.light.core.network.TwilightJson
 import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatRoomProtocol
 import moe.asahinahotaru.twilight.light.storage.DatabaseManager
 import moe.asahinahotaru.twilight.light.storage.meta.Server_profile
+import moe.asahinahotaru.twilight.light.ui.theme.MessageDensity
 import moe.asahinahotaru.twilight.light.ui.theme.ThemePreset
 
 enum class AppLanguage(val tag: String?) {
@@ -141,10 +142,18 @@ class AppMetaRepository(
 
     fun getThemePreset(): ThemePreset {
         val raw = getSetting(KEY_THEME_PRESET) ?: return ThemePreset.TWILIGHT_DARK
+        if (raw == "DISCORD_DARK") return ThemePreset.ASH
         return runCatching { ThemePreset.valueOf(raw) }.getOrDefault(ThemePreset.TWILIGHT_DARK)
     }
 
     fun setThemePreset(preset: ThemePreset) = setSetting(KEY_THEME_PRESET, preset.name)
+
+    fun getMessageDensity(): MessageDensity {
+        val raw = getSetting(KEY_MESSAGE_DENSITY) ?: return MessageDensity.COZY
+        return runCatching { MessageDensity.valueOf(raw) }.getOrDefault(MessageDensity.COZY)
+    }
+
+    fun setMessageDensity(density: MessageDensity) = setSetting(KEY_MESSAGE_DENSITY, density.name)
 
     fun getAppLanguage(): AppLanguage {
         val raw = getSetting(KEY_APP_LANGUAGE) ?: return AppLanguage.SYSTEM
@@ -227,6 +236,7 @@ class AppMetaRepository(
         private const val KEY_ACTIVE_SERVER = "active_server_id"
         private const val KEY_ACTIVE_ACCOUNT_PREFIX = "active_account:"
         private const val KEY_THEME_PRESET = "theme_preset"
+        private const val KEY_MESSAGE_DENSITY = "message_density"
         private const val KEY_APP_LANGUAGE = "app_language"
         private const val KEY_UI_SCALE_OVERRIDE = "ui_scale_override"
         private const val KEY_DESKTOP_WINDOW_BOUNDS = "desktop_window_bounds"

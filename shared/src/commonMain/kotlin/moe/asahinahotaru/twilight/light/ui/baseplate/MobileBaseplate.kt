@@ -1,0 +1,233 @@
+/*
+ * Copyright 2026 Twilight Light Contributors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ */
+package moe.asahinahotaru.twilight.light.ui.baseplate
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import moe.asahinahotaru.twilight.light.domain.state.TwilightAppStore
+import moe.asahinahotaru.twilight.light.domain.state.TwilightUiState
+import moe.asahinahotaru.twilight.light.domain.state.WorkspaceSection
+import moe.asahinahotaru.twilight.light.protocol.chatroom.MentionCandidate
+import moe.asahinahotaru.twilight.light.protocol.chatroom.MentionKind
+import moe.asahinahotaru.twilight.light.ui.components.TimelineScrollRegistry
+import moe.asahinahotaru.twilight.light.ui.members.MemberSidebar
+import moe.asahinahotaru.twilight.light.ui.sidebar.AccountAndVoiceDock
+import moe.asahinahotaru.twilight.light.ui.sidebar.ChannelSidebar
+import moe.asahinahotaru.twilight.light.ui.sidebar.ServerRail
+import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightColors
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/**
+ * Three-panel horizontal gesture shell for compact / mobile viewports:
+ * - Swipe right (or tap menu icon) -> Left ServerRail + ChannelSidebar + floating Account/Voice dock
+ * - Center -> Active Chat surface
+ * - Swipe left (or tap members icon) -> Right MemberSidebar
+ */
+@Composable
+fun MobileBaseplate(
+    state: TwilightUiState,
+    store: TwilightAppStore,
+    scrollRegistry: TimelineScrollRegistry,
+    isTouchPlatform: Boolean,
+) {
+    val colors = LocalTwilightColors.current
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val canOpenMembers = state.workspaceSection != WorkspaceSection.DIRECT_MESSAGES
+    val bottomDockPadding = if (state.voice.joined) 176.dp else 96.dp
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.frameBg),
+    ) {
+        val leftWidthDp = (maxWidth * 0.84f).coerceIn(280.dp, 360.dp)
+        val rightWidthDp = (maxWidth * 0.78f).coerceIn(240.dp, 320.dp)
+        val leftWidthPx = with(density) { leftWidthDp.toPx() }
+        val rightWidthPx = with(density) { rightWidthDp.toPx() }
+
+        // 0f = center chat, +leftWidthPx = left nav open, -rightWidthPx = right members open
+        val offsetX = remember { Animatable(0f) }
+        val springSpec = spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
+
+        fun openLeft() {
+            scope.launch { offsetX.animateTo(leftWidthPx, springSpec) }
+        }
+
+        fun openRight() {
+            if (!canOpenMembers) return
+            scope.launch { offsetX.animateTo(-rightWidthPx, springSpec) }
+        }
+
+        fun closeToCenter() {
+            scope.launch { offsetX.animateTo(0f, springSpec) }
+        }
+
+        val currentOffset = offsetX.value
+        val scrimAlpha = when {
+            currentOffset > 0f -> (currentOffset / leftWidthPx).coerceIn(0f, 1f) * 0.45f
+            currentOffset < 0f -> (-currentOffset / rightWidthPx).coerceIn(0f, 1f) * 0.45f
+            else -> 0f
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(canOpenMembers, leftWidthPx, rightWidthPx) {
+                    detectHorizontalDragGestures(
+                        onHorizontalDrag = { _, dragAmount ->
+                            val minX = if (canOpenMembers) -rightWidthPx else 0f
+                            val next = (offsetX.value + dragAmount).coerceIn(minX, leftWidthPx)
+                            scope.launch { offsetX.snapTo(next) }
+                        },
+                        onDragEnd = {
+                            val v = offsetX.value
+                            val target = when {
+                                v > leftWidthPx * 0.35f -> leftWidthPx
+                                canOpenMembers && v < -rightWidthPx * 0.35f -> -rightWidthPx
+                                else -> 0f
+                            }
+                            scope.launch { offsetX.animateTo(target, springSpec) }
+                        },
+                        onDragCancel = {
+                            scope.launch { offsetX.animateTo(0f, springSpec) }
+                        },
+                    )
+                },
+        ) {
+            // Left Drawer Pane (ServerRail + ChannelSidebar + AccountAndVoiceDock)
+            if (currentOffset > 1f) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .width(leftWidthDp)
+                        .fillMaxHeight()
+                        .padding(vertical = 4.dp),
+                ) {
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        ServerRail(
+                            servers = state.servers,
+                            activeServerId = state.activeServer.id,
+                            isDmSelected = state.workspaceSection == WorkspaceSection.DIRECT_MESSAGES,
+                            bottomDockPadding = bottomDockPadding,
+                            onSelectDms = { store.selectWorkspaceSection(WorkspaceSection.DIRECT_MESSAGES) },
+                            onSelectServer = store::selectServer,
+                            onAddServer = {
+                                closeToCenter()
+                                store.setShowAddServerDialog(true)
+                            },
+                        )
+                        ChannelSidebar(
+                            state = state,
+                            store = store,
+                            bottomDockPadding = bottomDockPadding,
+                            onCloseMobileDrawer = ::closeToCenter,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    AccountAndVoiceDock(
+                        state = state,
+                        store = store,
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                    )
+                }
+            }
+
+            // Right Members Pane
+            if (canOpenMembers && currentOffset < -1f) {
+                MemberSidebar(
+                    onlineMembers = state.onlineMembers,
+                    offlineMembers = state.offlineMembers,
+                    onMentionMember = { member ->
+                        store.insertMentionIntoDraft(
+                            MentionCandidate(
+                                kind = MentionKind.USER,
+                                id = member.id,
+                                displayName = member.displayName.ifBlank { member.id },
+                                avatarUrl = member.avatarUrl,
+                                isOnline = member.online,
+                                authenticated = member.authenticated,
+                            ),
+                        )
+                        closeToCenter()
+                    },
+                    onCloseOverlay = ::closeToCenter,
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .width(rightWidthDp)
+                        .fillMaxHeight()
+                        .padding(vertical = 4.dp, horizontal = 4.dp),
+                )
+            }
+
+            // Center Chat Panel (slides horizontally with gesture)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .offset { IntOffset(currentOffset.roundToInt(), 0) },
+            ) {
+                ChatCardSurface(
+                    state = state,
+                    store = store,
+                    scrollRegistry = scrollRegistry,
+                    isCompact = true,
+                    isTouchPlatform = isTouchPlatform,
+                    membersPaneActive = currentOffset < -10f,
+                    onOpenNavDrawer = {
+                        if (currentOffset > 10f) closeToCenter() else openLeft()
+                    },
+                    onToggleMembers = {
+                        if (currentOffset < -10f) closeToCenter() else openRight()
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                // Dimmed scrim over center chat while a side panel is open; tap to snap back
+                if (abs(currentOffset) > 4f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = scrimAlpha))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = ::closeToCenter,
+                            ),
+                    )
+                }
+            }
+        }
+    }
+}

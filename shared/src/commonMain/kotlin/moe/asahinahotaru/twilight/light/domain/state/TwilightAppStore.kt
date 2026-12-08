@@ -79,6 +79,7 @@ import moe.asahinahotaru.twilight.light.storage.repository.CachedDmConversationM
 import moe.asahinahotaru.twilight.light.storage.repository.CachedMessageModel
 import moe.asahinahotaru.twilight.light.storage.repository.CachedRoomModel
 import moe.asahinahotaru.twilight.light.storage.repository.DeliveryState
+import moe.asahinahotaru.twilight.light.ui.theme.MessageDensity
 import moe.asahinahotaru.twilight.light.ui.theme.ThemePreset
 import kotlin.time.Clock
 
@@ -86,6 +87,13 @@ enum class WorkspaceSection {
     PUBLIC_ROOMS,
     MANAGED_ROOMS,
     DIRECT_MESSAGES,
+}
+
+enum class SettingsTab {
+    APPEARANCE,
+    LANGUAGE_SCALE,
+    ACCOUNT_SERVER,
+    VOICE_AUDIO,
 }
 
 data class NakoStreamingState(
@@ -104,6 +112,7 @@ data class TwilightUiState(
     val authBusy: Boolean = false,
     val workspaceSection: WorkspaceSection = WorkspaceSection.PUBLIC_ROOMS,
     val themePreset: ThemePreset = ThemePreset.TWILIGHT_DARK,
+    val messageDensity: MessageDensity = MessageDensity.COZY,
     val appLanguage: AppLanguage = AppLanguage.SYSTEM,
     val uiScaleOverride: Float? = null,
     val guestNickname: String = "",
@@ -138,6 +147,7 @@ data class TwilightUiState(
     val showStickerPicker: Boolean = false,
     val showAddServerDialog: Boolean = false,
     val showSettingsDialog: Boolean = false,
+    val settingsTab: SettingsTab = SettingsTab.APPEARANCE,
     val showJoinRoomDialog: Boolean = false,
     val showAccountSwitcherDialog: Boolean = false,
     val showCreateManagedRoomDialog: Boolean = false,
@@ -245,6 +255,7 @@ class TwilightAppStore(
         val savedServerId = metaRepository.getActiveServerId()
         val activeServer = servers.firstOrNull { it.id == savedServerId } ?: servers.first()
         val theme = metaRepository.getThemePreset()
+        val messageDensity = metaRepository.getMessageDensity()
         val appLanguage = metaRepository.getAppLanguage()
         val uiScale = metaRepository.getUiScaleOverride()
 
@@ -253,6 +264,7 @@ class TwilightAppStore(
                 servers = servers,
                 activeServer = activeServer,
                 themePreset = theme,
+                messageDensity = messageDensity,
                 appLanguage = appLanguage,
                 uiScaleOverride = uiScale,
             )
@@ -263,7 +275,12 @@ class TwilightAppStore(
 
     fun selectServer(serverId: String) {
         val target = _state.value.servers.firstOrNull { it.id == serverId } ?: return
-        if (target.id == _state.value.activeServer.id && accountScope != null) return
+        if (target.id == _state.value.activeServer.id && accountScope != null) {
+            if (_state.value.workspaceSection == WorkspaceSection.DIRECT_MESSAGES) {
+                selectWorkspaceSection(WorkspaceSection.PUBLIC_ROOMS)
+            }
+            return
+        }
         metaRepository.setActiveServerId(target.id)
         val savedAccountKey = metaRepository.getActiveAccountKey(target.id)
         activateAccountSession(target, AccountSlotId(target.id, savedAccountKey))
@@ -332,6 +349,25 @@ class TwilightAppStore(
     fun setThemePreset(preset: ThemePreset) {
         metaRepository.setThemePreset(preset)
         _state.update { it.copy(themePreset = preset) }
+    }
+
+    fun setMessageDensity(density: MessageDensity) {
+        metaRepository.setMessageDensity(density)
+        _state.update { it.copy(messageDensity = density) }
+    }
+
+    fun openSettings(tab: SettingsTab = SettingsTab.APPEARANCE) {
+        if (tab == SettingsTab.VOICE_AUDIO) {
+            voiceController.refreshAudioDevices()
+        }
+        _state.update { it.copy(showSettingsDialog = true, settingsTab = tab) }
+    }
+
+    fun selectSettingsTab(tab: SettingsTab) {
+        if (tab == SettingsTab.VOICE_AUDIO) {
+            voiceController.refreshAudioDevices()
+        }
+        _state.update { it.copy(settingsTab = tab) }
     }
 
     fun setAppLanguage(language: AppLanguage) {

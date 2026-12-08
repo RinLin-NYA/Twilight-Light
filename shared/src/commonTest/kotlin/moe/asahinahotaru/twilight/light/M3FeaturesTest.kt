@@ -45,6 +45,7 @@ import moe.asahinahotaru.twilight.light.storage.repository.AppLanguage
 import moe.asahinahotaru.twilight.light.storage.repository.CachedMessageModel
 import moe.asahinahotaru.twilight.light.storage.repository.DeliveryState
 import moe.asahinahotaru.twilight.light.storage.repository.DesktopWindowBounds
+import moe.asahinahotaru.twilight.light.ui.chat.shouldGroupMessages
 import moe.asahinahotaru.twilight.light.ui.components.QuickSwitcherEngine
 import moe.asahinahotaru.twilight.light.ui.components.QuickSwitcherKind
 import moe.asahinahotaru.twilight.light.ui.components.TimelineScrollAction
@@ -512,5 +513,37 @@ class M3FeaturesTest {
         )
         assertEquals(TimelineScrollAction.KEEP_POSITION, u7.action)
         assertEquals(0, u7.snapshot.unreadNewCount)
+    }
+
+    @Test
+    fun discordMessageGroupingRespectsWindowRepliesAndRoleplayIdentity() {
+        val server = OfficialServerPresets.NIGHTCORD
+        fun rpMsg(id: String, ts: Long, senderId: String, content: String) = CachedMessageModel(
+            messageId = id,
+            channelKind = AccountCacheRepository.CHANNEL_ROOM,
+            channelId = "nightcord-roleplay",
+            clientMessageId = null,
+            senderId = senderId,
+            senderName = "RinLin",
+            senderAvatarUrl = null,
+            content = content,
+            createdAtMs = ts,
+        )
+
+        val m1 = rpMsg("1", 1_000L, "sekai:u1", "Hello")
+        val m2 = rpMsg("2", 60_000L, "sekai:u1", "Second line")
+        val m3Reply = rpMsg("3", 70_000L, "sekai:u1", "<\$SEKAI:Reply:1000:> Replying")
+        val m4Late = rpMsg("4", 1_000L + 8 * 60_000L, "sekai:u1", "Later")
+        val m5Other = rpMsg("5", 65_000L, "sekai:u2", "Other user")
+        val m6RoleK = rpMsg("6", 100_000L, "sekai:u1", "[角色:K]第一句")
+        val m7RoleK2 = rpMsg("7", 120_000L, "sekai:u1", "[角色:K]第二句")
+        val m8RoleYuki = rpMsg("8", 130_000L, "sekai:u1", "[角色:雪]换角色了")
+
+        assertTrue(shouldGroupMessages(m1, m2, server))
+        assertFalse(shouldGroupMessages(m2, m3Reply, server))
+        assertFalse(shouldGroupMessages(m1, m4Late, server))
+        assertFalse(shouldGroupMessages(m1, m5Other, server))
+        assertTrue(shouldGroupMessages(m6RoleK, m7RoleK2, server))
+        assertFalse(shouldGroupMessages(m7RoleK2, m8RoleYuki, server))
     }
 }
