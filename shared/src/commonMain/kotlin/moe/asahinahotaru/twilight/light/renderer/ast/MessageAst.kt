@@ -30,6 +30,12 @@ sealed interface MessageSegment {
         val standalone: Boolean = false,
     ) : MessageSegment
 
+    data class Emoji(
+        val shortcode: String,
+        val url: String,
+        val unicode: String? = null,
+    ) : MessageSegment
+
     data class Mention(
         val mentionType: String,
         val payload: String,
@@ -38,6 +44,11 @@ sealed interface MessageSegment {
 
     data class ReplyRef(
         val timestampMs: Long,
+        val isSeq: Boolean = false,
+    ) : MessageSegment
+
+    data class Blockquote(
+        val text: String,
     ) : MessageSegment
 
     data class ImageItem(
@@ -47,6 +58,7 @@ sealed interface MessageSegment {
         val name: String = "image",
         val alt: String? = null,
         val spoiler: Boolean = false,
+        val directUrl: String? = null,
     ) : MessageSegment
 
     data class FileItem(
@@ -58,6 +70,7 @@ sealed interface MessageSegment {
         val artist: String? = null,
         val album: String? = null,
         val durationSec: Double? = null,
+        val directUrl: String? = null,
     ) : MessageSegment
 
     data class EmbedCard(

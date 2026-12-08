@@ -169,9 +169,11 @@ class UserInboxSocketClient(
             val obj = runCatching { TwilightJson.parseToJsonElement(rawJson).jsonObject }.getOrNull()
                 ?: return null
             return when (obj["type"]?.jsonPrimitive?.contentOrNull) {
-                "ready" -> UserInboxEvent.Ready(
+                "dm:ready", "ready" -> UserInboxEvent.Ready(
                     revision = obj["revision"]?.jsonPrimitive?.longOrNull ?: 0L,
-                    authExpiresAt = obj["authExpiresAt"]?.jsonPrimitive?.longOrNull ?: 0L,
+                    authExpiresAt = obj["expiresAt"]?.jsonPrimitive?.longOrNull
+                        ?: obj["authExpiresAt"]?.jsonPrimitive?.longOrNull
+                        ?: 0L,
                 )
                 "dm:changed" -> {
                     val convElem = obj["conversation"] ?: return null
@@ -185,7 +187,7 @@ class UserInboxSocketClient(
                         conversation = conv,
                     )
                 }
-                "error" -> UserInboxEvent.Error(
+                "dm:error", "error" -> UserInboxEvent.Error(
                     code = obj["code"]?.jsonPrimitive?.contentOrNull ?: "inbox_error",
                 )
                 else -> null

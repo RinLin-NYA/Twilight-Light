@@ -14,6 +14,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -63,6 +64,7 @@ fun ServerRail(
     servers: List<ServerProfile>,
     activeServerId: String,
     isDmSelected: Boolean,
+    dmUnreadCount: Int = 0,
     bottomDockPadding: Dp,
     onSelectDms: () -> Unit,
     onSelectServer: (String) -> Unit,
@@ -84,6 +86,7 @@ fun ServerRail(
             selected = isDmSelected,
             selectedContainer = colors.accent,
             idleContainer = colors.elevatedBg,
+            badgeCount = dmUnreadCount,
             onClick = onSelectDms,
         ) {
             Icon(
@@ -161,6 +164,7 @@ private fun RailIconSlot(
     selectedContainer: Color,
     idleContainer: Color,
     showIndicatorOnHover: Boolean = true,
+    badgeCount: Int = 0,
     onClick: () -> Unit,
     content: @Composable (isHovered: Boolean) -> Unit,
 ) {
@@ -217,6 +221,27 @@ private fun RailIconSlot(
             contentAlignment = Alignment.Center,
         ) {
             content(isHovered)
+        }
+
+        if (badgeCount > 0) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 8.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(colors.danger)
+                    .border(2.dp, colors.frameBg, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = if (badgeCount > 99) "99+" else badgeCount.toString(),
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }

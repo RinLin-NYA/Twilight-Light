@@ -125,7 +125,8 @@ private data class ManagedVisibilityConfirmFrame(
 private data class ManagedHistoryRequestFrame(
     val type: String = "history",
     val requestId: String,
-    val before: Long,
+    val beforeSeq: Long? = null,
+    val afterSeq: Long? = null,
 )
 
 /**
@@ -228,11 +229,17 @@ class ManagedRoomSocketClient(
         }
     }
 
-    suspend fun sendMessage(text: String, clientMessageId: String, replyToSeq: Long? = null): Boolean {
+    suspend fun sendMessage(
+        text: String,
+        clientMessageId: String,
+        replyToSeq: Long? = null,
+        kind: String = "text",
+    ): Boolean {
         val session = activeSession ?: return false
-        if (!ChatRoomProtocol.isValidMessage(text)) return false
+        if (kind == "text" && !ChatRoomProtocol.isValidMessage(text)) return false
         val frame = ManagedSendFrame(
             requestId = ChatRoomProtocol.generateClientMessageId(),
+            kind = kind,
             text = text,
             clientMessageId = clientMessageId,
             replyTo = replyToSeq,
@@ -262,7 +269,21 @@ class ManagedRoomSocketClient(
         val session = activeSession ?: return false
         val frame = ManagedHistoryRequestFrame(
             requestId = ChatRoomProtocol.generateClientMessageId(),
-            before = beforeSeq,
+            beforeSeq = beforeSeq,
+        )
+        return runCatching {
+            session.send(
+                Frame.Text(TwilightJson.encodeToString(ManagedHistoryRequestFrame.serializer(), frame)),
+            )
+            true
+        }.getOrDefault(false)
+    }
+
+    suspend fun requestNewerHistory(afterSeq: Long): Boolean {
+        val session = activeSession ?: return false
+        val frame = ManagedHistoryRequestFrame(
+            requestId = ChatRoomProtocol.generateClientMessageId(),
+            afterSeq = afterSeq,
         )
         return runCatching {
             session.send(
@@ -337,7 +358,9 @@ class ManagedRoomSocketClient(
                         role = obj["role"]?.jsonPrimitive?.contentOrNull ?: "member",
                         user = user,
                         visibility = obj["visibility"]?.jsonPrimitive?.contentOrNull ?: "online",
-                        authExpiresAt = obj["authExpiresAt"]?.jsonPrimitive?.longOrNull ?: 0L,
+                        authExpiresAt = obj["authExpiresAt"]?.jsonPrimitive?.longOrNull
+                            ?: obj["expiresAt"]?.jsonPrimitive?.longOrNull
+                            ?: 0L,
                         onlineIds = onlineIds,
                         members = members,
                         messages = messages,
@@ -355,7 +378,9 @@ class ManagedRoomSocketClient(
                             currentVisibility = obj["visibility"]?.jsonPrimitive?.contentOrNull ?: "hidden",
                             requiredPolicy = room.visibilityPolicy,
                         ),
-                        authExpiresAt = obj["authExpiresAt"]?.jsonPrimitive?.longOrNull ?: 0L,
+                        authExpiresAt = obj["authExpiresAt"]?.jsonPrimitive?.longOrNull
+                            ?: obj["expiresAt"]?.jsonPrimitive?.longOrNull
+                            ?: 0L,
                     )
                 }
                 "message", "ack" -> {

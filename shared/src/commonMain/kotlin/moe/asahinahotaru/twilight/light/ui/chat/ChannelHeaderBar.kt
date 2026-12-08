@@ -24,12 +24,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -49,15 +53,25 @@ import moe.asahinahotaru.twilight.light.ui.kit.handCursor
 import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightColors
 import org.jetbrains.compose.resources.stringResource
 import twilight_light.shared.generated.resources.Res
+import twilight_light.shared.generated.resources.dm_allow_incoming
+import twilight_light.shared.generated.resources.dm_hide_conversation
+import twilight_light.shared.generated.resources.dm_refuse_incoming
+import twilight_light.shared.generated.resources.dm_unhide_conversation
 import twilight_light.shared.generated.resources.managed_room_leave
+import twilight_light.shared.generated.resources.managed_room_settings_title
 import twilight_light.shared.generated.resources.nav_dm_tab
 import twilight_light.shared.generated.resources.nav_managed_rooms_tab
 import twilight_light.shared.generated.resources.nav_members
+import twilight_light.shared.generated.resources.profile_view_action
+import twilight_light.shared.generated.resources.search_messages_title
 import twilight_light.shared.generated.resources.status_connected
 import twilight_light.shared.generated.resources.status_connecting
 import twilight_light.shared.generated.resources.status_disconnected
 import twilight_light.shared.generated.resources.status_error
 import twilight_light.shared.generated.resources.status_reconnecting
+import twilight_light.shared.generated.resources.visibility_hidden
+import twilight_light.shared.generated.resources.visibility_offline
+import twilight_light.shared.generated.resources.visibility_online
 import twilight_light.shared.generated.resources.voice_active_count
 import twilight_light.shared.generated.resources.voice_join_button
 import twilight_light.shared.generated.resources.voice_joining
@@ -137,6 +151,9 @@ fun ChannelHeaderBar(
                         size = 24.dp,
                         containerColor = colors.accentMuted,
                         contentColor = colors.accent,
+                        modifier = Modifier
+                            .handCursor()
+                            .clickable { store.openProfileCard(peer) },
                     )
                 } else {
                     Icon(
@@ -239,8 +256,126 @@ fun ChannelHeaderBar(
             }
         }
 
-        // Subtle connection status indicator
-        ConnectionStatusPill(state.connectionState, compact = isCompact)
+        // Subtle connection status indicator (clickable for room visibility toggle when signed in)
+        var showVisibilityMenu by remember { mutableStateOf(false) }
+        val canChangeVisibility = state.isAuthenticated &&
+            state.workspaceSection != WorkspaceSection.DIRECT_MESSAGES &&
+            state.connectionState == RoomConnectionState.CONNECTED
+        Box {
+            Box(
+                modifier = if (canChangeVisibility) {
+                    Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .handCursor()
+                        .clickable { showVisibilityMenu = true }
+                } else {
+                    Modifier
+                },
+            ) {
+                ConnectionStatusPill(state.connectionState, compact = isCompact)
+            }
+            DropdownMenu(
+                expanded = showVisibilityMenu,
+                onDismissRequest = { showVisibilityMenu = false },
+                containerColor = colors.elevatedBg,
+            ) {
+                listOf(
+                    "online" to stringResource(Res.string.visibility_online),
+                    "offline" to stringResource(Res.string.visibility_offline),
+                    "hidden" to stringResource(Res.string.visibility_hidden),
+                ).forEach { (vis, label) ->
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = if (state.roomVisibility == vis) "✓ $label" else label,
+                                color = if (state.roomVisibility == vis) colors.accent else colors.textPrimary,
+                            )
+                        },
+                        onClick = {
+                            showVisibilityMenu = false
+                            store.setRoomVisibility(vis)
+                        },
+                    )
+                }
+            }
+        }
+
+        // In-room message search button (Ctrl/Cmd+F)
+        HeaderIconButton(
+            icon = TwilightIcons.Search,
+            contentDescription = stringResource(Res.string.search_messages_title),
+            active = state.showMessageSearchDialog,
+            onClick = { store.setShowMessageSearchDialog(true) },
+        )
+
+        // Managed Room settings/admin button
+        if (state.workspaceSection == WorkspaceSection.MANAGED_ROOMS && state.activeManagedRoom != null) {
+            HeaderIconButton(
+                icon = TwilightIcons.Settings,
+                contentDescription = stringResource(Res.string.managed_room_settings_title),
+                active = state.showManagedRoomSettingsDialog,
+                onClick = { store.setShowManagedRoomSettingsDialog(true) },
+            )
+        }
+
+        // DM options menu (Profile, Refuse Incoming, Hide/Unhide)
+        val activeDm = state.activeDmConversation
+        if (state.workspaceSection == WorkspaceSection.DIRECT_MESSAGES && activeDm != null) {
+            var showDmMenu by remember { mutableStateOf(false) }
+            Box {
+                HeaderIconButton(
+                    icon = TwilightIcons.MoreVert,
+                    contentDescription = stringResource(Res.string.nav_dm_tab),
+                    active = showDmMenu,
+                    onClick = { showDmMenu = true },
+                )
+                DropdownMenu(
+                    expanded = showDmMenu,
+                    onDismissRequest = { showDmMenu = false },
+                    containerColor = colors.elevatedBg,
+                ) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(Res.string.profile_view_action), color = colors.textPrimary) },
+                        onClick = {
+                            showDmMenu = false
+                            store.openProfileCard(activeDm.peer)
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = if (activeDm.refuseIncoming) {
+                                    stringResource(Res.string.dm_allow_incoming)
+                                } else {
+                                    stringResource(Res.string.dm_refuse_incoming)
+                                },
+                                color = if (activeDm.refuseIncoming) colors.online else colors.danger,
+                            )
+                        },
+                        onClick = {
+                            showDmMenu = false
+                            store.setDmRefuseIncoming(activeDm.id, !activeDm.refuseIncoming)
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = if (activeDm.hidden) {
+                                    stringResource(Res.string.dm_unhide_conversation)
+                                } else {
+                                    stringResource(Res.string.dm_hide_conversation)
+                                },
+                                color = colors.textSecondary,
+                            )
+                        },
+                        onClick = {
+                            showDmMenu = false
+                            store.setDmHidden(activeDm.id, !activeDm.hidden)
+                        },
+                    )
+                }
+            }
+        }
 
         // Members drawer toggle button
         if (state.workspaceSection != WorkspaceSection.DIRECT_MESSAGES) {

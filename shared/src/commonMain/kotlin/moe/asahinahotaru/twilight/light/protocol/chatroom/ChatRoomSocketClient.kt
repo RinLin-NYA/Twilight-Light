@@ -316,7 +316,12 @@ class ChatRoomSocketClient(
 
     suspend fun setVisibility(visibility: String): Boolean {
         val session = activeSession ?: return false
-        val payload = TwilightJson.encodeToString(RoomVisibilityFrame(visibility = visibility))
+        val payload = TwilightJson.encodeToString(
+            RoomVisibilityFrame(
+                requestId = ChatRoomProtocol.generateClientMessageId(),
+                visibility = visibility,
+            ),
+        )
         return runCatching {
             session.send(Frame.Text(payload))
             true

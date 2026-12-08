@@ -52,11 +52,15 @@ import moe.asahinahotaru.twilight.light.ui.components.AccountSwitcherDialog
 import moe.asahinahotaru.twilight.light.ui.components.AddServerDialog
 import moe.asahinahotaru.twilight.light.ui.components.CreateManagedRoomDialog
 import moe.asahinahotaru.twilight.light.ui.components.FullscreenImagePreviewDialog
+import moe.asahinahotaru.twilight.light.ui.components.JoinByInviteDialog
 import moe.asahinahotaru.twilight.light.ui.components.JoinRoomDialog
+import moe.asahinahotaru.twilight.light.ui.components.ManagedRoomSettingsDialog
+import moe.asahinahotaru.twilight.light.ui.components.MessageSearchDialog
 import moe.asahinahotaru.twilight.light.ui.components.QuickSwitcherDialog
 import moe.asahinahotaru.twilight.light.ui.components.QuickSwitcherKind
 import moe.asahinahotaru.twilight.light.ui.components.RoleplaySelectorDialog
 import moe.asahinahotaru.twilight.light.ui.components.TimelineScrollRegistry
+import moe.asahinahotaru.twilight.light.ui.components.UserProfileDialog
 import moe.asahinahotaru.twilight.light.ui.components.VisibilityConsentDialog
 import moe.asahinahotaru.twilight.light.ui.settings.SettingsScreen
 import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightColors
@@ -110,6 +114,14 @@ fun TwilightMainScreen(
                             when {
                                 keyEvent.key == Key.K && (keyEvent.isCtrlPressed || keyEvent.isMetaPressed) -> {
                                     store.toggleQuickSwitcher()
+                                    true
+                                }
+                                keyEvent.key == Key.F && (keyEvent.isCtrlPressed || keyEvent.isMetaPressed) -> {
+                                    store.setShowMessageSearchDialog(!state.showMessageSearchDialog)
+                                    true
+                                }
+                                keyEvent.key == Key.Escape && state.showMessageSearchDialog -> {
+                                    store.setShowMessageSearchDialog(false)
                                     true
                                 }
                                 keyEvent.key == Key.Escape && state.showSettingsDialog -> {
@@ -277,6 +289,38 @@ fun TwilightMainScreen(
                         FullscreenImagePreviewDialog(
                             imageUrl = url,
                             onDismiss = { store.setPreviewImageUrl(null) },
+                        )
+                    }
+                    if (state.showManagedRoomSettingsDialog) {
+                        state.activeManagedRoom?.let { managedRoom ->
+                            ManagedRoomSettingsDialog(
+                                room = managedRoom,
+                                state = state,
+                                store = store,
+                                onDismiss = { store.setShowManagedRoomSettingsDialog(false) },
+                            )
+                        }
+                    }
+                    if (state.showJoinByInviteDialog) {
+                        JoinByInviteDialog(
+                            state = state,
+                            store = store,
+                            onDismiss = { store.setShowJoinByInviteDialog(false) },
+                        )
+                    }
+                    state.activeProfileCard?.let { card ->
+                        UserProfileDialog(
+                            card = card,
+                            state = state,
+                            store = store,
+                            onDismiss = store::dismissProfileCard,
+                        )
+                    }
+                    if (state.showMessageSearchDialog) {
+                        MessageSearchDialog(
+                            messages = state.messages,
+                            onJumpToMessage = store::requestJumpToMessage,
+                            onDismiss = { store.setShowMessageSearchDialog(false) },
                         )
                     }
                 }

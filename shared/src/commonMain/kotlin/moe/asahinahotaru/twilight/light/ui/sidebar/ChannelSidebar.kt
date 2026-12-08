@@ -78,10 +78,17 @@ import twilight_light.shared.generated.resources.Res
 import twilight_light.shared.generated.resources.auth_requires_sekai_pass
 import twilight_light.shared.generated.resources.dm_accept
 import twilight_light.shared.generated.resources.dm_add_friend
+import twilight_light.shared.generated.resources.dm_cancel_request
+import twilight_light.shared.generated.resources.dm_filter_chats
+import twilight_light.shared.generated.resources.dm_filter_hidden
+import twilight_light.shared.generated.resources.dm_filter_requests
+import twilight_light.shared.generated.resources.dm_open_chat
 import twilight_light.shared.generated.resources.dm_reject
 import twilight_light.shared.generated.resources.dm_search_action
 import twilight_light.shared.generated.resources.dm_search_people_hint
+import twilight_light.shared.generated.resources.dm_unhide_conversation
 import twilight_light.shared.generated.resources.managed_create_room
+import twilight_light.shared.generated.resources.managed_room_invite_join_title
 import twilight_light.shared.generated.resources.managed_room_join
 import twilight_light.shared.generated.resources.nav_custom_rooms
 import twilight_light.shared.generated.resources.nav_dm_conversations_section
@@ -357,6 +364,31 @@ private fun ServerRoomsSidebarContent(
                         },
                     )
                 }
+                item(key = "managed-join-invite") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .handCursor()
+                            .clickable { store.setShowJoinByInviteDialog(true) }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = TwilightIcons.PersonAdd,
+                            contentDescription = null,
+                            tint = colors.accent,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = stringResource(Res.string.managed_room_invite_join_title),
+                            color = colors.accent,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
             }
         }
 
@@ -453,6 +485,27 @@ private fun DirectMessagesSidebarContent(
         return
     }
 
+    var dmFilter by remember { mutableStateOf("chats") }
+    val selfId = state.activeSlot.accountKey
+    val activeDms = remember(state.dmConversations, selfId) {
+        state.dmConversations.filter { conv ->
+            !conv.hidden && conv.state != "rejected" && !(conv.state == "pending" && conv.initiator != selfId)
+        }
+    }
+    val requestDms = remember(state.dmConversations, selfId) {
+        state.dmConversations.filter { conv ->
+            !conv.hidden && (conv.state == "rejected" || (conv.state == "pending" && conv.initiator != selfId))
+        }
+    }
+    val hiddenDms = remember(state.dmConversations) {
+        state.dmConversations.filter { it.hidden }
+    }
+    val displayedDms = when (dmFilter) {
+        "requests" -> requestDms
+        "hidden" -> hiddenDms
+        else -> activeDms
+    }
+
     LazyColumn(
         modifier = modifier.fillMaxWidth(),
         contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp, bottom = bottomDockPadding),
@@ -544,19 +597,100 @@ private fun DirectMessagesSidebarContent(
                         style = MaterialTheme.typography.bodySmall,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .handCursor()
+                            .clickable { store.openProfileCard(result.profile) },
                     )
+                    when (result.state) {
+                        "friends", "friend" -> {
+                            Text(
+                                text = stringResource(Res.string.dm_open_chat),
+                                color = colors.onAccent,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(colors.accent)
+                                    .handCursor()
+                                    .clickable {
+                                        store.openDmWithPeer(result.profile.id)
+                                        onCloseMobileDrawer?.invoke()
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                            )
+                        }
+                        "incoming" -> {
+                            Text(
+                                text = stringResource(Res.string.dm_accept),
+                                color = colors.onAccent,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(colors.accent)
+                                    .handCursor()
+                                    .clickable { store.performFriendAction(result.profile.id, "accept", result.requestId) }
+                                    .padding(horizontal = 7.dp, vertical = 3.dp),
+                            )
+                        }
+                        "outgoing" -> {
+                            Text(
+                                text = stringResource(Res.string.dm_cancel_request),
+                                color = colors.textSecondary,
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(colors.sidebarBg)
+                                    .handCursor()
+                                    .clickable { store.performFriendAction(result.profile.id, "cancel", result.requestId) }
+                                    .padding(horizontal = 7.dp, vertical = 3.dp),
+                            )
+                        }
+                        else -> {
+                            Text(
+                                text = stringResource(Res.string.dm_add_friend),
+                                color = colors.accent,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(colors.accentMuted)
+                                    .handCursor()
+                                    .clickable { store.performFriendAction(result.profile.id, "request") }
+                                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // DM Filter Tabs (Chats / Requests / Hidden)
+        item(key = "dm-filter-tabs") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                listOf(
+                    Triple("chats", stringResource(Res.string.dm_filter_chats), activeDms.size),
+                    Triple("requests", stringResource(Res.string.dm_filter_requests), requestDms.size),
+                    Triple("hidden", stringResource(Res.string.dm_filter_hidden), hiddenDms.size),
+                ).forEach { (key, label, count) ->
+                    val active = dmFilter == key
                     Text(
-                        text = stringResource(Res.string.dm_add_friend),
-                        color = colors.accent,
+                        text = if (count > 0) "$label ($count)" else label,
+                        color = if (active) colors.textPrimary else colors.textMuted,
                         style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
-                            .background(colors.accentMuted)
+                            .background(if (active) colors.selectedBg else Color.Transparent)
                             .handCursor()
-                            .clickable { store.performFriendAction(result.profile.id, "request") }
-                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                            .clickable { dmFilter = key }
+                            .padding(horizontal = 7.dp, vertical = 4.dp),
                     )
                 }
             }
@@ -564,15 +698,15 @@ private fun DirectMessagesSidebarContent(
 
         // DM Conversations
         item(key = "cat-dms") {
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(2.dp))
             CategoryHeaderRow(
-                title = "${stringResource(Res.string.nav_dm_conversations_section)} (${state.dmConversations.size})",
+                title = "${stringResource(Res.string.nav_dm_conversations_section)} (${displayedDms.size})",
                 expanded = dmsExpanded,
                 onToggle = { dmsExpanded = !dmsExpanded },
             )
         }
         if (dmsExpanded) {
-            items(state.dmConversations, key = { "dm:${it.id}" }) { conv ->
+            items(displayedDms, key = { "dm:${it.id}" }) { conv ->
                 val selected = conv.id == state.activeDmId
                 val interactionSource = remember { MutableInteractionSource() }
                 val isHovered by interactionSource.collectIsHoveredAsState()
@@ -613,15 +747,28 @@ private fun DirectMessagesSidebarContent(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        if (conv.state == "pending") {
+                        if (conv.state == "pending" || conv.state == "rejected") {
                             Text(
-                                text = "pending",
-                                color = colors.idle,
+                                text = conv.state,
+                                color = if (conv.state == "rejected") colors.danger else colors.idle,
                                 style = MaterialTheme.typography.labelSmall,
                             )
                         }
                     }
-                    if (conv.unread > 0) {
+                    if (conv.hidden) {
+                        Text(
+                            text = stringResource(Res.string.dm_unhide_conversation),
+                            color = colors.accent,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(colors.accentMuted)
+                                .handCursor()
+                                .clickable { store.setDmHidden(conv.id, false) }
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    } else if (conv.unread > 0) {
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
@@ -662,7 +809,7 @@ private fun DirectMessagesSidebarContent(
                         .hoverable(interactionSource)
                         .handCursor()
                         .clickable {
-                            if (person.state == "friend") {
+                            if (person.state == "friends" || person.state == "friend") {
                                 store.openDmWithPeer(person.profile.id)
                                 onCloseMobileDrawer?.invoke()
                             }
@@ -713,9 +860,27 @@ private fun DirectMessagesSidebarContent(
                         )
                     } else if (person.state == "outgoing") {
                         Text(
-                            text = "…",
+                            text = stringResource(Res.string.dm_cancel_request),
                             color = colors.textMuted,
                             style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(colors.elevatedBg)
+                                .handCursor()
+                                .clickable { store.performFriendAction(person.profile.id, "cancel", person.requestId) }
+                                .padding(horizontal = 7.dp, vertical = 3.dp),
+                        )
+                    } else if (person.state == "friends" || person.state == "friend") {
+                        Icon(
+                            imageVector = TwilightIcons.MoreVert,
+                            contentDescription = null,
+                            tint = colors.textMuted,
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .handCursor()
+                                .clickable { store.openProfileCard(person.profile) }
+                                .padding(3.dp),
                         )
                     }
                 }

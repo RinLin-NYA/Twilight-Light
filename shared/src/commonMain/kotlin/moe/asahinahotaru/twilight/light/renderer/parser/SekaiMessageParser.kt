@@ -11,6 +11,7 @@ package moe.asahinahotaru.twilight.light.renderer.parser
 
 import moe.asahinahotaru.twilight.light.config.ServerProfile
 import moe.asahinahotaru.twilight.light.core.crypto.EncodingUtils
+import moe.asahinahotaru.twilight.light.protocol.emoji.EmojiCatalogRegistry
 import moe.asahinahotaru.twilight.light.renderer.ast.MessageSegment
 import moe.asahinahotaru.twilight.light.renderer.ast.ParsedMessage
 
@@ -25,7 +26,7 @@ object SekaiMessageParser {
     private val NUMERIC_STAMP_REGEX = Regex("^stamp[_-]?\\d+$", RegexOption.IGNORE_CASE)
     private val FENCED_CODE_REGEX = Regex("```([A-Za-z0-9_+.#-]*)\\n([\\s\\S]*?)```")
     private val INLINE_REGEX = Regex(
-        pattern = """(\*\*([^*]+)\*\*)|(~~([^~]+)~~)|(`([^`\n]+)`)|(\[([^\]]+)\]\((https?://[^\s)]+)\))|(\*([^*\n]+)\*)|(\[([^\]\n]+)\])|(https?://[^\s<>()\[\]]+)""",
+        pattern = """(\*\*([^*]+)\*\*)|(~~([^~]+)~~)|(\|\|([^|\n]+)\|\|)|(`([^`\n]+)`)|(\[([^\]]+)\]\((https?://[^\s)]+)\))|(\*([^*\n]+)\*)|(\[([^\]\n]+)\])|(https?://[^\s<>()\[\]]+)|(:([A-Za-z0-9_+\-\u4E00-\u9FFF]+):)""",
     )
 
     fun parse(raw: String): ParsedMessage {
@@ -49,6 +50,9 @@ object SekaiMessageParser {
             if (parsedToken != null) {
                 segments.add(parsedToken.segment)
                 cursor = parsedToken.endIndex
+                if (parsedToken.segment is MessageSegment.ReplyRef && cursor < raw.length && raw[cursor] == ' ') {
+                    cursor++
+                }
             } else {
                 // Malformed token: emit literal prefix and advance to avoid infinite loop.
                 segments.add(MessageSegment.PlainText(OPEN_PREFIX))
@@ -192,8 +196,9 @@ object SekaiMessageParser {
                 durationSec = descriptions["duration"]?.toDoubleOrNull(),
             )
             "Reply" -> {
-                val ts = payload.trim().toLongOrNull()
-                if (ts != null) MessageSegment.ReplyRef(ts) else MessageSegment.UnknownToken(type, rawToken)
+                val id = payload.trim().toLongOrNull()
+                val isSeq = descriptions["ref"].equals("seq", ignoreCase = true)
+                if (id != null) MessageSegment.ReplyRef(id, isSeq = isSeq) else MessageSegment.UnknownToken(type, rawToken)
             }
             "Embed" -> MessageSegment.EmbedCard(
                 url = payload.trim(),
@@ -224,7 +229,7 @@ object SekaiMessageParser {
         var lastIndex = 0
         for (match in FENCED_CODE_REGEX.findAll(text)) {
             if (match.range.first > lastIndex) {
-                parseInline(text.substring(lastIndex, match.range.first), out)
+                parseBlocksAndInline(text.substring(lastIndex, match.range.first), out)
             }
             val lang = match.groupValues[1].ifBlank { "plain" }
             val code = match.groupValues[2].trimEnd('\n')
@@ -232,8 +237,47 @@ object SekaiMessageParser {
             lastIndex = match.range.last + 1
         }
         if (lastIndex < text.length) {
-            parseInline(text.substring(lastIndex), out)
+            parseBlocksAndInline(text.substring(lastIndex), out)
         }
+    }
+
+    private fun parseBlocksAndInline(text: String, out: MutableList<MessageSegment>) {
+        if (!text.contains('>')) {
+            parseInline(text, out)
+            return
+        }
+        val lines = text.split('\n')
+        val normalBuf = StringBuilder()
+        val quoteBuf = StringBuilder()
+
+        fun flushNormal() {
+            if (normalBuf.isNotEmpty()) {
+                parseInline(normalBuf.toString(), out)
+                normalBuf.clear()
+            }
+        }
+
+        fun flushQuote() {
+            if (quoteBuf.isNotEmpty()) {
+                out.add(MessageSegment.Blockquote(quoteBuf.toString()))
+                quoteBuf.clear()
+            }
+        }
+
+        for (line in lines) {
+            val isQuoteLine = line.startsWith("> ") || line == ">"
+            if (isQuoteLine) {
+                flushNormal()
+                if (quoteBuf.isNotEmpty()) quoteBuf.append('\n')
+                quoteBuf.append(if (line.startsWith("> ")) line.substring(2) else "")
+            } else {
+                flushQuote()
+                if (normalBuf.isNotEmpty()) normalBuf.append('\n')
+                normalBuf.append(line)
+            }
+        }
+        flushQuote()
+        flushNormal()
     }
 
     private fun parseInline(text: String, out: MutableList<MessageSegment>) {
@@ -245,28 +289,144 @@ object SekaiMessageParser {
             when {
                 match.groups[2] != null -> out.add(MessageSegment.Bold(match.groupValues[2]))
                 match.groups[4] != null -> out.add(MessageSegment.Strikethrough(match.groupValues[4]))
-                match.groups[6] != null -> out.add(MessageSegment.InlineCode(match.groupValues[6]))
-                match.groups[8] != null -> out.add(
-                    MessageSegment.Link(label = match.groupValues[8], url = match.groupValues[9]),
+                match.groups[6] != null -> out.add(
+                    MessageSegment.FormattedText(text = match.groupValues[6], spoiler = true),
                 )
-                match.groups[11] != null -> out.add(MessageSegment.Italic(match.groupValues[11]))
-                match.groups[13] != null -> {
-                    val code = match.groupValues[13]
-                    if (isLikelyLegacySticker(code)) {
-                        out.add(MessageSegment.Stamp(code = code, custom = false))
+                match.groups[8] != null -> out.add(MessageSegment.InlineCode(match.groupValues[8]))
+                match.groups[10] != null -> out.add(
+                    MessageSegment.Link(label = match.groupValues[10], url = match.groupValues[11]),
+                )
+                match.groups[13] != null -> out.add(MessageSegment.Italic(match.groupValues[13]))
+                match.groups[15] != null -> {
+                    val inner = match.groupValues[15]
+                    val v1 = tryParseSekaiV1Bracket(inner)
+                    when {
+                        v1 != null -> out.add(v1)
+                        isLikelyLegacySticker(inner) -> out.add(MessageSegment.Stamp(code = inner, custom = false))
+                        else -> out.add(MessageSegment.PlainText(match.value))
+                    }
+                }
+                match.groups[16] != null -> {
+                    val url = match.groupValues[16]
+                    out.add(MessageSegment.Link(label = url, url = url))
+                }
+                match.groups[18] != null -> {
+                    val shortcode = match.groupValues[18]
+                    val emoji = EmojiCatalogRegistry.current.resolve(shortcode)
+                    if (emoji != null) {
+                        out.add(
+                            MessageSegment.Emoji(
+                                shortcode = emoji.shortcode,
+                                url = emoji.url,
+                                unicode = emoji.unicode,
+                            ),
+                        )
                     } else {
                         out.add(MessageSegment.PlainText(match.value))
                     }
-                }
-                match.groups[14] != null -> {
-                    val url = match.groupValues[14]
-                    out.add(MessageSegment.Link(label = url, url = url))
                 }
             }
             lastIndex = match.range.last + 1
         }
         if (lastIndex < text.length) {
             out.add(MessageSegment.PlainText(text.substring(lastIndex)))
+        }
+    }
+
+    private fun tryParseSekaiV1Bracket(inner: String): MessageSegment? {
+        val colon = inner.indexOf(':')
+        if (colon <= 0 || colon >= inner.lastIndex) return null
+        val kind = inner.substring(0, colon).trim().lowercase()
+        val data = inner.substring(colon + 1)
+        val parts = data.split('|')
+        return when (kind) {
+            "stamp" -> {
+                val id = parts.first().trim()
+                if (id.isNotEmpty() && id.all { it.isDigit() }) {
+                    MessageSegment.Stamp(code = "stamp$id", custom = false)
+                } else {
+                    null
+                }
+            }
+            "img", "sticker" -> {
+                val url = parts.first().trim().takeIf { it.startsWith("http://") || it.startsWith("https://") }
+                    ?: return null
+                MessageSegment.ImageItem(
+                    uuid = url,
+                    name = if (kind == "sticker") "sticker" else "image",
+                    alt = parts.getOrNull(1)?.takeIf { it.isNotBlank() },
+                    directUrl = url,
+                )
+            }
+            "file" -> {
+                val url = parts.first().trim().takeIf { it.startsWith("http://") || it.startsWith("https://") }
+                    ?: return null
+                val name = parts.getOrNull(1)?.takeIf { it.isNotBlank() } ?: "file"
+                val sizeKb = parts.getOrNull(2)?.toDoubleOrNull()
+                MessageSegment.FileItem(
+                    uuid = url,
+                    mimeType = "application/octet-stream",
+                    name = name,
+                    sizeKb = sizeKb,
+                    directUrl = url,
+                )
+            }
+            "audio" -> {
+                val url = parts.first().trim().takeIf { it.startsWith("http://") || it.startsWith("https://") }
+                    ?: return null
+                MessageSegment.FileItem(
+                    uuid = url,
+                    mimeType = "audio/mpeg",
+                    name = "Audio",
+                    durationSec = parts.getOrNull(1)?.toDoubleOrNull(),
+                    directUrl = url,
+                )
+            }
+            "music" -> {
+                val url = parts.first().trim().takeIf { it.startsWith("http://") || it.startsWith("https://") }
+                    ?: return null
+                val title = parts.getOrNull(1)?.takeIf { it.isNotBlank() } ?: "Music"
+                val artist = parts.getOrNull(2)?.takeIf { it.isNotBlank() }
+                val dur = parts.getOrNull(3)?.toDoubleOrNull()
+                MessageSegment.FileItem(
+                    uuid = url,
+                    mimeType = "audio/mpeg",
+                    name = title,
+                    title = title,
+                    artist = artist,
+                    durationSec = dur,
+                    directUrl = url,
+                )
+            }
+            "link" -> {
+                val url = parts.first().trim().takeIf { it.startsWith("http://") || it.startsWith("https://") }
+                    ?: return null
+                MessageSegment.EmbedCard(
+                    url = url,
+                    title = parts.getOrNull(1)?.takeIf { it.isNotBlank() },
+                    description = parts.getOrNull(2)?.takeIf { it.isNotBlank() },
+                )
+            }
+            "color", "truecolor" -> {
+                if (parts.size < 2) return null
+                val hex = parts[0].trim().removePrefix("#")
+                val body = parts.drop(1).joinToString("|")
+                MessageSegment.FormattedText(
+                    text = body,
+                    colorHex = hex.takeIf { it.isNotBlank() },
+                    preserveColor = kind == "truecolor",
+                )
+            }
+            "re" -> {
+                val ts = parts.first().trim().toLongOrNull() ?: return null
+                MessageSegment.ReplyRef(timestampMs = ts)
+            }
+            "code" -> {
+                val lang = if (parts.size >= 2) parts[0].trim().ifBlank { "plain" } else "plain"
+                val code = if (parts.size >= 2) parts.drop(1).joinToString("|") else data
+                MessageSegment.CodeBlock(code = code, language = lang)
+            }
+            else -> null
         }
     }
 
@@ -285,9 +445,10 @@ object SekaiResourceResolver {
     private val NUMERIC_STAMP_REGEX = Regex("^stamp[_-]?(\\d+)$", RegexOption.IGNORE_CASE)
     private val DIGITS_ONLY_REGEX = Regex("^\\d+$")
 
-    fun resolveImageUrl(server: ServerProfile, uuid: String): String {
+    fun resolveImageUrl(server: ServerProfile, uuid: String, previewWidth: Int? = null): String {
         val base = (server.mediaBaseUrl ?: DEFAULT_MEDIA).trimEnd('/')
-        return "$base/images/${EncodingUtils.urlEncodePathSegment(uuid)}"
+        val url = "$base/images/${EncodingUtils.urlEncodePathSegment(uuid)}"
+        return if (previewWidth != null && previewWidth > 0) "$url?preview=1&w=$previewWidth" else url
     }
 
     fun resolveFileUrl(server: ServerProfile, uuid: String): String {

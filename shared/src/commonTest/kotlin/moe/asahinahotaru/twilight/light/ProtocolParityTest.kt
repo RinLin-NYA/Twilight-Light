@@ -1,0 +1,190 @@
+/*
+ * Copyright 2026 Twilight Light Contributors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ */
+package moe.asahinahotaru.twilight.light
+
+import moe.asahinahotaru.twilight.light.config.OfficialServerPresets
+import moe.asahinahotaru.twilight.light.core.network.TwilightJson
+import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatRoomProtocol
+import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatRoomServerEvent
+import moe.asahinahotaru.twilight.light.protocol.chatroom.RoomVisibilityFrame
+import moe.asahinahotaru.twilight.light.protocol.dm.UserInboxEvent
+import moe.asahinahotaru.twilight.light.protocol.dm.UserInboxSocketClient
+import moe.asahinahotaru.twilight.light.protocol.emoji.EmojiCatalogClient
+import moe.asahinahotaru.twilight.light.protocol.emoji.EmojiCatalogRegistry
+import moe.asahinahotaru.twilight.light.protocol.rooms.ManagedRoomEvent
+import moe.asahinahotaru.twilight.light.protocol.rooms.ManagedRoomSocketClient
+import moe.asahinahotaru.twilight.light.protocol.rooms.ManagedRoomsClient
+import moe.asahinahotaru.twilight.light.renderer.ast.MessageSegment
+import moe.asahinahotaru.twilight.light.renderer.parser.SekaiMessageParser
+import moe.asahinahotaru.twilight.light.storage.repository.CachedMessageModel
+import moe.asahinahotaru.twilight.light.ui.components.MessageSearchEngine
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class ProtocolParityTest {
+
+    @Test
+    fun userInboxParsesDmReadyAndDmErrorFrames() {
+        val ready = UserInboxSocketClient.parseFrame(
+            """{"type":"dm:ready","expiresAt":1765220000000,"revision":19,"mode":"full"}""",
+        )
+        val readyEvent = assertIs<UserInboxEvent.Ready>(ready)
+        assertEquals(19L, readyEvent.revision)
+        assertEquals(1765220000000L, readyEvent.authExpiresAt)
+
+        val err = UserInboxSocketClient.parseFrame("""{"type":"dm:error","code":"dm_unavailable"}""")
+        val errEvent = assertIs<UserInboxEvent.Error>(err)
+        assertEquals("dm_unavailable", errEvent.code)
+    }
+
+    @Test
+    fun chatRoomVisibilityFrameIncludesRequestIdAndParsesAck() {
+        val encoded = TwilightJson.encodeToString(
+            RoomVisibilityFrame.serializer(),
+            RoomVisibilityFrame(requestId = "req_vis_01", visibility = "hidden"),
+        )
+        assertTrue(encoded.contains("\"requestId\":\"req_vis_01\""))
+        assertTrue(encoded.contains("\"visibility\":\"hidden\""))
+
+        val parsed = ChatRoomProtocol.parseServerFrame(
+            """{"type":"room:visibility","requestId":"req_vis_01","visibility":"hidden"}""",
+        )
+        val event = assertIs<ChatRoomServerEvent.VisibilityUpdated>(parsed)
+        assertEquals("req_vis_01", event.requestId)
+        assertEquals("hidden", event.visibility)
+        assertEquals(null, event.code)
+    }
+
+    @Test
+    fun managedRoomReadyAcceptsExpiresAtFallback() {
+        val raw = """
+            {
+              "type": "ready",
+              "room": {"id": "r_demo", "name": "Studio"},
+              "role": "owner",
+              "visibility": "online",
+              "expiresAt": 1765230000000,
+              "online": [],
+              "members": [],
+              "messages": []
+            }
+        """.trimIndent()
+        val ready = assertIs<ManagedRoomEvent.Ready>(ManagedRoomSocketClient.parseFrame(raw))
+        assertEquals(1765230000000L, ready.authExpiresAt)
+        assertEquals("owner", ready.role)
+    }
+
+    @Test
+    fun parserSupportsMarkdownSpoilersBlockquotesAndSeqReplies() {
+        val raw = "<\$SEKAI:Reply:ref=seq:42> > line one\n> line two\nCheck ||secret text|| here"
+        val parsed = SekaiMessageParser.parse(raw)
+
+        val reply = parsed.segments.filterIsInstance<MessageSegment.ReplyRef>().single()
+        assertEquals(42L, reply.timestampMs)
+        assertTrue(reply.isSeq)
+
+        val quote = parsed.segments.filterIsInstance<MessageSegment.Blockquote>().single()
+        assertEquals("line one\nline two", quote.text)
+
+        val spoiler = parsed.segments.filterIsInstance<MessageSegment.FormattedText>().single()
+        assertTrue(spoiler.spoiler)
+        assertEquals("secret text", spoiler.text)
+    }
+
+    @Test
+    fun inviteLinkParserSupportsFullUrlAndShorthand() {
+        val roomId = "r_0123456789abcdef0123456789abcdef"
+        val secret = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+        val fullUrl = ManagedRoomsClient.buildInviteUrl(OfficialServerPresets.NIGHTCORD, roomId, secret)
+        val parsedFull = ManagedRoomsClient.parseInviteInput(fullUrl)
+        assertNotNull(parsedFull)
+        assertEquals(roomId, parsedFull.roomId)
+        assertEquals(secret, parsedFull.secret)
+
+        val parsedShort = ManagedRoomsClient.parseInviteInput("$roomId#$secret")
+        assertNotNull(parsedShort)
+        assertEquals(roomId, parsedShort.roomId)
+        assertEquals(secret, parsedShort.secret)
+
+        assertNull(ManagedRoomsClient.parseInviteInput("not-an-invite"))
+    }
+
+    @Test
+    fun emojiDataJsParserAndSekaiParserResolveShortcodes() {
+        val sampleJs = """
+            (function(global) {
+              const categories = {
+                "bilibili": ["doge", "ok"],
+                "smileys_&_emotion": ["grinning_face"]
+              };
+              global.NightcordEmojiData = { baseUrl: "https://emojis.nightcord.de5.net", categories };
+            })(window);
+        """.trimIndent()
+        val catalog = EmojiCatalogClient.parseEmojiDataJs(sampleJs)
+        assertNotNull(catalog)
+        assertEquals(3, catalog.entries.size)
+        val doge = catalog.resolve("DOGE")
+        assertNotNull(doge)
+        assertEquals("https://emojis.nightcord.de5.net/bilibili/doge.png", doge.url)
+        assertEquals("doge", catalog.search("dog").first().shortcode)
+
+        val prev = EmojiCatalogRegistry.current
+        try {
+            EmojiCatalogRegistry.current = catalog
+            val parsed = SekaiMessageParser.parse("Hello :doge: and :unknown_code:")
+            val emojiSeg = parsed.segments.filterIsInstance<MessageSegment.Emoji>().single()
+            assertEquals("doge", emojiSeg.shortcode)
+            assertTrue(parsed.segments.filterIsInstance<MessageSegment.PlainText>().any { it.text.contains(":unknown_code:") })
+        } finally {
+            EmojiCatalogRegistry.current = prev
+        }
+    }
+
+    @Test
+    fun parserSupportsSekaiV1LegacyTokens() {
+        val raw = "[music:https://example.com/a.mp3|Night Song|Kanade|210] [color:#ff66aa|Pink] [re:1700000000000|hi] [stamp:0042]"
+        val parsed = SekaiMessageParser.parse(raw)
+
+        val music = parsed.segments.filterIsInstance<MessageSegment.FileItem>().single()
+        assertEquals("audio/mpeg", music.mimeType)
+        assertEquals("Night Song", music.title)
+        assertEquals("Kanade", music.artist)
+        assertEquals(210.0, music.durationSec)
+        assertEquals("https://example.com/a.mp3", music.directUrl)
+
+        val colored = parsed.segments.filterIsInstance<MessageSegment.FormattedText>().single()
+        assertEquals("ff66aa", colored.colorHex)
+        assertEquals("Pink", colored.text)
+
+        val reply = parsed.segments.filterIsInstance<MessageSegment.ReplyRef>().single()
+        assertEquals(1700000000000L, reply.timestampMs)
+
+        val stamp = parsed.segments.filterIsInstance<MessageSegment.Stamp>().single()
+        assertEquals("stamp0042", stamp.code)
+    }
+
+    @Test
+    fun messageSearchFiltersByKeywordAndSenderInReverseOrder() {
+        val list = listOf(
+            CachedMessageModel("m1", "ROOM", "r", null, "u1", "Kanade", null, "first melody draft", 1000L),
+            CachedMessageModel("m2", "ROOM", "r", null, "u2", "Mafuyu", null, "lyrics for melody", 2000L),
+            CachedMessageModel("m3", "ROOM", "r", null, "u1", "Kanade", null, "updated melody mix", 3000L),
+        )
+        val allMelody = MessageSearchEngine.search(list, query = "melody")
+        assertEquals(listOf("m3", "m2", "m1"), allMelody.map { it.messageId })
+
+        val kanadeOnly = MessageSearchEngine.search(list, query = "melody", senderFilter = "kanade")
+        assertEquals(listOf("m3", "m1"), kanadeOnly.map { it.messageId })
+    }
+}

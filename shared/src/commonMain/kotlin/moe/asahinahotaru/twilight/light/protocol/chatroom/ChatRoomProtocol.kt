@@ -31,6 +31,8 @@ const val MAX_CHAT_MESSAGE_UTF16 = 256
 data class ChatUserProfile(
     val id: String = "",
     val displayName: String = "",
+    val username: String = "",
+    val bio: String = "",
     val authenticated: Boolean = false,
     val avatarUrl: String? = null,
     val isMobile: Boolean = false,
@@ -74,6 +76,7 @@ data class SendChatMessageFrame(
 @Serializable
 data class RoomVisibilityFrame(
     val type: String = "room:visibility",
+    val requestId: String,
     val visibility: String,
 )
 
@@ -151,6 +154,12 @@ sealed interface ChatRoomServerEvent {
 
     data class VoiceStateChanged(
         val snapshot: VoicePresenceSnapshot,
+    ) : ChatRoomServerEvent
+
+    data class VisibilityUpdated(
+        val requestId: String,
+        val visibility: String?,
+        val code: String?,
     ) : ChatRoomServerEvent
 
     data class Ignored(val rawType: String?) : ChatRoomServerEvent
@@ -281,6 +290,13 @@ object ChatRoomProtocol {
                 val snapshotObj = runCatching { obj["snapshot"]?.jsonObject }.getOrNull()
                 return ChatRoomServerEvent.VoiceStateChanged(
                     snapshot = VoiceProtocol.parsePresenceSnapshot(snapshotObj),
+                )
+            }
+            "room:visibility" -> {
+                return ChatRoomServerEvent.VisibilityUpdated(
+                    requestId = obj["requestId"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    visibility = obj["visibility"]?.jsonPrimitive?.contentOrNull,
+                    code = obj["code"]?.jsonPrimitive?.contentOrNull,
                 )
             }
         }

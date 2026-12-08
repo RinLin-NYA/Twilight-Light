@@ -59,8 +59,6 @@ import androidx.compose.ui.unit.dp
 import moe.asahinahotaru.twilight.light.domain.state.TwilightAppStore
 import moe.asahinahotaru.twilight.light.domain.state.TwilightUiState
 import moe.asahinahotaru.twilight.light.domain.state.WorkspaceSection
-import moe.asahinahotaru.twilight.light.protocol.chatroom.MentionCandidate
-import moe.asahinahotaru.twilight.light.protocol.chatroom.MentionKind
 import moe.asahinahotaru.twilight.light.ui.chat.ChannelHeaderBar
 import moe.asahinahotaru.twilight.light.ui.chat.ChatComposerBar
 import moe.asahinahotaru.twilight.light.ui.chat.MessageTimeline
@@ -76,8 +74,13 @@ import org.jetbrains.compose.resources.stringResource
 import twilight_light.shared.generated.resources.Res
 import twilight_light.shared.generated.resources.action_dismiss
 import twilight_light.shared.generated.resources.dm_accept
+import twilight_light.shared.generated.resources.dm_allow_incoming
+import twilight_light.shared.generated.resources.dm_reaccept_action
+import twilight_light.shared.generated.resources.dm_refused_banner
 import twilight_light.shared.generated.resources.dm_reject
+import twilight_light.shared.generated.resources.dm_rejected_banner
 import twilight_light.shared.generated.resources.dm_request_pending_banner
+import twilight_light.shared.generated.resources.managed_room_archived_banner
 
 /**
  * Modern Discord-inspired desktop multi-pane shell:
@@ -126,6 +129,7 @@ fun DesktopBaseplate(
                         servers = state.servers,
                         activeServerId = state.activeServer.id,
                         isDmSelected = state.workspaceSection == WorkspaceSection.DIRECT_MESSAGES,
+                        dmUnreadCount = state.dmConversations.filterNot { it.hidden }.sumOf { it.unread },
                         bottomDockPadding = bottomDockPadding,
                         onSelectDms = { store.selectWorkspaceSection(WorkspaceSection.DIRECT_MESSAGES) },
                         onSelectServer = store::selectServer,
@@ -193,16 +197,7 @@ fun DesktopBaseplate(
                         onlineMembers = state.onlineMembers,
                         offlineMembers = state.offlineMembers,
                         onMentionMember = { member ->
-                            store.insertMentionIntoDraft(
-                                MentionCandidate(
-                                    kind = MentionKind.USER,
-                                    id = member.id,
-                                    displayName = member.displayName.ifBlank { member.id },
-                                    avatarUrl = member.avatarUrl,
-                                    isOnline = member.online,
-                                    authenticated = member.authenticated,
-                                ),
-                            )
+                            store.openProfileCard(member)
                         },
                         modifier = Modifier.width(memberWidth),
                     )
@@ -237,16 +232,7 @@ fun DesktopBaseplate(
                 onlineMembers = state.onlineMembers,
                 offlineMembers = state.offlineMembers,
                 onMentionMember = { member ->
-                    store.insertMentionIntoDraft(
-                        MentionCandidate(
-                            kind = MentionKind.USER,
-                            id = member.id,
-                            displayName = member.displayName.ifBlank { member.id },
-                            avatarUrl = member.avatarUrl,
-                            isOnline = member.online,
-                            authenticated = member.authenticated,
-                        ),
-                    )
+                    store.openProfileCard(member)
                     mediumMembersOverlayOpen = false
                 },
                 onCloseOverlay = { mediumMembersOverlayOpen = false },
@@ -335,32 +321,87 @@ internal fun ChatCardSurface(
                 }
             }
 
-            // DM pending request banner
-            val activeDm = state.activeDmConversation
-            if (state.workspaceSection == WorkspaceSection.DIRECT_MESSAGES &&
-                activeDm != null &&
-                activeDm.state == "pending" &&
-                activeDm.initiator != state.activeSlot.accountKey
+            // Archived Managed Room read-only banner
+            if (state.workspaceSection == WorkspaceSection.MANAGED_ROOMS &&
+                state.activeManagedRoom?.status == "archived"
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(colors.accentMuted)
+                        .background(colors.elevatedBg)
                         .padding(horizontal = 14.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        text = stringResource(Res.string.dm_request_pending_banner),
-                        color = colors.textPrimary,
+                        text = stringResource(Res.string.managed_room_archived_banner),
+                        color = colors.textMuted,
                         style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.weight(1f),
                     )
-                    Button(onClick = { store.respondToDmRequest(activeDm.id, accept = true) }) {
-                        Text(stringResource(Res.string.dm_accept))
+                }
+            }
+
+            // DM pending / rejected / refused banners
+            val activeDm = state.activeDmConversation
+            if (state.workspaceSection == WorkspaceSection.DIRECT_MESSAGES && activeDm != null) {
+                if (activeDm.state == "pending" && activeDm.initiator != state.activeSlot.accountKey) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(colors.accentMuted)
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = stringResource(Res.string.dm_request_pending_banner),
+                            color = colors.textPrimary,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Button(onClick = { store.respondToDmRequest(activeDm.id, accept = true) }) {
+                            Text(stringResource(Res.string.dm_accept))
+                        }
+                        OutlinedButton(onClick = { store.respondToDmRequest(activeDm.id, accept = false) }) {
+                            Text(stringResource(Res.string.dm_reject))
+                        }
                     }
-                    OutlinedButton(onClick = { store.respondToDmRequest(activeDm.id, accept = false) }) {
-                        Text(stringResource(Res.string.dm_reject))
+                } else if (activeDm.state == "rejected") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(colors.elevatedBg)
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = stringResource(Res.string.dm_rejected_banner),
+                            color = colors.textSecondary,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Button(onClick = { store.respondToDmRequest(activeDm.id, accept = true) }) {
+                            Text(stringResource(Res.string.dm_reaccept_action))
+                        }
+                    }
+                } else if (activeDm.refuseIncoming) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(colors.danger.copy(alpha = 0.12f))
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = stringResource(Res.string.dm_refused_banner),
+                            color = colors.danger,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedButton(onClick = { store.setDmRefuseIncoming(activeDm.id, false) }) {
+                            Text(stringResource(Res.string.dm_allow_incoming))
+                        }
                     }
                 }
             }

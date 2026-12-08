@@ -49,6 +49,11 @@ data class RelationshipResponse(
 )
 
 @Serializable
+private data class PublicProfileWrapper(
+    val profile: ChatUserProfile? = null,
+)
+
+@Serializable
 data class DmConversation(
     val id: String,
     val ownerId: String = "",
@@ -148,6 +153,34 @@ class SocialDmApiException(
  * REST client for Nightcord Friends (/api/social/...) and Direct Messages (/api/dm/...).
  */
 class SocialAndDmClient {
+
+    suspend fun fetchPublicProfile(
+        server: ServerProfile,
+        httpClient: HttpClient,
+        accountId: String,
+    ): ChatUserProfile? {
+        val response = httpClient.get("${server.chatBaseUrl.trimEnd('/')}/api/social/profile") {
+            parameter("id", accountId)
+        }
+        val text = response.bodyAsText()
+        if (!response.status.isSuccess()) throw parseError(response.status.value, text)
+        return TwilightJson.decodeFromString(PublicProfileWrapper.serializer(), text).profile
+    }
+
+    suspend fun fetchRelationship(
+        server: ServerProfile,
+        httpClient: HttpClient,
+        accessToken: String,
+        accountId: String,
+    ): RelationshipResponse {
+        val response = httpClient.get("${server.chatBaseUrl.trimEnd('/')}/api/social/relationship") {
+            header(HttpHeaders.Authorization, "Bearer $accessToken")
+            parameter("id", accountId)
+        }
+        val text = response.bodyAsText()
+        if (!response.status.isSuccess()) throw parseError(response.status.value, text)
+        return TwilightJson.decodeFromString(RelationshipResponse.serializer(), text)
+    }
 
     suspend fun registerSocialProfile(
         server: ServerProfile,
@@ -283,6 +316,7 @@ class SocialAndDmClient {
         text: String,
         clientMessageId: String,
         replyToSeq: Long? = null,
+        kind: String = "text",
     ): DmSendResponse {
         val response = httpClient.post(
             "${server.chatBaseUrl.trimEnd('/')}/api/dm/conversations/$conversationId/messages",
@@ -292,7 +326,7 @@ class SocialAndDmClient {
             setBody(
                 TwilightJson.encodeToString(
                     SendDmBody.serializer(),
-                    SendDmBody(text = text, clientMessageId = clientMessageId, replyTo = replyToSeq),
+                    SendDmBody(kind = kind, text = text, clientMessageId = clientMessageId, replyTo = replyToSeq),
                 ),
             )
         }

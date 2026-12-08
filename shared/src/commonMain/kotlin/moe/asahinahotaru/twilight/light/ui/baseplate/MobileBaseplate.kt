@@ -38,8 +38,6 @@ import kotlinx.coroutines.launch
 import moe.asahinahotaru.twilight.light.domain.state.TwilightAppStore
 import moe.asahinahotaru.twilight.light.domain.state.TwilightUiState
 import moe.asahinahotaru.twilight.light.domain.state.WorkspaceSection
-import moe.asahinahotaru.twilight.light.protocol.chatroom.MentionCandidate
-import moe.asahinahotaru.twilight.light.protocol.chatroom.MentionKind
 import moe.asahinahotaru.twilight.light.ui.components.TimelineScrollRegistry
 import moe.asahinahotaru.twilight.light.ui.members.MemberSidebar
 import moe.asahinahotaru.twilight.light.ui.sidebar.AccountAndVoiceDock
@@ -141,6 +139,7 @@ fun MobileBaseplate(
                             servers = state.servers,
                             activeServerId = state.activeServer.id,
                             isDmSelected = state.workspaceSection == WorkspaceSection.DIRECT_MESSAGES,
+                            dmUnreadCount = state.dmConversations.filterNot { it.hidden }.sumOf { it.unread },
                             bottomDockPadding = bottomDockPadding,
                             onSelectDms = { store.selectWorkspaceSection(WorkspaceSection.DIRECT_MESSAGES) },
                             onSelectServer = store::selectServer,
@@ -171,16 +170,7 @@ fun MobileBaseplate(
                     onlineMembers = state.onlineMembers,
                     offlineMembers = state.offlineMembers,
                     onMentionMember = { member ->
-                        store.insertMentionIntoDraft(
-                            MentionCandidate(
-                                kind = MentionKind.USER,
-                                id = member.id,
-                                displayName = member.displayName.ifBlank { member.id },
-                                avatarUrl = member.avatarUrl,
-                                isOnline = member.online,
-                                authenticated = member.authenticated,
-                            ),
-                        )
+                        store.openProfileCard(member)
                         closeToCenter()
                     },
                     onCloseOverlay = ::closeToCenter,

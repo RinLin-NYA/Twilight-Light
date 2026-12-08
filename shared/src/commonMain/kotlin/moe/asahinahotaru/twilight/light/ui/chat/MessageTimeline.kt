@@ -75,6 +75,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.number
@@ -83,6 +84,7 @@ import moe.asahinahotaru.twilight.light.config.ServerProfile
 import moe.asahinahotaru.twilight.light.domain.state.TwilightAppStore
 import moe.asahinahotaru.twilight.light.domain.state.TwilightUiState
 import moe.asahinahotaru.twilight.light.domain.state.WorkspaceSection
+import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatUserProfile
 import moe.asahinahotaru.twilight.light.protocol.chatroom.MentionCandidate
 import moe.asahinahotaru.twilight.light.protocol.chatroom.MentionKind
 import moe.asahinahotaru.twilight.light.protocol.chatroom.MentionProtocol
@@ -162,6 +164,16 @@ fun MessageTimeline(
     val colors = LocalTwilightColors.current
     val coroutineScope = rememberCoroutineScope()
     val messagesByTs = remember(state.messages) { state.messages.associateBy { it.createdAtMs } }
+    val messagesBySeq = remember(state.messages) {
+        buildMap<Long, CachedMessageModel> {
+            for (msg in state.messages) {
+                if (msg.channelKind == "MANAGED_ROOM" || msg.channelKind == "DM") {
+                    val seq = msg.messageId.substringAfterLast('_').toLongOrNull()
+                    if (seq != null && seq > 0L) put(seq, msg)
+                }
+            }
+        }
+    }
 
     val channelKey = when (state.workspaceSection) {
         WorkspaceSection.PUBLIC_ROOMS -> "pub:${state.activeRoomId}"
@@ -238,6 +250,22 @@ fun MessageTimeline(
         scrollEntry.snapshot = update.snapshot
         if (update.action == TimelineScrollAction.JUMP_TO_BOTTOM && totalListItems > 0) {
             listState.scrollToItem((totalListItems - 1).coerceAtLeast(0))
+        }
+    }
+
+    var highlightedMessageId by remember(channelScopeKey) { mutableStateOf<String?>(null) }
+    LaunchedEffect(state.jumpToMessageId, state.messages.size, state.hasMoreHistory) {
+        val targetId = state.jumpToMessageId ?: return@LaunchedEffect
+        val idx = state.messages.indexOfFirst { it.messageId == targetId }
+        store.clearJumpToMessage()
+        if (idx >= 0) {
+            val headerOffset = if (state.hasMoreHistory) 1 else 0
+            listState.scrollToItem((idx + headerOffset).coerceAtLeast(0))
+            highlightedMessageId = targetId
+            delay(1800L)
+            if (highlightedMessageId == targetId) {
+                highlightedMessageId = null
+            }
         }
     }
 
@@ -318,6 +346,9 @@ fun MessageTimeline(
                     currentDisplayName = currentDisplayName,
                     isTouchPlatform = isTouchPlatform,
                     lookupReply = { ts -> messagesByTs[ts] },
+                    lookupReplyBySeq = { seq -> messagesBySeq[seq] },
+                    isHighlighted = message.messageId == highlightedMessageId,
+                    onJumpToReply = { targetId -> store.requestJumpToMessage(targetId) },
                     onReply = { store.setReplyTarget(message) },
                     onCopyText = { copyTextToPlatformClipboard(message.content) },
                     onMentionUser = { uid, display ->
@@ -329,6 +360,20 @@ fun MessageTimeline(
                             ),
                         )
                     },
+                    onOpenProfile = { msg ->
+                        val known = state.presence.onlineMembers.firstOrNull {
+                            (!msg.senderId.isNullOrBlank() && it.id == msg.senderId) || it.displayName == msg.senderName
+                        } ?: state.presence.offlineMembers.firstOrNull {
+                            !msg.senderId.isNullOrBlank() && it.id == msg.senderId
+                        } ?: ChatUserProfile(
+                            id = msg.senderId.orEmpty(),
+                            displayName = msg.senderName,
+                            authenticated = !msg.senderId.isNullOrBlank(),
+                            avatarUrl = msg.senderAvatarUrl,
+                        )
+                        store.openProfileCard(known)
+                    },
+                    onRetryFailed = { store.retryFailedMessage(message) },
                     onImageClick = store::setPreviewImageUrl,
                 )
             }
@@ -385,9 +430,14 @@ private fun DiscordMessageRow(
     currentDisplayName: String,
     isTouchPlatform: Boolean,
     lookupReply: (Long) -> CachedMessageModel?,
+    lookupReplyBySeq: (Long) -> CachedMessageModel?,
+    isHighlighted: Boolean,
+    onJumpToReply: (String) -> Unit,
     onReply: () -> Unit,
     onCopyText: () -> Unit,
     onMentionUser: (String, String) -> Unit,
+    onOpenProfile: (CachedMessageModel) -> Unit,
+    onRetryFailed: () -> Unit,
     onImageClick: (String) -> Unit,
 ) {
     val colors = LocalTwilightColors.current
@@ -419,12 +469,13 @@ private fun DiscordMessageRow(
 
     val rowBg by animateColorAsState(
         targetValue = when {
+            isHighlighted -> colors.accent.copy(alpha = 0.24f)
             mentionsMe && isHovered -> colors.mentionBg.copy(alpha = 0.34f)
             mentionsMe -> colors.mentionBg
             isHovered || showContextMenu -> colors.hoverBg
             else -> Color.Transparent
         },
-        animationSpec = tween(100),
+        animationSpec = tween(160),
     )
     val mentionBarColor = colors.mentionBar
 
@@ -548,9 +599,7 @@ private fun DiscordMessageRow(
                     modifier = Modifier
                         .padding(top = 2.dp)
                         .handCursor()
-                        .clickable {
-                            onMentionUser(message.senderId.orEmpty(), message.senderName)
-                        },
+                        .clickable { onOpenProfile(message) },
                 )
             } else {
                 Box(
@@ -593,9 +642,7 @@ private fun DiscordMessageRow(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier
                                 .handCursor()
-                                .clickable {
-                                    onMentionUser(message.senderId.orEmpty(), message.senderName)
-                                },
+                                .clickable { onOpenProfile(message) },
                         )
                         when (identity.badge) {
                             MessageIdentityBadge.AI -> {
@@ -636,10 +683,16 @@ private fun DiscordMessageRow(
                             )
                         } else if (message.deliveryState == DeliveryState.FAILED) {
                             Text(
-                                text = "!",
+                                text = "↻ !",
                                 color = colors.danger,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(colors.danger.copy(alpha = 0.14f))
+                                    .handCursor()
+                                    .clickable(onClick = onRetryFailed)
+                                    .padding(horizontal = 5.dp, vertical = 1.dp),
                             )
                         }
                     }
@@ -649,6 +702,8 @@ private fun DiscordMessageRow(
                     rawContent = identity.displayContent,
                     serverProfile = serverProfile,
                     lookupReplyMessage = lookupReply,
+                    lookupReplyBySeq = lookupReplyBySeq,
+                    onJumpToReply = onJumpToReply,
                     currentUserId = currentUserId,
                     currentDisplayName = currentDisplayName,
                     onMentionClick = { mention ->

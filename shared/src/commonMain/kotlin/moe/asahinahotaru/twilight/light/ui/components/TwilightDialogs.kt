@@ -43,8 +43,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -506,6 +512,17 @@ fun FullscreenImagePreviewDialog(
     imageUrl: String,
     onDismiss: () -> Unit,
 ) {
+    val uriHandler = LocalUriHandler.current
+    var scale by remember(imageUrl) { mutableStateOf(1f) }
+    var rotation by remember(imageUrl) { mutableStateOf(0f) }
+    var offset by remember(imageUrl) { mutableStateOf(Offset.Zero) }
+    val viewerUrl = remember(imageUrl) {
+        if ("/images/" in imageUrl && "?" !in imageUrl) "$imageUrl?preview=1&w=1600" else imageUrl
+    }
+    val downloadUrl = remember(imageUrl) {
+        if ("/images/" in imageUrl && "?" !in imageUrl) "$imageUrl?download=1" else imageUrl
+    }
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -513,22 +530,89 @@ fun FullscreenImagePreviewDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.88f))
-                .clickable(onClick = onDismiss)
+                .background(Color.Black.copy(alpha = 0.90f))
+                .pointerInput(imageUrl) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            if (event.type == PointerEventType.Scroll) {
+                                val dy = event.changes.firstOrNull()?.scrollDelta?.y ?: 0f
+                                if (dy != 0f) {
+                                    scale = (scale * if (dy < 0f) 1.15f else 0.87f).coerceIn(0.5f, 5f)
+                                }
+                            }
+                        }
+                    }
+                }
+                .pointerInput(imageUrl) {
+                    detectTransformGestures { _, pan, zoom, _ ->
+                        scale = (scale * zoom).coerceIn(0.5f, 5f)
+                        offset = if (scale > 1f) offset + pan else Offset.Zero
+                    }
+                }
                 .padding(24.dp),
             contentAlignment = Alignment.Center,
         ) {
             AsyncImage(
-                model = imageUrl,
+                model = viewerUrl,
                 contentDescription = imageUrl,
                 contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                        rotationZ = rotation
+                        translationX = offset.x
+                        translationY = offset.y
+                    },
             )
-            OutlinedButton(
-                onClick = onDismiss,
-                modifier = Modifier.align(Alignment.TopEnd),
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color.Black.copy(alpha = 0.65f))
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(stringResource(Res.string.action_close), color = Color.White)
+                TextButton(onClick = { scale = (scale / 1.25f).coerceIn(0.5f, 5f) }) {
+                    Text("−", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+                Text(
+                    text = "${(scale * 100).toInt()}%",
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelMedium,
+                )
+                TextButton(onClick = { scale = (scale * 1.25f).coerceIn(0.5f, 5f) }) {
+                    Text("+", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+                TextButton(onClick = { rotation = (rotation + 90f) % 360f }) {
+                    Text("↻", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+                TextButton(
+                    onClick = {
+                        scale = 1f
+                        rotation = 0f
+                        offset = Offset.Zero
+                    },
+                ) {
+                    Text("1:1", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                }
+                TextButton(
+                    onClick = {
+                        try {
+                            uriHandler.openUri(downloadUrl)
+                        } catch (_: Exception) {
+                            // Ignore unhandled URI errors
+                        }
+                    },
+                ) {
+                    Text("↓", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(onClick = onDismiss) {
+                    Text(stringResource(Res.string.action_close), color = Color.White)
+                }
             }
         }
     }

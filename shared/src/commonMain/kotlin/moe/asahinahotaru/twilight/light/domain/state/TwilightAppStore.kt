@@ -49,6 +49,9 @@ import moe.asahinahotaru.twilight.light.protocol.dm.SocialAndDmClient
 import moe.asahinahotaru.twilight.light.protocol.dm.SocialPerson
 import moe.asahinahotaru.twilight.light.protocol.dm.UserInboxEvent
 import moe.asahinahotaru.twilight.light.protocol.dm.UserInboxSocketClient
+import moe.asahinahotaru.twilight.light.protocol.emoji.EmojiCatalogClient
+import moe.asahinahotaru.twilight.light.protocol.emoji.EmojiCatalogIndex
+import moe.asahinahotaru.twilight.light.protocol.emoji.EmojiEntry
 import moe.asahinahotaru.twilight.light.protocol.nako.NakoAiClient
 import moe.asahinahotaru.twilight.light.protocol.nako.NakoHistoryItem
 import moe.asahinahotaru.twilight.light.protocol.nako.NakoPersona
@@ -58,6 +61,8 @@ import moe.asahinahotaru.twilight.light.protocol.roleplay.RoleValidationResult
 import moe.asahinahotaru.twilight.light.protocol.roleplay.RoleplayCommand
 import moe.asahinahotaru.twilight.light.protocol.roleplay.RoleplayProtocol
 import moe.asahinahotaru.twilight.light.protocol.rooms.ManagedRoomEvent
+import moe.asahinahotaru.twilight.light.protocol.rooms.ManagedRoomInvite
+import moe.asahinahotaru.twilight.light.protocol.rooms.ManagedRoomMemberRecord
 import moe.asahinahotaru.twilight.light.protocol.rooms.ManagedRoomMessage
 import moe.asahinahotaru.twilight.light.protocol.rooms.ManagedRoomSocketClient
 import moe.asahinahotaru.twilight.light.protocol.rooms.ManagedRoomSummary
@@ -104,6 +109,13 @@ data class NakoStreamingState(
     val reasoning: String = "",
 )
 
+data class ProfileCardState(
+    val profile: ChatUserProfile,
+    val relationshipState: String = "none",
+    val requestId: String? = null,
+    val loading: Boolean = false,
+)
+
 data class TwilightUiState(
     val servers: List<ServerProfile> = listOf(OfficialServerPresets.NIGHTCORD),
     val activeServer: ServerProfile = OfficialServerPresets.NIGHTCORD,
@@ -121,7 +133,19 @@ data class TwilightUiState(
     val myManagedRooms: List<ManagedRoomSummary> = emptyList(),
     val lobbyManagedRooms: List<ManagedRoomSummary> = emptyList(),
     val activeManagedRoomId: String? = null,
+    val activeManagedRoomRole: String? = null,
+    val roomVisibility: String = "online",
     val visibilityConsent: VisibilityConsentRequirement? = null,
+    val showManagedRoomSettingsDialog: Boolean = false,
+    val managedRoomAdminBusy: Boolean = false,
+    val managedRoomInvites: List<ManagedRoomInvite> = emptyList(),
+    val managedRoomCreatedInviteUrl: String? = null,
+    val managedRoomMembersList: List<ManagedRoomMemberRecord> = emptyList(),
+    val showJoinByInviteDialog: Boolean = false,
+    val invitePreviewRoom: ManagedRoomSummary? = null,
+    val invitePreviewError: String? = null,
+    val invitePreviewBusy: Boolean = false,
+    val activeProfileCard: ProfileCardState? = null,
     val dmConversations: List<DmConversation> = emptyList(),
     val activeDmId: String? = null,
     val friends: List<SocialPerson> = emptyList(),
@@ -138,6 +162,9 @@ data class TwilightUiState(
     val presence: RoomPresenceState = RoomPresenceState(),
     val stickers: List<StickerEntry> = emptyList(),
     val stickersLoading: Boolean = false,
+    val emojiCatalog: EmojiCatalogIndex = EmojiCatalogIndex.FALLBACK,
+    val showMessageSearchDialog: Boolean = false,
+    val jumpToMessageId: String? = null,
     val draftText: String = "",
     val replyTarget: CachedMessageModel? = null,
     val uploadProgress: Float? = null,
@@ -209,6 +236,7 @@ class TwilightAppStore(
     private val managedRoomsClient: ManagedRoomsClient,
     private val socialAndDmClient: SocialAndDmClient,
     private val stickerCatalogClient: StickerCatalogClient,
+    private val emojiCatalogClient: EmojiCatalogClient = EmojiCatalogClient(),
     private val storageV2Client: StorageV2Client,
     private val nakoAiClient: NakoAiClient,
     private val voiceRestClient: VoiceRestClient,
@@ -859,6 +887,385 @@ class TwilightAppStore(
         }
     }
 
+    fun setRoomVisibility(visibility: String) {
+        val current = _state.value
+        if (!current.isAuthenticated) return
+        val scope = accountScope ?: return
+        scope.launch {
+            val ok = when (current.workspaceSection) {
+                WorkspaceSection.PUBLIC_ROOMS -> publicSocket?.setVisibility(visibility) == true
+                WorkspaceSection.MANAGED_ROOMS -> managedSocket?.confirmVisibility(visibility, null) == true
+                WorkspaceSection.DIRECT_MESSAGES -> false
+            }
+            if (ok) {
+                _state.update { it.copy(roomVisibility = visibility) }
+            }
+        }
+    }
+
+    fun setShowManagedRoomSettingsDialog(show: Boolean) {
+        _state.update {
+            it.copy(
+                showManagedRoomSettingsDialog = show,
+                managedRoomCreatedInviteUrl = if (show) it.managedRoomCreatedInviteUrl else null,
+            )
+        }
+        if (show) refreshManagedRoomAdminData()
+    }
+
+    fun refreshManagedRoomAdminData() {
+        val current = _state.value
+        val roomId = current.activeManagedRoomId ?: return
+        if (!current.isAuthenticated) return
+        val scope = accountScope ?: return
+        val client = activeHttpClient ?: return
+        scope.launch {
+            _state.update { it.copy(managedRoomAdminBusy = true) }
+            try {
+                val token = obtainAccessToken(current.activeServer, current.activeSlot, client, false)
+                val detail = managedRoomsClient.getRoom(current.activeServer, client, token, roomId)
+                val isOwner = detail.role == "owner" || detail.room.ownerId == current.activeSlot.accountKey
+                val invites = if (isOwner) {
+                    runCatching { managedRoomsClient.listInvites(current.activeServer, client, token, roomId) }
+                        .getOrDefault(emptyList())
+                } else {
+                    emptyList()
+                }
+                val members = runCatching {
+                    managedRoomsClient.listMembers(
+                        server = current.activeServer,
+                        httpClient = client,
+                        accessToken = token,
+                        roomId = roomId,
+                        viewRosterOnly = !isOwner,
+                    ).members
+                }.getOrDefault(emptyList())
+                _state.update { state ->
+                    state.copy(
+                        activeManagedRoomRole = detail.role ?: state.activeManagedRoomRole,
+                        myManagedRooms = listOf(detail.room) + state.myManagedRooms.filterNot { it.id == detail.room.id },
+                        managedRoomInvites = invites,
+                        managedRoomMembersList = members,
+                        managedRoomAdminBusy = false,
+                    )
+                }
+            } catch (e: Exception) {
+                _state.update {
+                    it.copy(
+                        managedRoomAdminBusy = false,
+                        statusBanner = e.message ?: "Failed to load room details",
+                    )
+                }
+            }
+        }
+    }
+
+    fun updateManagedRoomSettings(
+        name: String,
+        description: String,
+        discoverability: String,
+        joinPolicy: String,
+        visibilityPolicy: String,
+    ) {
+        val current = _state.value
+        val roomId = current.activeManagedRoomId ?: return
+        if (!current.isAuthenticated) return
+        val scope = accountScope ?: return
+        val client = activeHttpClient ?: return
+        scope.launch {
+            _state.update { it.copy(managedRoomAdminBusy = true) }
+            try {
+                val token = obtainAccessToken(current.activeServer, current.activeSlot, client, false)
+                val updated = managedRoomsClient.updateRoom(
+                    server = current.activeServer,
+                    httpClient = client,
+                    accessToken = token,
+                    roomId = roomId,
+                    name = name,
+                    description = description,
+                    discoverability = discoverability,
+                    joinPolicy = joinPolicy,
+                    visibilityPolicy = visibilityPolicy,
+                )
+                _state.update { state ->
+                    state.copy(
+                        managedRoomAdminBusy = false,
+                        activeManagedRoomRole = updated.role ?: state.activeManagedRoomRole,
+                        myManagedRooms = listOf(updated.room) + state.myManagedRooms.filterNot { it.id == updated.room.id },
+                        statusBanner = null,
+                    )
+                }
+                refreshManagedRooms()
+            } catch (e: Exception) {
+                _state.update {
+                    it.copy(
+                        managedRoomAdminBusy = false,
+                        statusBanner = e.message ?: "Failed to update room settings",
+                    )
+                }
+            }
+        }
+    }
+
+    fun createManagedRoomInvite(expiresInSec: Long = 86400L, maxUses: Int = 1) {
+        val current = _state.value
+        val roomId = current.activeManagedRoomId ?: return
+        if (!current.isAuthenticated) return
+        val scope = accountScope ?: return
+        val client = activeHttpClient ?: return
+        scope.launch {
+            _state.update { it.copy(managedRoomAdminBusy = true) }
+            try {
+                val token = obtainAccessToken(current.activeServer, current.activeSlot, client, false)
+                val created = managedRoomsClient.createInvite(
+                    server = current.activeServer,
+                    httpClient = client,
+                    accessToken = token,
+                    roomId = roomId,
+                    expiresInSec = expiresInSec,
+                    maxUses = maxUses,
+                )
+                val inviteUrl = ManagedRoomsClient.buildInviteUrl(current.activeServer, roomId, created.secret)
+                val invites = runCatching {
+                    managedRoomsClient.listInvites(current.activeServer, client, token, roomId)
+                }.getOrDefault(_state.value.managedRoomInvites)
+                _state.update {
+                    it.copy(
+                        managedRoomAdminBusy = false,
+                        managedRoomCreatedInviteUrl = inviteUrl,
+                        managedRoomInvites = invites,
+                    )
+                }
+            } catch (e: Exception) {
+                _state.update {
+                    it.copy(
+                        managedRoomAdminBusy = false,
+                        statusBanner = e.message ?: "Failed to create invite",
+                    )
+                }
+            }
+        }
+    }
+
+    fun revokeManagedRoomInvite(inviteId: String) {
+        val current = _state.value
+        val roomId = current.activeManagedRoomId ?: return
+        if (!current.isAuthenticated) return
+        val scope = accountScope ?: return
+        val client = activeHttpClient ?: return
+        scope.launch {
+            _state.update { it.copy(managedRoomAdminBusy = true) }
+            try {
+                val token = obtainAccessToken(current.activeServer, current.activeSlot, client, false)
+                managedRoomsClient.revokeInvite(current.activeServer, client, token, roomId, inviteId)
+                _state.update { state ->
+                    state.copy(
+                        managedRoomAdminBusy = false,
+                        managedRoomInvites = state.managedRoomInvites.filterNot { it.id == inviteId },
+                    )
+                }
+            } catch (e: Exception) {
+                _state.update {
+                    it.copy(
+                        managedRoomAdminBusy = false,
+                        statusBanner = e.message ?: "Failed to revoke invite",
+                    )
+                }
+            }
+        }
+    }
+
+    fun moderateManagedRoomMember(accountId: String, action: String) {
+        val current = _state.value
+        val roomId = current.activeManagedRoomId ?: return
+        if (!current.isAuthenticated) return
+        val scope = accountScope ?: return
+        val client = activeHttpClient ?: return
+        scope.launch {
+            _state.update { it.copy(managedRoomAdminBusy = true) }
+            try {
+                val token = obtainAccessToken(current.activeServer, current.activeSlot, client, false)
+                managedRoomsClient.moderateMember(current.activeServer, client, token, roomId, accountId, action)
+                refreshManagedRoomAdminData()
+            } catch (e: Exception) {
+                _state.update {
+                    it.copy(
+                        managedRoomAdminBusy = false,
+                        statusBanner = e.message ?: "Member moderation failed",
+                    )
+                }
+            }
+        }
+    }
+
+    fun transferManagedRoomOwnership(targetAccountId: String) {
+        val current = _state.value
+        val roomId = current.activeManagedRoomId ?: return
+        if (!current.isAuthenticated) return
+        val scope = accountScope ?: return
+        val client = activeHttpClient ?: return
+        scope.launch {
+            _state.update { it.copy(managedRoomAdminBusy = true) }
+            try {
+                val token = obtainAccessToken(current.activeServer, current.activeSlot, client, false)
+                val updated = managedRoomsClient.transferOwnership(
+                    current.activeServer,
+                    client,
+                    token,
+                    roomId,
+                    targetAccountId,
+                )
+                _state.update { state ->
+                    state.copy(
+                        managedRoomAdminBusy = false,
+                        activeManagedRoomRole = updated.role ?: "member",
+                        myManagedRooms = listOf(updated.room) + state.myManagedRooms.filterNot { it.id == updated.room.id },
+                        managedRoomInvites = emptyList(),
+                        managedRoomCreatedInviteUrl = null,
+                    )
+                }
+                refreshManagedRoomAdminData()
+            } catch (e: Exception) {
+                _state.update {
+                    it.copy(
+                        managedRoomAdminBusy = false,
+                        statusBanner = e.message ?: "Failed to transfer ownership",
+                    )
+                }
+            }
+        }
+    }
+
+    fun archiveActiveManagedRoom() {
+        val current = _state.value
+        val roomId = current.activeManagedRoomId ?: return
+        if (!current.isAuthenticated) return
+        val scope = accountScope ?: return
+        val client = activeHttpClient ?: return
+        scope.launch {
+            _state.update { it.copy(managedRoomAdminBusy = true) }
+            try {
+                val token = obtainAccessToken(current.activeServer, current.activeSlot, client, false)
+                val updated = managedRoomsClient.archiveRoom(current.activeServer, client, token, roomId)
+                _state.update { state ->
+                    state.copy(
+                        managedRoomAdminBusy = false,
+                        showManagedRoomSettingsDialog = false,
+                        myManagedRooms = listOf(updated.room) + state.myManagedRooms.filterNot { it.id == updated.room.id },
+                        managedRoomInvites = emptyList(),
+                    )
+                }
+                refreshManagedRooms()
+            } catch (e: Exception) {
+                _state.update {
+                    it.copy(
+                        managedRoomAdminBusy = false,
+                        statusBanner = e.message ?: "Failed to archive room",
+                    )
+                }
+            }
+        }
+    }
+
+    fun setShowJoinByInviteDialog(show: Boolean) {
+        _state.update {
+            it.copy(
+                showJoinByInviteDialog = show,
+                invitePreviewRoom = if (show) it.invitePreviewRoom else null,
+                invitePreviewError = if (show) it.invitePreviewError else null,
+                invitePreviewBusy = false,
+            )
+        }
+    }
+
+    fun previewManagedRoomInvite(rawInput: String) {
+        val current = _state.value
+        if (!current.isAuthenticated) return
+        val parsed = ManagedRoomsClient.parseInviteInput(rawInput)
+        if (parsed == null) {
+            _state.update { it.copy(invitePreviewRoom = null, invitePreviewError = "Invalid invite link format") }
+            return
+        }
+        val scope = accountScope ?: return
+        val client = activeHttpClient ?: return
+        scope.launch {
+            _state.update { it.copy(invitePreviewBusy = true, invitePreviewError = null) }
+            try {
+                val token = obtainAccessToken(current.activeServer, current.activeSlot, client, false)
+                val detail = managedRoomsClient.previewInvite(
+                    current.activeServer,
+                    client,
+                    token,
+                    parsed.roomId,
+                    parsed.secret,
+                )
+                _state.update {
+                    it.copy(
+                        invitePreviewBusy = false,
+                        invitePreviewRoom = detail.room,
+                        invitePreviewError = null,
+                    )
+                }
+            } catch (e: Exception) {
+                _state.update {
+                    it.copy(
+                        invitePreviewBusy = false,
+                        invitePreviewRoom = null,
+                        invitePreviewError = e.message ?: "Invite unavailable",
+                    )
+                }
+            }
+        }
+    }
+
+    fun acceptManagedRoomInvite(rawInput: String) {
+        val current = _state.value
+        if (!current.isAuthenticated) return
+        val parsed = ManagedRoomsClient.parseInviteInput(rawInput)
+        if (parsed == null) {
+            _state.update { it.copy(invitePreviewError = "Invalid invite link format") }
+            return
+        }
+        val scope = accountScope ?: return
+        val client = activeHttpClient ?: return
+        scope.launch {
+            _state.update { it.copy(invitePreviewBusy = true, invitePreviewError = null) }
+            try {
+                val token = obtainAccessToken(current.activeServer, current.activeSlot, client, false)
+                val joined = managedRoomsClient.acceptInvite(
+                    current.activeServer,
+                    client,
+                    token,
+                    parsed.roomId,
+                    parsed.secret,
+                )
+                _state.update { state ->
+                    val nextRooms = if (joined != null) {
+                        listOf(joined) + state.myManagedRooms.filterNot { it.id == joined.id }
+                    } else {
+                        state.myManagedRooms
+                    }
+                    state.copy(
+                        invitePreviewBusy = false,
+                        showJoinByInviteDialog = false,
+                        invitePreviewRoom = null,
+                        myManagedRooms = nextRooms,
+                    )
+                }
+                refreshManagedRooms()
+                selectWorkspaceSection(WorkspaceSection.MANAGED_ROOMS)
+                selectManagedRoom(parsed.roomId)
+            } catch (e: Exception) {
+                _state.update {
+                    it.copy(
+                        invitePreviewBusy = false,
+                        invitePreviewError = e.message ?: "Failed to accept invite",
+                    )
+                }
+            }
+        }
+    }
+
     // -------------------------------------------------------------------------
     // Direct Messages & Friends
     // -------------------------------------------------------------------------
@@ -925,6 +1332,60 @@ class TwilightAppStore(
         }
     }
 
+    fun openProfileCard(fallback: ChatUserProfile) {
+        val current = _state.value
+        val existingFriend = current.friends.firstOrNull { it.profile.id == fallback.id && fallback.id.isNotBlank() }
+        _state.update {
+            it.copy(
+                activeProfileCard = ProfileCardState(
+                    profile = existingFriend?.profile ?: fallback,
+                    relationshipState = existingFriend?.state ?: "none",
+                    requestId = existingFriend?.requestId,
+                    loading = fallback.id.isNotBlank() && fallback.authenticated,
+                ),
+            )
+        }
+        if (fallback.id.isBlank() || !fallback.authenticated) return
+        val scope = accountScope ?: return
+        val client = activeHttpClient ?: return
+        scope.launch {
+            try {
+                val fetchedProfile = runCatching {
+                    socialAndDmClient.fetchPublicProfile(current.activeServer, client, fallback.id)
+                }.getOrNull()
+                val rel = if (current.isAuthenticated && fallback.id != current.activeSlot.accountKey) {
+                    runCatching {
+                        val token = obtainAccessToken(current.activeServer, current.activeSlot, client, false)
+                        socialAndDmClient.fetchRelationship(current.activeServer, client, token, fallback.id)
+                    }.getOrNull()
+                } else {
+                    null
+                }
+                _state.update { state ->
+                    val card = state.activeProfileCard
+                    if (card == null || card.profile.id != fallback.id) return@update state
+                    state.copy(
+                        activeProfileCard = card.copy(
+                            profile = fetchedProfile?.copy(online = card.profile.online || fetchedProfile.online) ?: card.profile,
+                            relationshipState = rel?.state ?: card.relationshipState,
+                            requestId = rel?.requestId ?: card.requestId,
+                            loading = false,
+                        ),
+                    )
+                }
+            } catch (_: Exception) {
+                _state.update { state ->
+                    val card = state.activeProfileCard
+                    if (card == null || card.profile.id != fallback.id) state else state.copy(activeProfileCard = card.copy(loading = false))
+                }
+            }
+        }
+    }
+
+    fun dismissProfileCard() {
+        _state.update { it.copy(activeProfileCard = null) }
+    }
+
     fun performFriendAction(peerId: String, action: String, requestId: String? = null) {
         val current = _state.value
         if (!current.isAuthenticated) return
@@ -933,7 +1394,20 @@ class TwilightAppStore(
         scope.launch {
             try {
                 val token = obtainAccessToken(current.activeServer, current.activeSlot, client, false)
-                socialAndDmClient.friendAction(current.activeServer, client, token, peerId, action, requestId)
+                val rel = socialAndDmClient.friendAction(current.activeServer, client, token, peerId, action, requestId)
+                _state.update { state ->
+                    val card = state.activeProfileCard
+                    if (card != null && card.profile.id == peerId) {
+                        state.copy(
+                            activeProfileCard = card.copy(
+                                relationshipState = rel.state,
+                                requestId = rel.requestId,
+                            ),
+                        )
+                    } else {
+                        state
+                    }
+                }
                 refreshSocialAndDms()
                 if (current.socialSearchQuery.isNotBlank()) searchPeople()
             } catch (e: Exception) {
@@ -942,9 +1416,22 @@ class TwilightAppStore(
         }
     }
 
-    fun openDmWithPeer(peerId: String, sourceType: String = "friend", sourceRoom: String? = null) {
+    fun openDmWithPeer(peerId: String, sourceType: String? = null, sourceRoom: String? = null) {
         val current = _state.value
         if (!current.isAuthenticated) return
+        val isFriend = current.friends.any {
+            it.profile.id == peerId && (it.state == "friends" || it.state == "friend")
+        }
+        val resolvedSourceType = sourceType ?: when {
+            isFriend -> "friend"
+            current.workspaceSection == WorkspaceSection.MANAGED_ROOMS -> "managed"
+            else -> "room"
+        }
+        val resolvedSourceRoom = sourceRoom ?: when (resolvedSourceType) {
+            "managed" -> current.activeManagedRoomId
+            "room" -> current.activeRoomId
+            else -> null
+        }
         val scope = accountScope ?: return
         val client = activeHttpClient ?: return
         scope.launch {
@@ -955,14 +1442,14 @@ class TwilightAppStore(
                     httpClient = client,
                     accessToken = token,
                     peerId = peerId,
-                    sourceType = sourceType,
-                    sourceRoom = sourceRoom,
+                    sourceType = resolvedSourceType,
+                    sourceRoom = resolvedSourceRoom,
                 )
                 cacheDmConversation(current.activeSlot, conv, 0L)
                 _state.update { state ->
                     val merged = (listOf(conv) + state.dmConversations.filterNot { it.id == conv.id })
                         .sortedByDescending { it.updatedAt }
-                    state.copy(dmConversations = merged)
+                    state.copy(dmConversations = merged, activeProfileCard = null)
                 }
                 selectDmConversation(conv.id)
             } catch (e: Exception) {
@@ -1059,6 +1546,114 @@ class TwilightAppStore(
         }
     }
 
+    fun setDmRefuseIncoming(conversationId: String, refuse: Boolean) {
+        val current = _state.value
+        if (!current.isAuthenticated) return
+        val scope = accountScope ?: return
+        val client = activeHttpClient ?: return
+        scope.launch {
+            try {
+                val token = obtainAccessToken(current.activeServer, current.activeSlot, client, false)
+                val updated = socialAndDmClient.setRefuseIncoming(
+                    current.activeServer,
+                    client,
+                    token,
+                    conversationId,
+                    refuse,
+                )
+                cacheDmConversation(current.activeSlot, updated, 0L)
+                upsertDmInState(updated)
+            } catch (e: Exception) {
+                _state.update { it.copy(statusBanner = e.message ?: "Failed to update DM preference") }
+            }
+        }
+    }
+
+    fun setDmHidden(conversationId: String, hidden: Boolean) {
+        val current = _state.value
+        if (!current.isAuthenticated) return
+        val scope = accountScope ?: return
+        val client = activeHttpClient ?: return
+        scope.launch {
+            try {
+                val token = obtainAccessToken(current.activeServer, current.activeSlot, client, false)
+                val updated = socialAndDmClient.setHidden(
+                    current.activeServer,
+                    client,
+                    token,
+                    conversationId,
+                    hidden,
+                )
+                cacheDmConversation(current.activeSlot, updated, 0L)
+                upsertDmInState(updated)
+                if (hidden && _state.value.activeDmId == conversationId) {
+                    _state.update { it.copy(activeDmId = null, messages = emptyList()) }
+                }
+            } catch (e: Exception) {
+                _state.update { it.copy(statusBanner = e.message ?: "Failed to update DM visibility") }
+            }
+        }
+    }
+
+    fun retryFailedMessage(message: CachedMessageModel) {
+        if (message.deliveryState != DeliveryState.FAILED) return
+        val current = _state.value
+        val clientMsgId = message.clientMessageId ?: ChatRoomProtocol.generateClientMessageId()
+        val stripped = message.content.replace(Regex("^<\\\$SEKAI:Reply:[^>]*>\\s*"), "")
+        val pending = message.copy(deliveryState = DeliveryState.PENDING)
+        cacheRepository.upsertMessage(current.activeSlot, pending)
+        _state.update { state ->
+            state.copy(
+                messages = state.messages.map { if (it.messageId == message.messageId) pending else it },
+                statusBanner = null,
+            )
+        }
+        val scope = accountScope ?: return
+        scope.launch {
+            when (message.channelKind) {
+                AccountCacheRepository.CHANNEL_ROOM -> {
+                    val sent = publicSocket?.sendMessage(message.content, clientMsgId) == true
+                    if (!sent) markMessageFailed(current.activeSlot, pending)
+                }
+                AccountCacheRepository.CHANNEL_MANAGED_ROOM -> {
+                    val (kind, payload) = resolveManagedOrDmPayload(stripped)
+                    val sent = managedSocket?.sendMessage(payload, clientMsgId, null, kind) == true
+                    if (!sent) markMessageFailed(current.activeSlot, pending)
+                }
+                AccountCacheRepository.CHANNEL_DM -> {
+                    val client = activeHttpClient ?: run {
+                        markMessageFailed(current.activeSlot, pending)
+                        return@launch
+                    }
+                    try {
+                        val token = obtainAccessToken(current.activeServer, current.activeSlot, client, false)
+                        val (kind, payload) = resolveManagedOrDmPayload(stripped)
+                        val resp = socialAndDmClient.sendMessage(
+                            server = current.activeServer,
+                            httpClient = client,
+                            accessToken = token,
+                            conversationId = message.channelId,
+                            text = payload,
+                            clientMessageId = clientMsgId,
+                            replyToSeq = null,
+                            kind = kind,
+                        )
+                        resp.conversation?.let { conv ->
+                            cacheDmConversation(current.activeSlot, conv, resp.revision)
+                            upsertDmInState(conv)
+                        }
+                        resp.message?.let { sent ->
+                            mergeDmMessages(current.activeSlot, message.channelId, listOf(sent), _state.value.hasMoreHistory)
+                        }
+                    } catch (e: Exception) {
+                        markMessageFailed(current.activeSlot, pending)
+                        _state.update { it.copy(statusBanner = e.message ?: "Retry failed") }
+                    }
+                }
+            }
+        }
+    }
+
     // -------------------------------------------------------------------------
     // Composer, Stickers, Uploads & Sending
     // -------------------------------------------------------------------------
@@ -1077,6 +1672,26 @@ class TwilightAppStore(
             val next = if (current.draftText.isBlank()) token else "${current.draftText} $token"
             current.copy(draftText = next, showStickerPicker = false)
         }
+    }
+
+    fun insertEmojiIntoDraft(emoji: EmojiEntry) {
+        val token = ":${emoji.shortcode}:"
+        _state.update { current ->
+            val sep = if (current.draftText.isEmpty() || current.draftText.last().isWhitespace()) "" else " "
+            current.copy(draftText = "${current.draftText}$sep$token ")
+        }
+    }
+
+    fun setShowMessageSearchDialog(show: Boolean) {
+        _state.update { it.copy(showMessageSearchDialog = show) }
+    }
+
+    fun requestJumpToMessage(messageId: String) {
+        _state.update { it.copy(jumpToMessageId = messageId) }
+    }
+
+    fun clearJumpToMessage() {
+        _state.update { it.copy(jumpToMessageId = null) }
     }
 
     fun insertMentionIntoDraft(candidate: MentionCandidate) {
@@ -1100,7 +1715,12 @@ class TwilightAppStore(
     }
 
     fun pickAndUploadFile() {
-        if (_state.value.uploadProgress != null) return
+        val current = _state.value
+        if (current.uploadProgress != null) return
+        if (current.workspaceSection != WorkspaceSection.PUBLIC_ROOMS) {
+            _state.update { it.copy(statusBanner = "File uploads are only supported in public rooms") }
+            return
+        }
         val scope = accountScope ?: return
         scope.launch {
             val picked = runCatching { filePicker.pickFile() }.getOrNull() ?: return@launch
@@ -1109,7 +1729,12 @@ class TwilightAppStore(
     }
 
     fun uploadExternalFile(file: PickedFile) {
-        if (_state.value.uploadProgress != null) return
+        val current = _state.value
+        if (current.uploadProgress != null) return
+        if (current.workspaceSection != WorkspaceSection.PUBLIC_ROOMS) {
+            _state.update { it.copy(statusBanner = "File uploads are only supported in public rooms") }
+            return
+        }
         val scope = accountScope ?: return
         scope.launch {
             uploadPickedFile(file)
@@ -1467,7 +2092,7 @@ class TwilightAppStore(
             senderId = current.activeSlot.accountKey,
             senderName = current.activeDisplayName,
             senderAvatarUrl = current.activeAccountRecord?.avatarUrl,
-            content = rawBody,
+            content = formatSeqReplyContent(replySeq, rawBody),
             createdAtMs = now,
             deliveryState = DeliveryState.PENDING,
         )
@@ -1485,11 +2110,28 @@ class TwilightAppStore(
 
         val activeScope = accountScope ?: return
         activeScope.launch {
-            val sent = managedSocket?.sendMessage(rawBody, clientMessageId, replySeq) == true
+            val (kind, payload) = resolveManagedOrDmPayload(rawBody)
+            val sent = managedSocket?.sendMessage(payload, clientMessageId, replySeq, kind) == true
             if (!sent) {
                 markMessageFailed(current.activeSlot, pendingMsg)
             }
         }
+    }
+
+    private fun resolveManagedOrDmPayload(rawBody: String): Pair<String, String> {
+        val trimmed = rawBody.trim()
+        if (trimmed.startsWith("[") && trimmed.endsWith("]") && trimmed.length > 3) {
+            val inner = trimmed.substring(1, trimmed.lastIndex)
+            val idx = inner.indexOf('_')
+            if (idx > 0 && idx < inner.lastIndex && !inner.contains(' ') && !inner.contains(']')) {
+                val cat = inner.substring(0, idx)
+                val label = inner.substring(idx + 1)
+                if (cat.all { it.isLetterOrDigit() || it == '-' }) {
+                    return "sticker" to "$cat/$label"
+                }
+            }
+        }
+        return "text" to rawBody
     }
 
     private fun sendDmMessage(current: TwilightUiState, rawBody: String) {
@@ -1512,7 +2154,7 @@ class TwilightAppStore(
             senderId = current.activeSlot.accountKey,
             senderName = current.activeDisplayName,
             senderAvatarUrl = current.activeAccountRecord?.avatarUrl,
-            content = rawBody,
+            content = formatSeqReplyContent(replySeq, rawBody),
             createdAtMs = now,
             deliveryState = DeliveryState.PENDING,
         )
@@ -1531,14 +2173,16 @@ class TwilightAppStore(
         scope.launch {
             try {
                 val token = obtainAccessToken(current.activeServer, current.activeSlot, client, false)
+                val (kind, payload) = resolveManagedOrDmPayload(rawBody)
                 val resp = socialAndDmClient.sendMessage(
                     server = current.activeServer,
                     httpClient = client,
                     accessToken = token,
                     conversationId = convId,
-                    text = rawBody,
+                    text = payload,
                     clientMessageId = clientMessageId,
                     replyToSeq = replySeq,
+                    kind = kind,
                 )
                 resp.conversation?.let { conv ->
                     cacheDmConversation(current.activeSlot, conv, resp.revision)
@@ -1820,10 +2464,14 @@ class TwilightAppStore(
             connectActivePublicRoom(nextRoomId)
         }
 
-        // Load sticker catalog in parallel
+        // Load sticker and Nightcord emoji catalogs in parallel
         scope.launch {
             val stickers = stickerCatalogClient.fetchCatalog(server, client)
             _state.update { it.copy(stickers = stickers, stickersLoading = false) }
+        }
+        scope.launch {
+            val emojis = emojiCatalogClient.fetchCatalog(server, client)
+            _state.update { it.copy(emojiCatalog = emojis) }
         }
 
         // For authenticated SEKAI Pass sessions, connect UserInbox & refresh managed/social lists
@@ -1898,6 +2546,7 @@ class TwilightAppStore(
                 _state.update {
                     it.copy(
                         currentUser = event.user,
+                        roomVisibility = event.visibility.ifBlank { it.roomVisibility },
                         presence = it.presence.onSessionEstablished(event.user, event.visibility),
                     )
                 }
@@ -1998,6 +2647,13 @@ class TwilightAppStore(
             is ChatRoomServerEvent.VoiceStateChanged -> {
                 voiceController.onVoicePresenceSnapshot(event.snapshot)
             }
+            is ChatRoomServerEvent.VisibilityUpdated -> {
+                if (!event.code.isNullOrBlank()) {
+                    _state.update { it.copy(statusBanner = event.code) }
+                } else if (!event.visibility.isNullOrBlank()) {
+                    _state.update { it.copy(roomVisibility = event.visibility) }
+                }
+            }
             is ChatRoomServerEvent.Ignored -> Unit
         }
     }
@@ -2017,6 +2673,8 @@ class TwilightAppStore(
                     for (m in converted) existingById[m.messageId] = m
                     current.copy(
                         currentUser = event.user,
+                        activeManagedRoomRole = event.role,
+                        roomVisibility = event.visibility.ifBlank { current.roomVisibility },
                         visibilityConsent = null,
                         presence = presence,
                         messages = existingById.values.sortedBy { it.createdAtMs },
@@ -2154,7 +2812,7 @@ class TwilightAppStore(
                 senderId = msg.senderId,
                 senderName = senderName,
                 senderAvatarUrl = senderAvatar,
-                content = msg.displayContent,
+                content = formatSeqReplyContent(msg.replyTo, msg.displayContent),
                 createdAtMs = msg.timestamp,
                 deliveryState = DeliveryState.SENT,
             ).also { cacheRepository.upsertMessage(slot, it) }
@@ -2187,10 +2845,16 @@ class TwilightAppStore(
         senderId = senderId.ifBlank { null },
         senderName = senderName,
         senderAvatarUrl = senderAvatarUrl,
-        content = text,
+        content = formatSeqReplyContent(replyTo, text),
         createdAtMs = timestamp,
         deliveryState = DeliveryState.SENT,
     )
+
+    private fun formatSeqReplyContent(replyToSeq: Long?, body: String): String {
+        if (replyToSeq == null || replyToSeq <= 0L) return body
+        if (body.startsWith("<\$SEKAI:Reply:")) return body
+        return "<\$SEKAI:Reply:ref=seq:$replyToSeq> $body"
+    }
 
     private fun buildManagedPresence(
         onlineIds: Set<String>,

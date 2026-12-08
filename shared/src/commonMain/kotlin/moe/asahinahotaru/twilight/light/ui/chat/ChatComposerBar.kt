@@ -41,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -58,11 +59,16 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
 import moe.asahinahotaru.twilight.light.domain.state.TwilightAppStore
 import moe.asahinahotaru.twilight.light.domain.state.TwilightUiState
 import moe.asahinahotaru.twilight.light.domain.state.WorkspaceSection
@@ -70,6 +76,9 @@ import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatRoomProtocol
 import moe.asahinahotaru.twilight.light.protocol.chatroom.MAX_CHAT_MESSAGE_UTF16
 import moe.asahinahotaru.twilight.light.protocol.chatroom.MentionCandidate
 import moe.asahinahotaru.twilight.light.protocol.chatroom.MentionProtocol
+import moe.asahinahotaru.twilight.light.protocol.emoji.EmojiCatalogIndex
+import moe.asahinahotaru.twilight.light.protocol.emoji.EmojiEntry
+import moe.asahinahotaru.twilight.light.protocol.sticker.StickerEntry
 import moe.asahinahotaru.twilight.light.ui.components.MentionAutocompletePopup
 import moe.asahinahotaru.twilight.light.ui.components.RoleplayIdentityBar
 import moe.asahinahotaru.twilight.light.ui.components.StickerPickerPanel
@@ -168,6 +177,88 @@ fun ChatComposerBar(
         store.updateDraft(updatedText)
     }
 
+    // Inline :emoji autocomplete
+    val activeEmojiTrigger = remember(currentText, cursorPos, activeMentionQuery) {
+        if (activeMentionQuery != null) null else findInlineTrigger(currentText, cursorPos, ':')
+    }
+    val emojiCandidates = remember(activeEmojiTrigger, state.emojiCatalog) {
+        val q = activeEmojiTrigger?.second ?: return@remember emptyList()
+        if (q.isEmpty()) emptyList() else state.emojiCatalog.search(q, limit = 8)
+    }
+    var selectedEmojiIndex by remember(activeEmojiTrigger?.second, emojiCandidates.size) {
+        mutableIntStateOf(0)
+    }
+    fun acceptEmojiCandidate(entry: EmojiEntry) {
+        val trigger = activeEmojiTrigger ?: return
+        val start = trigger.first
+        val insertion = ":${entry.shortcode}: "
+        val updated = currentText.substring(0, start) + insertion + currentText.substring(cursorPos)
+        val nextCursor = start + insertion.length
+        textFieldState.edit {
+            replace(0, length, updated)
+            selection = TextRange(nextCursor.coerceIn(0, updated.length))
+        }
+        store.updateDraft(updated)
+    }
+
+    // Inline [sticker autocomplete
+    val activeStickerTrigger = remember(currentText, cursorPos, activeMentionQuery, activeEmojiTrigger) {
+        if (activeMentionQuery != null || activeEmojiTrigger != null) null else findInlineTrigger(currentText, cursorPos, '[')
+    }
+    val stickerCandidates = remember(activeStickerTrigger, state.stickers) {
+        val q = activeStickerTrigger?.second?.lowercase() ?: return@remember emptyList()
+        if (q.isEmpty() || state.stickers.isEmpty()) {
+            emptyList()
+        } else {
+            state.stickers.filter { item ->
+                item.searchKey.contains(q) ||
+                    EmojiCatalogIndex.stickerCategoryLabel(item.category).lowercase().contains(q)
+            }.take(6)
+        }
+    }
+    var selectedStickerIndex by remember(activeStickerTrigger?.second, stickerCandidates.size) {
+        mutableIntStateOf(0)
+    }
+    fun acceptStickerCandidate(entry: StickerEntry) {
+        val trigger = activeStickerTrigger ?: return
+        val start = trigger.first
+        val insertion = "[${entry.code}] "
+        val updated = currentText.substring(0, start) + insertion + currentText.substring(cursorPos)
+        val nextCursor = start + insertion.length
+        textFieldState.edit {
+            replace(0, length, updated)
+            selection = TextRange(nextCursor.coerceIn(0, updated.length))
+        }
+        store.updateDraft(updated)
+    }
+
+    var showFormatToolbar by remember { mutableStateOf(false) }
+
+    fun wrapSelection(prefix: String, suffix: String = prefix) {
+        val sel = textFieldState.selection
+        val start = minOf(sel.start, sel.end).coerceIn(0, currentText.length)
+        val end = maxOf(sel.start, sel.end).coerceIn(start, currentText.length)
+        val selected = currentText.substring(start, end)
+        val updated = currentText.substring(0, start) + prefix + selected + suffix + currentText.substring(end)
+        val nextCursor = if (selected.isEmpty()) start + prefix.length else start + prefix.length + selected.length + suffix.length
+        textFieldState.edit {
+            replace(0, length, updated)
+            selection = TextRange(nextCursor.coerceIn(0, updated.length))
+        }
+        store.updateDraft(updated)
+    }
+
+    fun prefixCurrentLine(prefix: String) {
+        val lineStart = currentText.lastIndexOf('\n', (cursorPos - 1).coerceAtLeast(0)).let { if (it < 0) 0 else it + 1 }
+        val updated = currentText.substring(0, lineStart) + prefix + currentText.substring(lineStart)
+        val nextCursor = cursorPos + prefix.length
+        textFieldState.edit {
+            replace(0, length, updated)
+            selection = TextRange(nextCursor.coerceIn(0, updated.length))
+        }
+        store.updateDraft(updated)
+    }
+
     val placeholderText = when (state.workspaceSection) {
         WorkspaceSection.PUBLIC_ROOMS -> stringResource(Res.string.composer_placeholder_room, state.activeRoom.name)
         WorkspaceSection.MANAGED_ROOMS -> stringResource(
@@ -203,6 +294,8 @@ fun ChatComposerBar(
                 stickers = state.stickers,
                 loading = state.stickersLoading,
                 onSelect = store::insertStickerIntoDraft,
+                emojiCatalog = state.emojiCatalog,
+                onSelectEmoji = store::insertEmojiIntoDraft,
             )
         }
 
@@ -212,6 +305,37 @@ fun ChatComposerBar(
                 selectedIndex = selectedMentionIndex.coerceIn(0, mentionCandidates.lastIndex),
                 onSelect = ::acceptMentionCandidate,
             )
+        } else if (emojiCandidates.isNotEmpty()) {
+            InlineEmojiAutocompletePopup(
+                candidates = emojiCandidates,
+                selectedIndex = selectedEmojiIndex.coerceIn(0, emojiCandidates.lastIndex),
+                onSelect = ::acceptEmojiCandidate,
+            )
+        } else if (stickerCandidates.isNotEmpty()) {
+            InlineStickerAutocompletePopup(
+                candidates = stickerCandidates,
+                selectedIndex = selectedStickerIndex.coerceIn(0, stickerCandidates.lastIndex),
+                onSelect = ::acceptStickerCandidate,
+            )
+        }
+
+        AnimatedVisibility(visible = showFormatToolbar) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(colors.sidebarBg)
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FormatToolbarChip(label = "B", bold = true) { wrapSelection("**") }
+                FormatToolbarChip(label = "I", italic = true) { wrapSelection("*") }
+                FormatToolbarChip(label = "S", strike = true) { wrapSelection("~~") }
+                FormatToolbarChip(label = "||") { wrapSelection("||") }
+                FormatToolbarChip(label = "</>", mono = true) { wrapSelection("`") }
+                FormatToolbarChip(label = "> Quote") { prefixCurrentLine("> ") }
+            }
         }
 
         // Attached Reply preview bar
@@ -280,15 +404,17 @@ fun ChatComposerBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                // Left circular + attachment upload button (shows progress ring while uploading)
+                // Left circular + attachment upload button (enabled only in public rooms)
+                val uploadSupported = state.workspaceSection == WorkspaceSection.PUBLIC_ROOMS
                 val uploadProgress = state.uploadProgress
+                val uploadEnabled = uploadSupported && uploadProgress == null
                 Box(
                     modifier = Modifier
                         .size(34.dp)
                         .clip(CircleShape)
-                        .background(colors.highestBg.copy(alpha = 0.7f))
-                        .then(if (uploadProgress == null) Modifier.handCursor() else Modifier)
-                        .clickable(enabled = uploadProgress == null) { store.pickAndUploadFile() },
+                        .background(colors.highestBg.copy(alpha = if (uploadSupported) 0.7f else 0.3f))
+                        .then(if (uploadEnabled) Modifier.handCursor() else Modifier)
+                        .clickable(enabled = uploadEnabled) { store.pickAndUploadFile() },
                     contentAlignment = Alignment.Center,
                 ) {
                     if (uploadProgress != null) {
@@ -307,11 +433,20 @@ fun ChatComposerBar(
                         Icon(
                             imageVector = TwilightIcons.Add,
                             contentDescription = stringResource(Res.string.chat_upload),
-                            tint = colors.textSecondary,
+                            tint = colors.textSecondary.copy(alpha = if (uploadSupported) 1f else 0.35f),
                             modifier = Modifier.size(19.dp),
                         )
                     }
                 }
+
+                val isComposerLocked = (state.workspaceSection == WorkspaceSection.MANAGED_ROOMS &&
+                    state.activeManagedRoom?.status == "archived") ||
+                    (state.workspaceSection == WorkspaceSection.DIRECT_MESSAGES &&
+                        state.activeDmConversation?.let { dm ->
+                            dm.state == "rejected" ||
+                                dm.refuseIncoming ||
+                                (dm.state == "pending" && dm.initiator != state.activeSlot.accountKey)
+                        } == true)
 
                 // Frameless multiline BasicTextField with live @mention & /command highlighting
                 Box(
@@ -331,7 +466,10 @@ fun ChatComposerBar(
                     }
                     BasicTextField(
                         state = textFieldState,
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.textPrimary),
+                        enabled = !isComposerLocked,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                            color = if (isComposerLocked) colors.textMuted else colors.textPrimary,
+                        ),
                         cursorBrush = SolidColor(colors.accent),
                         outputTransformation = highlightTransformation,
                         lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = 5),
@@ -340,7 +478,7 @@ fun ChatComposerBar(
                             .onPreviewKeyEvent { keyEvent ->
                                 if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
 
-                                // Mention popup keyboard navigation
+                                // Mention / Emoji / Sticker popup keyboard navigation
                                 if (activeMentionQuery != null && mentionCandidates.isNotEmpty()) {
                                     when (keyEvent.key) {
                                         Key.DirectionDown -> {
@@ -363,6 +501,73 @@ fun ChatComposerBar(
                                             val escaped = "$currentText "
                                             textFieldState.setTextAndPlaceCursorAtEnd(escaped)
                                             store.updateDraft(escaped)
+                                            return@onPreviewKeyEvent true
+                                        }
+                                    }
+                                } else if (emojiCandidates.isNotEmpty()) {
+                                    when (keyEvent.key) {
+                                        Key.DirectionDown -> {
+                                            selectedEmojiIndex = (selectedEmojiIndex + 1) % emojiCandidates.size
+                                            return@onPreviewKeyEvent true
+                                        }
+                                        Key.DirectionUp -> {
+                                            selectedEmojiIndex =
+                                                (selectedEmojiIndex - 1 + emojiCandidates.size) % emojiCandidates.size
+                                            return@onPreviewKeyEvent true
+                                        }
+                                        Key.Tab, Key.Enter -> {
+                                            acceptEmojiCandidate(emojiCandidates[selectedEmojiIndex.coerceIn(0, emojiCandidates.lastIndex)])
+                                            return@onPreviewKeyEvent true
+                                        }
+                                        Key.Escape -> {
+                                            val escaped = "$currentText "
+                                            textFieldState.setTextAndPlaceCursorAtEnd(escaped)
+                                            store.updateDraft(escaped)
+                                            return@onPreviewKeyEvent true
+                                        }
+                                    }
+                                } else if (stickerCandidates.isNotEmpty()) {
+                                    when (keyEvent.key) {
+                                        Key.DirectionDown -> {
+                                            selectedStickerIndex = (selectedStickerIndex + 1) % stickerCandidates.size
+                                            return@onPreviewKeyEvent true
+                                        }
+                                        Key.DirectionUp -> {
+                                            selectedStickerIndex =
+                                                (selectedStickerIndex - 1 + stickerCandidates.size) % stickerCandidates.size
+                                            return@onPreviewKeyEvent true
+                                        }
+                                        Key.Tab, Key.Enter -> {
+                                            acceptStickerCandidate(stickerCandidates[selectedStickerIndex.coerceIn(0, stickerCandidates.lastIndex)])
+                                            return@onPreviewKeyEvent true
+                                        }
+                                        Key.Escape -> {
+                                            val escaped = "$currentText "
+                                            textFieldState.setTextAndPlaceCursorAtEnd(escaped)
+                                            store.updateDraft(escaped)
+                                            return@onPreviewKeyEvent true
+                                        }
+                                    }
+                                }
+
+                                // Markdown formatting shortcuts (Ctrl/Cmd + B / I / Shift+X / E)
+                                val mod = keyEvent.isCtrlPressed || keyEvent.isMetaPressed
+                                if (mod && !isComposerLocked) {
+                                    when {
+                                        keyEvent.key == Key.B -> {
+                                            wrapSelection("**")
+                                            return@onPreviewKeyEvent true
+                                        }
+                                        keyEvent.key == Key.I -> {
+                                            wrapSelection("*")
+                                            return@onPreviewKeyEvent true
+                                        }
+                                        keyEvent.key == Key.X && keyEvent.isShiftPressed -> {
+                                            wrapSelection("~~")
+                                            return@onPreviewKeyEvent true
+                                        }
+                                        keyEvent.key == Key.E -> {
+                                            wrapSelection("`")
                                             return@onPreviewKeyEvent true
                                         }
                                     }
@@ -398,6 +603,24 @@ fun ChatComposerBar(
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(horizontal = 2.dp),
+                    )
+                }
+
+                // Formatting toolbar toggle button
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(if (showFormatToolbar) colors.accentMuted else Color.Transparent)
+                        .handCursor()
+                        .clickable { showFormatToolbar = !showFormatToolbar },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "Aa",
+                        color = if (showFormatToolbar) colors.accent else colors.textSecondary,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
                     )
                 }
 
@@ -503,6 +726,148 @@ private class ComposerHighlightTransformation(
         )
         for (match in highlightRegex.findAll(raw)) {
             addStyle(spanStyle, match.range.first, match.range.last + 1)
+        }
+    }
+}
+
+private fun findInlineTrigger(text: String, cursorPos: Int, triggerChar: Char): Pair<Int, String>? {
+    if (cursorPos <= 0 || cursorPos > text.length) return null
+    val prefix = text.substring(0, cursorPos)
+    val triggerIdx = prefix.lastIndexOf(triggerChar)
+    if (triggerIdx < 0) return null
+    if (triggerIdx > 0 && !prefix[triggerIdx - 1].isWhitespace()) return null
+    val query = prefix.substring(triggerIdx + 1)
+    if (query.any { it.isWhitespace() || it == ':' || it == ']' }) return null
+    return triggerIdx to query
+}
+
+@Composable
+private fun FormatToolbarChip(
+    label: String,
+    bold: Boolean = false,
+    italic: Boolean = false,
+    strike: Boolean = false,
+    mono: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val colors = LocalTwilightColors.current
+    Text(
+        text = label,
+        color = colors.textPrimary,
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = if (bold) FontWeight.Bold else FontWeight.Medium,
+        fontStyle = if (italic) FontStyle.Italic else FontStyle.Normal,
+        fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default,
+        textDecoration = if (strike) TextDecoration.LineThrough else TextDecoration.None,
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(colors.elevatedBg)
+            .handCursor()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+    )
+}
+
+@Composable
+private fun InlineEmojiAutocompletePopup(
+    candidates: List<EmojiEntry>,
+    selectedIndex: Int,
+    onSelect: (EmojiEntry) -> Unit,
+) {
+    val colors = LocalTwilightColors.current
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = colors.elevatedBg,
+        border = BorderStroke(1.dp, colors.divider),
+        shadowElevation = 6.dp,
+    ) {
+        Column(modifier = Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            candidates.forEachIndexed { idx, entry ->
+                val selected = idx == selectedIndex
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (selected) colors.selectedBg else Color.Transparent)
+                        .handCursor()
+                        .clickable { onSelect(entry) }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    AsyncImage(
+                        model = entry.url,
+                        contentDescription = ":${entry.shortcode}:",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.size(22.dp),
+                    )
+                    Text(
+                        text = ":${entry.shortcode}:",
+                        color = colors.textPrimary,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = EmojiCatalogIndex.categoryDisplayLabel(entry.category),
+                        color = colors.textMuted,
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InlineStickerAutocompletePopup(
+    candidates: List<StickerEntry>,
+    selectedIndex: Int,
+    onSelect: (StickerEntry) -> Unit,
+) {
+    val colors = LocalTwilightColors.current
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = colors.elevatedBg,
+        border = BorderStroke(1.dp, colors.divider),
+        shadowElevation = 6.dp,
+    ) {
+        Column(modifier = Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            candidates.forEachIndexed { idx, entry ->
+                val selected = idx == selectedIndex
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (selected) colors.selectedBg else Color.Transparent)
+                        .handCursor()
+                        .clickable { onSelect(entry) }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    AsyncImage(
+                        model = entry.imageUrl,
+                        contentDescription = entry.label,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.size(30.dp),
+                    )
+                    Text(
+                        text = "[${entry.code}]",
+                        color = colors.textPrimary,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = EmojiCatalogIndex.stickerCategoryLabel(entry.category),
+                        color = colors.textMuted,
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
+            }
         }
     }
 }

@@ -20,14 +20,25 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -45,10 +57,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import moe.asahinahotaru.twilight.light.config.ServerProfile
+import moe.asahinahotaru.twilight.light.core.media.PlatformAudioPlayer
 import moe.asahinahotaru.twilight.light.renderer.ast.MessageSegment
 import moe.asahinahotaru.twilight.light.renderer.parser.SekaiMessageParser
 import moe.asahinahotaru.twilight.light.renderer.parser.SekaiResourceResolver
 import moe.asahinahotaru.twilight.light.storage.repository.CachedMessageModel
+import moe.asahinahotaru.twilight.light.ui.kit.handCursor
 import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightColors
 import org.jetbrains.compose.resources.stringResource
 import twilight_light.shared.generated.resources.Res
@@ -61,6 +75,8 @@ fun RichMessageView(
     rawContent: String,
     serverProfile: ServerProfile,
     lookupReplyMessage: (Long) -> CachedMessageModel?,
+    lookupReplyBySeq: (Long) -> CachedMessageModel? = { null },
+    onJumpToReply: ((String) -> Unit)? = null,
     currentUserId: String? = null,
     currentDisplayName: String? = null,
     onMentionClick: ((MessageSegment.Mention) -> Unit)? = null,
@@ -69,6 +85,16 @@ fun RichMessageView(
 ) {
     val parsed = remember(rawContent) { SekaiMessageParser.parse(rawContent) }
     val colors = LocalTwilightColors.current
+    val uriHandler = LocalUriHandler.current
+    val openExternalUrl: (String) -> Unit = { url ->
+        if (url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true)) {
+            try {
+                uriHandler.openUri(url)
+            } catch (_: Exception) {
+                // Ignore malformed or unhandled system URI schemes
+            }
+        }
+    }
 
     if (parsed.isSingleStandaloneStamp) {
         val stamp = parsed.segments.first() as MessageSegment.Stamp
@@ -94,11 +120,22 @@ fun RichMessageView(
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         for (reply in replyRefs) {
-            val referenced = lookupReplyMessage(reply.timestampMs)
+            val referenced = if (reply.isSeq) {
+                lookupReplyBySeq(reply.timestampMs)
+            } else {
+                lookupReplyMessage(reply.timestampMs)
+            }
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(6.dp))
                     .background(colors.sidebarBg)
+                    .then(
+                        if (referenced != null && onJumpToReply != null) {
+                            Modifier.handCursor().clickable { onJumpToReply(referenced.messageId) }
+                        } else {
+                            Modifier
+                        },
+                    )
                     .padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -142,6 +179,7 @@ fun RichMessageView(
                         currentUserId = currentUserId,
                         currentDisplayName = currentDisplayName,
                         onMentionClick = onMentionClick,
+                        onOpenUrl = openExternalUrl,
                     )
                 }
             }
@@ -153,9 +191,10 @@ fun RichMessageView(
                 is MessageSegment.FileItem,
                 is MessageSegment.EmbedCard,
                 is MessageSegment.CodeBlock,
+                is MessageSegment.Blockquote,
                 -> {
                     flushInline()
-                    RenderBlockSegment(seg, serverProfile, onImageClick)
+                    RenderBlockSegment(seg, serverProfile, onImageClick, openExternalUrl)
                 }
                 else -> inlineBuffer.add(seg)
             }
@@ -171,6 +210,7 @@ private fun RenderInlineSegment(
     currentUserId: String?,
     currentDisplayName: String?,
     onMentionClick: ((MessageSegment.Mention) -> Unit)?,
+    onOpenUrl: (String) -> Unit,
 ) {
     val colors = LocalTwilightColors.current
     when (segment) {
@@ -223,6 +263,9 @@ private fun RenderInlineSegment(
                 color = colors.accent,
                 style = MaterialTheme.typography.bodyMedium,
                 textDecoration = TextDecoration.Underline,
+                modifier = Modifier
+                    .handCursor()
+                    .clickable { onOpenUrl(segment.url) },
             )
         }
         is MessageSegment.FormattedText -> {
@@ -266,6 +309,14 @@ private fun RenderInlineSegment(
                 modifier = Modifier
                     .size(28.dp)
                     .clip(RoundedCornerShape(4.dp)),
+            )
+        }
+        is MessageSegment.Emoji -> {
+            AsyncImage(
+                model = segment.url,
+                contentDescription = ":${segment.shortcode}:",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.size(22.dp),
             )
         }
         is MessageSegment.Mention -> {
@@ -314,13 +365,17 @@ private fun RenderBlockSegment(
     segment: MessageSegment,
     serverProfile: ServerProfile,
     onImageClick: (String) -> Unit,
+    onOpenUrl: (String) -> Unit,
 ) {
     val colors = LocalTwilightColors.current
     when (segment) {
         is MessageSegment.ImageItem -> {
             var revealed by remember(segment) { mutableStateOf(!segment.spoiler) }
-            val url = remember(serverProfile, segment) {
-                SekaiResourceResolver.resolveImageUrl(serverProfile, segment.uuid)
+            val thumbUrl = remember(serverProfile, segment) {
+                segment.directUrl ?: SekaiResourceResolver.resolveImageUrl(serverProfile, segment.uuid, previewWidth = 960)
+            }
+            val fullUrl = remember(serverProfile, segment) {
+                segment.directUrl ?: SekaiResourceResolver.resolveImageUrl(serverProfile, segment.uuid)
             }
             val ratio = if (segment.width != null && segment.height != null && segment.height > 0) {
                 (segment.width.toFloat() / segment.height.toFloat()).coerceIn(0.5f, 2.5f)
@@ -335,6 +390,7 @@ private fun RenderBlockSegment(
                         .heightIn(min = 100.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(colors.elevatedBg)
+                        .handCursor()
                         .clickable { revealed = true },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -346,7 +402,7 @@ private fun RenderBlockSegment(
                 }
             } else {
                 AsyncImage(
-                    model = url,
+                    model = thumbUrl,
                     contentDescription = segment.alt ?: segment.name,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
@@ -355,45 +411,63 @@ private fun RenderBlockSegment(
                         .aspectRatio(ratio)
                         .clip(RoundedCornerShape(10.dp))
                         .background(colors.elevatedBg)
-                        .clickable { onImageClick(url) },
+                        .handCursor()
+                        .clickable { onImageClick(fullUrl) },
                 )
             }
         }
         is MessageSegment.FileItem -> {
-            val sizeLabel = segment.sizeKb?.let { kb ->
-                if (kb >= 1024.0) "${((kb / 1024.0) * 10).toInt() / 10.0} MB" else "${kb.toInt()} kB"
+            val rawUrl = remember(serverProfile, segment.uuid, segment.directUrl) {
+                segment.directUrl ?: SekaiResourceResolver.resolveFileUrl(serverProfile, segment.uuid)
             }
-            Row(
-                modifier = Modifier
-                    .widthIn(max = 360.dp)
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(colors.elevatedBg)
-                    .border(1.dp, colors.divider, RoundedCornerShape(10.dp))
-                    .padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text(
-                    text = mimeEmoji(segment.mimeType),
-                    style = MaterialTheme.typography.titleMedium,
+            val downloadUrl = remember(rawUrl, segment.directUrl) {
+                if (segment.directUrl != null) rawUrl else "$rawUrl?download=1"
+            }
+            if (segment.mimeType.startsWith("audio/", ignoreCase = true)) {
+                InlineAudioPlayerCard(
+                    segment = segment,
+                    audioUrl = rawUrl,
+                    downloadUrl = downloadUrl,
+                    onOpenUrl = onOpenUrl,
                 )
-                Column(modifier = Modifier.weight(1f)) {
+            } else {
+                val sizeLabel = segment.sizeKb?.let { kb ->
+                    if (kb >= 1024.0) "${((kb / 1024.0) * 10).toInt() / 10.0} MB" else "${kb.toInt()} kB"
+                }
+                Row(
+                    modifier = Modifier
+                        .widthIn(max = 360.dp)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(colors.elevatedBg)
+                        .border(1.dp, colors.divider, RoundedCornerShape(10.dp))
+                        .handCursor()
+                        .clickable { onOpenUrl(downloadUrl) }
+                        .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
                     Text(
-                        text = segment.title ?: segment.name,
-                        color = colors.textPrimary,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        text = mimeEmoji(segment.mimeType),
+                        style = MaterialTheme.typography.titleMedium,
                     )
-                    Text(
-                        text = listOfNotNull(segment.artist, segment.mimeType, sizeLabel).joinToString(" · "),
-                        color = colors.textMuted,
-                        style = MaterialTheme.typography.labelSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = segment.title ?: segment.name,
+                            color = colors.textPrimary,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = listOfNotNull(segment.artist, segment.mimeType, sizeLabel).joinToString(" · "),
+                            color = colors.textMuted,
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }
@@ -403,12 +477,16 @@ private fun RenderBlockSegment(
                 modifier = Modifier
                     .widthIn(max = 400.dp)
                     .fillMaxWidth()
+                    .height(IntrinsicSize.Min)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(colors.elevatedBg),
+                    .background(colors.elevatedBg)
+                    .handCursor()
+                    .clickable { onOpenUrl(segment.url) },
             ) {
                 Box(
                     modifier = Modifier
-                        .size(width = 4.dp, height = 72.dp)
+                        .width(4.dp)
+                        .fillMaxHeight()
                         .background(stripeColor),
                 )
                 Column(
@@ -470,6 +548,29 @@ private fun RenderBlockSegment(
                 )
             }
         }
+        is MessageSegment.Blockquote -> {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min)
+                    .padding(vertical = 1.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(3.dp)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(colors.textMuted.copy(alpha = 0.65f)),
+                )
+                Text(
+                    text = segment.text,
+                    color = colors.textSecondary,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
         else -> Unit
     }
 }
@@ -497,4 +598,136 @@ private fun mimeEmoji(mime: String): String = when {
     mime.contains("zip") || mime.contains("compressed") -> "📦"
     mime.startsWith("text/") || mime.contains("json") || mime.contains("javascript") -> "💻"
     else -> "📎"
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun InlineAudioPlayerCard(
+    segment: MessageSegment.FileItem,
+    audioUrl: String,
+    downloadUrl: String,
+    onOpenUrl: (String) -> Unit,
+) {
+    val colors = LocalTwilightColors.current
+    val playback by PlatformAudioPlayer.state.collectAsState()
+    val isThis = playback.activeUrl == audioUrl
+    val isPlaying = isThis && playback.isPlaying
+    val isBuffering = isThis && playback.isBuffering
+    val durationMs = when {
+        isThis && playback.durationMs > 0L -> playback.durationMs
+        segment.durationSec != null && segment.durationSec > 0.0 -> (segment.durationSec * 1000.0).toLong()
+        else -> 0L
+    }
+    val positionMs = if (isThis) playback.positionMs else 0L
+    val progress = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+
+    val sliderState = remember { SliderState(value = progress, steps = 0, trackRange = 0f..1f) }
+    LaunchedEffect(progress) {
+        sliderState.value = progress
+    }
+
+    Column(
+        modifier = Modifier
+            .widthIn(max = 380.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(colors.elevatedBg)
+            .border(1.dp, if (isPlaying) colors.accent.copy(alpha = 0.55f) else colors.divider, RoundedCornerShape(12.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(if (isPlaying) colors.accent else colors.accentMuted)
+                    .handCursor()
+                    .clickable { PlatformAudioPlayer.togglePlayPause(audioUrl) },
+                contentAlignment = Alignment.Center,
+            ) {
+                if (isBuffering) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = colors.accent,
+                    )
+                } else {
+                    Text(
+                        text = if (isPlaying) "⏸" else "▶",
+                        color = if (isPlaying) colors.onAccent else colors.accent,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = segment.title ?: segment.name,
+                    color = colors.textPrimary,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val meta = listOfNotNull(
+                    segment.artist,
+                    if (durationMs > 0L) "${formatAudioClock(positionMs)} / ${formatAudioClock(durationMs)}" else null,
+                ).joinToString(" · ")
+                if (meta.isNotBlank()) {
+                    Text(
+                        text = meta,
+                        color = colors.textMuted,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Text(
+                text = "↓",
+                color = colors.textSecondary,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(colors.sidebarBg)
+                    .handCursor()
+                    .clickable { onOpenUrl(downloadUrl) }
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+        }
+
+        if (isThis && durationMs > 0L) {
+            Slider(
+                state = sliderState,
+                onValueChange = { next ->
+                    sliderState.value = next
+                    PlatformAudioPlayer.seekTo((next * durationMs).toLong())
+                },
+                modifier = Modifier.fillMaxWidth().height(24.dp),
+            )
+        }
+
+        if (isThis && !playback.error.isNullOrBlank()) {
+            Text(
+                text = playback.error.orEmpty(),
+                color = colors.danger,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+private fun formatAudioClock(ms: Long): String {
+    val totalSec = (ms / 1000L).coerceAtLeast(0L)
+    val min = totalSec / 60L
+    val sec = totalSec % 60L
+    return "$min:${sec.toString().padStart(2, '0')}"
 }

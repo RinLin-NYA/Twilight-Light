@@ -40,6 +40,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -57,10 +58,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
+import moe.asahinahotaru.twilight.light.protocol.emoji.EmojiCatalogIndex
+import moe.asahinahotaru.twilight.light.protocol.emoji.EmojiCatalogRegistry
+import moe.asahinahotaru.twilight.light.protocol.emoji.EmojiEntry
 import moe.asahinahotaru.twilight.light.protocol.sticker.StickerEntry
+import moe.asahinahotaru.twilight.light.ui.kit.handCursor
 import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightColors
 import org.jetbrains.compose.resources.stringResource
 import twilight_light.shared.generated.resources.Res
+import twilight_light.shared.generated.resources.emoji_search_placeholder
+import twilight_light.shared.generated.resources.picker_tab_emojis
+import twilight_light.shared.generated.resources.picker_tab_stickers
 import twilight_light.shared.generated.resources.sticker_all_category
 import twilight_light.shared.generated.resources.sticker_loading
 import twilight_light.shared.generated.resources.sticker_search_placeholder
@@ -70,45 +78,89 @@ fun StickerPickerPanel(
     stickers: List<StickerEntry>,
     loading: Boolean,
     onSelect: (StickerEntry) -> Unit,
+    emojiCatalog: EmojiCatalogIndex = EmojiCatalogRegistry.current,
+    onSelectEmoji: (EmojiEntry) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalTwilightColors.current
+    var activeTab by remember { mutableIntStateOf(0) } // 0 = Stickers, 1 = Emojis
     var query by remember { mutableStateOf("") }
-    var selectedCategory by remember { mutableStateOf<String?>(null) }
+    var selectedStickerCategory by remember { mutableStateOf<String?>(null) }
+    var selectedEmojiCategory by remember { mutableStateOf<String?>(null) }
     val categoryRowState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
 
-    val categories = remember(stickers) {
-        stickers.map { it.category }.distinct().sorted()
+    val stickerCategories = remember(stickers) {
+        val order = EmojiCatalogIndex.STICKER_CATEGORY_ORDER
+        stickers.map { it.category }.distinct().sortedWith(
+            compareBy<String> { order.indexOf(it.lowercase()).let { idx -> if (idx < 0) 999 else idx } }
+                .thenBy { it },
+        )
     }
-    val filtered = remember(stickers, query, selectedCategory) {
+    val filteredStickers = remember(stickers, query, selectedStickerCategory) {
         val q = query.trim().lowercase()
         val matches = stickers.filter { item ->
-            (selectedCategory == null || item.category == selectedCategory) &&
-                (q.isEmpty() || item.searchKey.contains(q))
+            (selectedStickerCategory == null || item.category == selectedStickerCategory) &&
+                (q.isEmpty() || item.searchKey.contains(q) || EmojiCatalogIndex.stickerCategoryLabel(item.category).lowercase().contains(q))
         }
-        if (selectedCategory == null && q.isEmpty()) matches.take(120) else matches
+        if (selectedStickerCategory == null && q.isEmpty()) matches.take(120) else matches
+    }
+
+    val emojiCategories = remember(emojiCatalog) { emojiCatalog.categories }
+    val filteredEmojis = remember(emojiCatalog, query, selectedEmojiCategory) {
+        val q = query.trim()
+        when {
+            q.isNotEmpty() -> emojiCatalog.search(q, limit = 160)
+            selectedEmojiCategory != null -> emojiCatalog.entriesInCategory(selectedEmojiCategory!!)
+            else -> emojiCatalog.entries.take(160)
+        }
     }
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .height(280.dp)
+            .height(300.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(colors.elevatedBg)
             .border(1.dp, colors.divider, RoundedCornerShape(12.dp))
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            singleLine = true,
-            placeholder = { Text(stringResource(Res.string.sticker_search_placeholder)) },
+        // Tab switcher + search field
+        Row(
             modifier = Modifier.fillMaxWidth(),
-        )
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            FilterChip(
+                selected = activeTab == 0,
+                onClick = { activeTab = 0 },
+                label = { Text(stringResource(Res.string.picker_tab_stickers)) },
+            )
+            FilterChip(
+                selected = activeTab == 1,
+                onClick = { activeTab = 1 },
+                label = { Text(stringResource(Res.string.picker_tab_emojis)) },
+            )
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                singleLine = true,
+                placeholder = {
+                    Text(
+                        if (activeTab == 0) {
+                            stringResource(Res.string.sticker_search_placeholder)
+                        } else {
+                            stringResource(Res.string.emoji_search_placeholder)
+                        },
+                    )
+                },
+                modifier = Modifier.weight(1f),
+            )
+        }
 
-        if (categories.isNotEmpty()) {
+        val activeCategories = if (activeTab == 0) stickerCategories else emojiCategories
+        if (activeCategories.isNotEmpty()) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -164,17 +216,28 @@ fun StickerPickerPanel(
                         },
                 ) {
                     item {
+                        val isAll = if (activeTab == 0) selectedStickerCategory == null else selectedEmojiCategory == null
                         FilterChip(
-                            selected = selectedCategory == null,
-                            onClick = { selectedCategory = null },
+                            selected = isAll,
+                            onClick = {
+                                if (activeTab == 0) selectedStickerCategory = null else selectedEmojiCategory = null
+                            },
                             label = { Text(stringResource(Res.string.sticker_all_category)) },
                         )
                     }
-                    items(categories) { category ->
+                    items(activeCategories) { category ->
+                        val isSel = if (activeTab == 0) selectedStickerCategory == category else selectedEmojiCategory == category
+                        val label = if (activeTab == 0) {
+                            EmojiCatalogIndex.stickerCategoryLabel(category)
+                        } else {
+                            EmojiCatalogIndex.categoryDisplayLabel(category)
+                        }
                         FilterChip(
-                            selected = selectedCategory == category,
-                            onClick = { selectedCategory = category },
-                            label = { Text(category) },
+                            selected = isSel,
+                            onClick = {
+                                if (activeTab == 0) selectedStickerCategory = category else selectedEmojiCategory = category
+                            },
+                            label = { Text(label) },
                         )
                     }
                 }
@@ -186,46 +249,77 @@ fun StickerPickerPanel(
             }
         }
 
-        if (loading && stickers.isEmpty()) {
-            Box(
-                modifier = Modifier.fillMaxWidth().weight(1f),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = stringResource(Res.string.sticker_loading),
-                    color = colors.textMuted,
-                    style = MaterialTheme.typography.bodySmall,
-                )
+        if (activeTab == 0) {
+            if (loading && stickers.isEmpty()) {
+                Box(
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = stringResource(Res.string.sticker_loading),
+                        color = colors.textMuted,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = 68.dp),
+                    contentPadding = PaddingValues(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                ) {
+                    items(filteredStickers, key = { it.code }) { sticker ->
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(colors.sidebarBg)
+                                .handCursor()
+                                .clickable { onSelect(sticker) }
+                                .padding(6.dp),
+                        ) {
+                            AsyncImage(
+                                model = sticker.imageUrl,
+                                contentDescription = sticker.label,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.size(48.dp),
+                            )
+                            Text(
+                                text = sticker.label,
+                                color = colors.textMuted,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
             }
         } else {
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 68.dp),
+                columns = GridCells.Adaptive(minSize = 46.dp),
                 contentPadding = PaddingValues(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier.fillMaxWidth().weight(1f),
             ) {
-                items(filtered, key = { it.code }) { sticker ->
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
+                items(filteredEmojis, key = { "${it.category}:${it.shortcode}" }) { emoji ->
+                    Box(
                         modifier = Modifier
+                            .size(44.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(colors.sidebarBg)
-                            .clickable { onSelect(sticker) }
+                            .handCursor()
+                            .clickable { onSelectEmoji(emoji) }
                             .padding(6.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
                         AsyncImage(
-                            model = sticker.imageUrl,
-                            contentDescription = sticker.label,
+                            model = emoji.url,
+                            contentDescription = ":${emoji.shortcode}:",
                             contentScale = ContentScale.Fit,
-                            modifier = Modifier.size(48.dp),
-                        )
-                        Text(
-                            text = sticker.label,
-                            color = colors.textMuted,
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.size(30.dp),
                         )
                     }
                 }

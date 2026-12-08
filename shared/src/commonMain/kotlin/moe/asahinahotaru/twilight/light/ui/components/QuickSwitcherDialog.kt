@@ -117,7 +117,7 @@ object QuickSwitcherEngine {
                 )
             }
             val dmPeerIds = state.dmConversations.map { it.peer.id }.toSet()
-            for (friend in state.friends.filter { it.state == "friend" && it.profile.id !in dmPeerIds }) {
+            for (friend in state.friends.filter { (it.state == "friends" || it.state == "friend") && it.profile.id !in dmPeerIds }) {
                 val name = friend.profile.displayName.ifBlank { friend.profile.id }
                 result += QuickSwitcherItem(
                     id = friend.profile.id,
