@@ -1,35 +1,30 @@
-This is a Kotlin Multiplatform project targeting Android, iOS, Desktop (JVM).
+# Twilight Light
 
-* [/iosApp](./iosApp/iosApp) contains an iOS application. Even if you’re sharing your UI with Compose Multiplatform,
-  you need this entry point for your iOS app. This is also where you should add SwiftUI code for your project.
+Cross-platform native client for **Nightcord**, built with Kotlin Multiplatform & Compose Multiplatform (Android, Desktop JVM, iOS).
 
-* [/shared](./shared/src) is for code that will be shared across your Compose Multiplatform applications.
-  It contains several subfolders:
-  - [commonMain](./shared/src/commonMain/kotlin) is for code that’s common for all targets.
-  - Other folders are for Kotlin code that will be compiled for only the platform indicated in the folder name.
-    For example, if you want to use Apple’s CoreCrypto for the iOS part of your Kotlin app,
-    the [iosMain](./shared/src/iosMain/kotlin) folder would be the right place for such calls.
-    Similarly, if you want to edit the Desktop (JVM) specific part, the [jvmMain](./shared/src/jvmMain/kotlin)
-    folder is the appropriate location.
+## Highlights
 
-### Running the apps
+- **Multi-server & Multi-account**: Connect to official Nightcord or self-hosted instances with pluggable `Origin` configuration and per-`(server, account)` isolated SQLite databases.
+- **Native Security**: Platform-native credential storage (Android Keystore AES-GCM, iOS Keychain, Desktop OS Keyring).
+- **Discord-inspired Adaptive UI**: 4-tier dark surface hierarchy with **Twilight Dark**, **Discord Dark**, **Light**, and **Monet Dynamic** themes.
+- **Internationalization**: Compose Resources with English (`values/`) baseline and Simplified Chinese (`values-zh-rCN/`).
 
-Use the run configurations provided by the run widget in your IDE's toolbar. You can also use these commands and options:
+## Build & Test
 
-- Android app: `./gradlew :androidApp:assembleDebug`
-- Desktop app:
-  - Hot reload: `./gradlew :desktopApp:hotRun --auto`
-  - Standard run: `./gradlew :desktopApp:run`
-- iOS app: open the [/iosApp](./iosApp) directory in Xcode and run it from there.
+```sh
+# Shared JVM unit tests (including SQLite isolation tests)
+./gradlew :shared:jvmTest
 
-### Running tests
+# Android host unit tests & Debug APK
+./gradlew :shared:testAndroidHostTest :androidApp:assembleDebug
 
-Use the run button in your IDE's editor gutter, or run tests using Gradle tasks:
+# Run Desktop app
+./gradlew :desktopApp:run
 
-- Android tests: `./gradlew :shared:testAndroidHostTest`
-- Desktop tests: `./gradlew :shared:jvmTest`
-- iOS tests: `./gradlew :shared:iosSimulatorArm64Test`
+# Compile iOS targets (macOS)
+./gradlew :shared:compileKotlinIosArm64 :shared:compileKotlinIosSimulatorArm64
+```
 
----
+## License
 
-Learn more about [Kotlin Multiplatform](https://www.jetbrains.com/help/kotlin-multiplatform-dev/get-started.html)…
+Licensed under the [Apache License, Version 2.0](LICENSE).
