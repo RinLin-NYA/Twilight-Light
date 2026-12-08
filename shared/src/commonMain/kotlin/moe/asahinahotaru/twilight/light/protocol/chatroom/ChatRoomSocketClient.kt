@@ -323,6 +323,15 @@ class ChatRoomSocketClient(
         }.getOrDefault(false)
     }
 
+    suspend fun requestVoiceTicket(requestId: String): Boolean {
+        val session = activeSession ?: return false
+        val payload = TwilightJson.encodeToString(VoiceTicketRequestFrame(requestId = requestId))
+        return runCatching {
+            session.send(Frame.Text(payload))
+            true
+        }.getOrDefault(false)
+    }
+
     fun disconnect() {
         leaseRenewalJob?.cancel()
         leaseRenewalJob = null

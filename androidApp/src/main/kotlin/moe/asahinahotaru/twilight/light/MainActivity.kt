@@ -9,6 +9,7 @@
  */
 package moe.asahinahotaru.twilight.light
 
+import android.Manifest
 import android.content.Intent
 import android.os.Bundle
 import android.provider.OpenableColumns
@@ -22,6 +23,7 @@ import moe.asahinahotaru.twilight.light.auth.oauth.OAuthCallbackBus
 import moe.asahinahotaru.twilight.light.core.platform.AndroidFilePickerBridge
 import moe.asahinahotaru.twilight.light.core.platform.AndroidPlatformContext
 import moe.asahinahotaru.twilight.light.core.platform.PickedFile
+import moe.asahinahotaru.twilight.light.core.voice.AndroidAudioPermissionBridge
 import moe.asahinahotaru.twilight.light.di.initTwilightKoin
 
 class MainActivity : ComponentActivity() {
@@ -43,6 +45,12 @@ class MainActivity : ComponentActivity() {
         AndroidFilePickerBridge.onFilePicked(picked)
     }
 
+    private val recordAudioPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        AndroidAudioPermissionBridge.onPermissionResult(granted)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
@@ -50,6 +58,9 @@ class MainActivity : ComponentActivity() {
         AndroidPlatformContext.init(applicationContext)
         AndroidFilePickerBridge.registerLauncher {
             openDocumentLauncher.launch(arrayOf("*/*"))
+        }
+        AndroidAudioPermissionBridge.registerLauncher {
+            recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
         initTwilightKoin()
         dispatchOAuthIntent(intent)
@@ -61,6 +72,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         AndroidFilePickerBridge.unregisterLauncher()
+        AndroidAudioPermissionBridge.unregisterLauncher()
         super.onDestroy()
     }
 

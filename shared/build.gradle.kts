@@ -1,5 +1,17 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
+val webrtcNativeClassifier: String = run {
+    val osName = System.getProperty("os.name").lowercase()
+    val osArch = System.getProperty("os.arch").lowercase()
+    val isArm64 = osArch.contains("aarch64") || osArch.contains("arm64")
+    when {
+        osName.contains("linux") -> if (isArm64) "linux-aarch64" else "linux-x86_64"
+        osName.contains("mac") || osName.contains("darwin") -> if (isArm64) "macos-aarch64" else "macos-x86_64"
+        osName.contains("win") -> "windows-x86_64"
+        else -> "linux-x86_64"
+    }
+}
+
 plugins {
     alias(libs.plugins.kotlinMultiplatform)
     alias(libs.plugins.androidMultiplatformLibrary)
@@ -85,11 +97,14 @@ kotlin {
             implementation(libs.androidx.browser)
             implementation(libs.ktor.client.okhttp)
             implementation(libs.sqldelight.android.driver)
+            implementation(libs.webrtc.android)
         }
         jvmMain.dependencies {
             implementation(libs.ktor.client.okhttp)
             implementation(libs.sqldelight.sqlite.driver)
             implementation(libs.java.keyring)
+            implementation(libs.webrtc.java)
+            runtimeOnly("dev.onvoid.webrtc:webrtc-java:${libs.versions.webrtc.java.get()}:$webrtcNativeClassifier")
         }
         iosMain.dependencies {
             implementation(libs.ktor.client.darwin)

@@ -20,6 +20,8 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import moe.asahinahotaru.twilight.light.core.network.TwilightJson
+import moe.asahinahotaru.twilight.light.protocol.voice.VoicePresenceSnapshot
+import moe.asahinahotaru.twilight.light.protocol.voice.VoiceProtocol
 import kotlin.random.Random
 import kotlin.time.Clock
 
@@ -73,6 +75,12 @@ data class SendChatMessageFrame(
 data class RoomVisibilityFrame(
     val type: String = "room:visibility",
     val visibility: String,
+)
+
+@Serializable
+data class VoiceTicketRequestFrame(
+    val type: String = "voice:ticket",
+    val requestId: String,
 )
 
 sealed interface ChatRoomServerEvent {
@@ -133,6 +141,16 @@ sealed interface ChatRoomServerEvent {
         val message: String,
         val code: String? = null,
         val retryAfterSeconds: Int? = null,
+    ) : ChatRoomServerEvent
+
+    data class VoiceTicketResult(
+        val requestId: String,
+        val ticket: String?,
+        val code: String?,
+    ) : ChatRoomServerEvent
+
+    data class VoiceStateChanged(
+        val snapshot: VoicePresenceSnapshot,
     ) : ChatRoomServerEvent
 
     data class Ignored(val rawType: String?) : ChatRoomServerEvent
@@ -251,8 +269,19 @@ object ChatRoomProtocol {
                     errorCode = code,
                 )
             }
-            "voice:state", "voice:ticket" -> {
-                return ChatRoomServerEvent.Ignored(type)
+            "voice:ticket" -> {
+                val requestId = obj["requestId"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                return ChatRoomServerEvent.VoiceTicketResult(
+                    requestId = requestId,
+                    ticket = obj["ticket"]?.jsonPrimitive?.contentOrNull,
+                    code = obj["code"]?.jsonPrimitive?.contentOrNull,
+                )
+            }
+            "voice:state" -> {
+                val snapshotObj = runCatching { obj["snapshot"]?.jsonObject }.getOrNull()
+                return ChatRoomServerEvent.VoiceStateChanged(
+                    snapshot = VoiceProtocol.parsePresenceSnapshot(snapshotObj),
+                )
             }
         }
 

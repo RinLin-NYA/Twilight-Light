@@ -118,6 +118,9 @@ import moe.asahinahotaru.twilight.light.ui.components.TimelineScrollAction
 import moe.asahinahotaru.twilight.light.ui.components.TimelineScrollEngine
 import moe.asahinahotaru.twilight.light.ui.components.TimelineScrollRegistry
 import moe.asahinahotaru.twilight.light.ui.components.UserAvatar
+import moe.asahinahotaru.twilight.light.ui.components.VoiceAudioSettingsDialog
+import moe.asahinahotaru.twilight.light.ui.components.VoiceChannelStrip
+import moe.asahinahotaru.twilight.light.ui.components.VoiceHeaderButton
 import moe.asahinahotaru.twilight.light.ui.components.isViewportAtBottom
 import moe.asahinahotaru.twilight.light.ui.components.VisibilityConsentDialog
 import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightColors
@@ -366,6 +369,18 @@ fun TwilightMainScreen(
                         onSaveServerOAuth = store::updateServerOAuthConfig,
                         onDeleteServer = store::deleteServer,
                         onDismiss = { store.setShowSettingsDialog(false) },
+                    )
+                }
+                if (state.showVoiceSettingsDialog) {
+                    VoiceAudioSettingsDialog(
+                        voice = state.voice,
+                        onSetOutputVolume = store::setVoiceOutputVolume,
+                        onToggleOutputMute = store::toggleVoiceOutputMute,
+                        onSetMemberVolume = store::setVoiceMemberVolume,
+                        onSelectInputDevice = store::selectVoiceInputDevice,
+                        onSelectOutputDevice = store::selectVoiceOutputDevice,
+                        onRefreshDevices = store::refreshVoiceDevices,
+                        onDismiss = { store.setShowVoiceSettingsDialog(false) },
                     )
                 }
                 state.visibilityConsent?.let { requirement ->
@@ -1481,6 +1496,14 @@ private fun ChatWorkspacePane(
                 }
             }
 
+            if (state.workspaceSection == WorkspaceSection.PUBLIC_ROOMS) {
+                VoiceHeaderButton(
+                    voice = state.voice,
+                    onJoin = store::joinVoice,
+                    onOpenSettings = { store.setShowVoiceSettingsDialog(true) },
+                )
+            }
+
             ConnectionStatusBadge(state.connectionState)
 
             if (state.workspaceSection != WorkspaceSection.DIRECT_MESSAGES) {
@@ -1497,6 +1520,19 @@ private fun ChatWorkspacePane(
             }
         }
         HorizontalDivider(color = colors.divider)
+
+        if (state.workspaceSection == WorkspaceSection.PUBLIC_ROOMS) {
+            VoiceChannelStrip(
+                voice = state.voice,
+                onJoin = store::joinVoice,
+                onLeave = store::leaveVoice,
+                onToggleMic = store::toggleVoiceMicrophone,
+                onToggleOutputMute = store::toggleVoiceOutputMute,
+                onOpenAudioSettings = { store.setShowVoiceSettingsDialog(true) },
+                onRecoverReceiver = store::recoverVoiceReceiver,
+                onDismissNotice = store::dismissVoiceNotice,
+            )
+        }
 
         // Error / notice banner
         state.statusBanner?.let { banner ->

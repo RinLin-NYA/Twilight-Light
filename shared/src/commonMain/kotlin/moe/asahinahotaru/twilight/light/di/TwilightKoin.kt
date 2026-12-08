@@ -21,6 +21,8 @@ import moe.asahinahotaru.twilight.light.core.platform.PlatformInfo
 import moe.asahinahotaru.twilight.light.core.platform.createPlatformClipboardMedia
 import moe.asahinahotaru.twilight.light.core.platform.createPlatformFilePicker
 import moe.asahinahotaru.twilight.light.core.platform.getPlatformInfo
+import moe.asahinahotaru.twilight.light.core.voice.VoiceMediaEngine
+import moe.asahinahotaru.twilight.light.core.voice.createPlatformVoiceMediaEngine
 import moe.asahinahotaru.twilight.light.domain.state.TwilightAppStore
 import moe.asahinahotaru.twilight.light.protocol.dm.SocialAndDmClient
 import moe.asahinahotaru.twilight.light.protocol.nako.NakoAiClient
@@ -28,6 +30,7 @@ import moe.asahinahotaru.twilight.light.protocol.rooms.ManagedRoomsClient
 import moe.asahinahotaru.twilight.light.protocol.rooms.OfficialRoomsClient
 import moe.asahinahotaru.twilight.light.protocol.sticker.StickerCatalogClient
 import moe.asahinahotaru.twilight.light.protocol.storage.StorageV2Client
+import moe.asahinahotaru.twilight.light.protocol.voice.VoiceRestClient
 import moe.asahinahotaru.twilight.light.storage.DatabaseDriverFactory
 import moe.asahinahotaru.twilight.light.storage.DatabaseManager
 import moe.asahinahotaru.twilight.light.storage.createDatabaseDriverFactory
@@ -43,6 +46,7 @@ val coreModule = module {
     single<OAuthPlatformLauncher> { createOAuthPlatformLauncher() }
     single<PlatformFilePicker> { createPlatformFilePicker() }
     single<PlatformClipboardMedia> { createPlatformClipboardMedia() }
+    single<VoiceMediaEngine> { createPlatformVoiceMediaEngine() }
     single<DatabaseDriverFactory> { createDatabaseDriverFactory() }
     single { DatabaseManager(get()) }
     single { AppMetaRepository(get()) }
@@ -55,6 +59,7 @@ val coreModule = module {
     single { StickerCatalogClient() }
     single { StorageV2Client() }
     single { NakoAiClient() }
+    single { VoiceRestClient() }
     single {
         TwilightAppStore(
             platformInfo = get(),
@@ -68,6 +73,8 @@ val coreModule = module {
             stickerCatalogClient = get(),
             storageV2Client = get(),
             nakoAiClient = get(),
+            voiceRestClient = get(),
+            voiceMediaEngine = get(),
             filePicker = get(),
             clipboardMedia = get(),
         )

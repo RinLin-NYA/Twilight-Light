@@ -34,6 +34,7 @@ import moe.asahinahotaru.twilight.light.core.platform.PickedFile
 import moe.asahinahotaru.twilight.light.core.platform.PlatformClipboardMedia
 import moe.asahinahotaru.twilight.light.core.platform.PlatformFilePicker
 import moe.asahinahotaru.twilight.light.core.platform.PlatformInfo
+import moe.asahinahotaru.twilight.light.core.voice.VoiceMediaEngine
 import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatRoomProtocol
 import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatRoomServerEvent
 import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatRoomSocketClient
@@ -67,6 +68,9 @@ import moe.asahinahotaru.twilight.light.protocol.rooms.VisibilityConsentRequirem
 import moe.asahinahotaru.twilight.light.protocol.sticker.StickerCatalogClient
 import moe.asahinahotaru.twilight.light.protocol.sticker.StickerEntry
 import moe.asahinahotaru.twilight.light.protocol.storage.StorageV2Client
+import moe.asahinahotaru.twilight.light.protocol.voice.VoiceRestClient
+import moe.asahinahotaru.twilight.light.protocol.voice.VoiceSessionController
+import moe.asahinahotaru.twilight.light.protocol.voice.VoiceUiState
 import moe.asahinahotaru.twilight.light.storage.repository.AccountCacheRepository
 import moe.asahinahotaru.twilight.light.storage.repository.AccountSlotRecord
 import moe.asahinahotaru.twilight.light.storage.repository.AppLanguage
@@ -139,6 +143,8 @@ data class TwilightUiState(
     val showCreateManagedRoomDialog: Boolean = false,
     val showQuickSwitcher: Boolean = false,
     val showRoleplayDialog: Boolean = false,
+    val showVoiceSettingsDialog: Boolean = false,
+    val voice: VoiceUiState = VoiceUiState(),
 ) {
     val isAuthenticated: Boolean
         get() = activeSlot.accountKey != AccountSlotId.GUEST_KEY
@@ -195,13 +201,28 @@ class TwilightAppStore(
     private val stickerCatalogClient: StickerCatalogClient,
     private val storageV2Client: StorageV2Client,
     private val nakoAiClient: NakoAiClient,
+    private val voiceRestClient: VoiceRestClient,
+    private val voiceMediaEngine: VoiceMediaEngine,
     private val filePicker: PlatformFilePicker,
     private val clipboardMedia: PlatformClipboardMedia,
 ) {
     private val rootScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val voiceController = VoiceSessionController(
+        scope = rootScope,
+        restClient = voiceRestClient,
+        mediaEngine = voiceMediaEngine,
+    )
 
-    private val _state = MutableStateFlow(TwilightUiState())
+    private val _state = MutableStateFlow(TwilightUiState(voice = voiceController.state.value))
     val state: StateFlow<TwilightUiState> = _state.asStateFlow()
+
+    init {
+        rootScope.launch {
+            voiceController.state.collect { voiceState ->
+                _state.update { it.copy(voice = voiceState) }
+            }
+        }
+    }
 
     private var accountScope: CoroutineScope? = null
     private var activeHttpClient: HttpClient? = null
@@ -458,6 +479,7 @@ class TwilightAppStore(
                 connectActivePublicRoom(current.activeRoomId)
             }
             WorkspaceSection.MANAGED_ROOMS -> {
+                voiceController.leaveAsync()
                 publicSocket?.disconnect()
                 _state.update {
                     it.copy(
@@ -477,6 +499,7 @@ class TwilightAppStore(
                 }
             }
             WorkspaceSection.DIRECT_MESSAGES -> {
+                voiceController.leaveAsync()
                 publicSocket?.disconnect()
                 managedSocket?.disconnect()
                 _state.update {
@@ -1505,10 +1528,77 @@ class TwilightAppStore(
     fun setShowQuickSwitcher(show: Boolean) = _state.update { it.copy(showQuickSwitcher = show) }
     fun toggleQuickSwitcher() = _state.update { it.copy(showQuickSwitcher = !it.showQuickSwitcher) }
     fun setShowRoleplayDialog(show: Boolean) = _state.update { it.copy(showRoleplayDialog = show) }
+    fun setShowVoiceSettingsDialog(show: Boolean) {
+        if (show) voiceController.refreshAudioDevices()
+        _state.update { it.copy(showVoiceSettingsDialog = show) }
+    }
     fun setPreviewImageUrl(url: String?) = _state.update { it.copy(previewImageUrl = url) }
     fun dismissBanner() = _state.update { it.copy(statusBanner = null) }
 
+    // -------------------------------------------------------------------------
+    // Voice Chat Controls (Cloudflare Realtime SFU)
+    // -------------------------------------------------------------------------
+
+    fun joinVoice() {
+        val current = _state.value
+        if (current.workspaceSection != WorkspaceSection.PUBLIC_ROOMS) return
+        val client = activeHttpClient ?: return
+        val ws = publicSocket ?: return
+        val userId = current.currentUser?.id
+            ?: current.activeSlot.accountKey.takeIf { current.isAuthenticated }
+            ?: ""
+        voiceController.join(
+            httpClient = client,
+            server = current.activeServer,
+            roomId = current.activeRoomId,
+            userId = userId,
+            isAuthenticated = current.currentUser?.authenticated == true || current.isAuthenticated,
+            sendTicketRequest = { requestId -> ws.requestVoiceTicket(requestId) },
+        )
+    }
+
+    fun leaveVoice() {
+        voiceController.leaveAsync()
+    }
+
+    fun toggleVoiceMicrophone() {
+        voiceController.toggleMicrophone()
+    }
+
+    fun setVoiceOutputVolume(volume: Float) {
+        voiceController.setOutputVolume(volume)
+    }
+
+    fun toggleVoiceOutputMute() {
+        voiceController.toggleOutputMute()
+    }
+
+    fun setVoiceMemberVolume(memberId: String, volume: Float) {
+        voiceController.setMemberVolume(memberId, volume)
+    }
+
+    fun selectVoiceInputDevice(deviceId: String?) {
+        voiceController.selectInputDevice(deviceId)
+    }
+
+    fun selectVoiceOutputDevice(deviceId: String?) {
+        voiceController.selectOutputDevice(deviceId)
+    }
+
+    fun refreshVoiceDevices() {
+        voiceController.refreshAudioDevices()
+    }
+
+    fun recoverVoiceReceiver() {
+        voiceController.recoverReceiver()
+    }
+
+    fun dismissVoiceNotice() {
+        voiceController.dismissNotice()
+    }
+
     fun close() {
+        voiceController.close()
         teardownAccountSession()
         rootScope.cancel()
     }
@@ -1720,6 +1810,11 @@ class TwilightAppStore(
         val server = current.activeServer
         val slot = current.activeSlot
 
+        if (voiceController.state.value.joined && voiceController.state.value.roomId != roomId) {
+            voiceController.leaveAsync()
+        }
+        voiceController.discover(client, server, roomId)
+
         if (current.isAuthenticated) {
             wsClient.connectAuthenticated(
                 httpClient = client,
@@ -1774,6 +1869,13 @@ class TwilightAppStore(
             is ChatRoomServerEvent.Ready -> {
                 syncAuthenticatedProfileMetadata(slot, event.user)
                 _state.update { it.copy(currentUser = event.user, statusBanner = null) }
+                if (voiceController.state.value.joined) {
+                    voiceController.onChatAuthRefreshed(event.user.id)
+                }
+                val client = activeHttpClient
+                if (client != null) {
+                    voiceController.discover(client, _state.value.activeServer, roomId)
+                }
             }
             is ChatRoomServerEvent.MembersSnapshot -> {
                 _state.update { it.copy(presence = it.presence.onMembersSnapshot(event.users)) }
@@ -1853,6 +1955,12 @@ class TwilightAppStore(
                     event.message
                 }
                 _state.update { it.copy(statusBanner = hint) }
+            }
+            is ChatRoomServerEvent.VoiceTicketResult -> {
+                voiceController.onTicketResult(event.requestId, event.ticket, event.code)
+            }
+            is ChatRoomServerEvent.VoiceStateChanged -> {
+                voiceController.onVoicePresenceSnapshot(event.snapshot)
             }
             is ChatRoomServerEvent.Ignored -> Unit
         }
@@ -2127,6 +2235,7 @@ class TwilightAppStore(
     }
 
     private fun teardownAccountSession() {
+        voiceController.leaveAsync()
         nakoStreamJob?.cancel()
         nakoStreamJob = null
         collectorJobs.forEach { it.cancel() }
