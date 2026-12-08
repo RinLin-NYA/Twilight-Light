@@ -1,0 +1,160 @@
+/*
+ * Copyright 2026 Twilight Light Contributors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ */
+package moe.asahinahotaru.twilight.light.storage.repository
+
+import moe.asahinahotaru.twilight.light.auth.model.AccountSlotId
+import moe.asahinahotaru.twilight.light.auth.model.AccountType
+import moe.asahinahotaru.twilight.light.config.OfficialServerPresets
+import moe.asahinahotaru.twilight.light.config.ServerProfile
+import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatRoomProtocol
+import moe.asahinahotaru.twilight.light.storage.DatabaseManager
+import moe.asahinahotaru.twilight.light.storage.meta.Server_profile
+import moe.asahinahotaru.twilight.light.ui.theme.ThemePreset
+
+data class AccountSlotRecord(
+    val slotId: AccountSlotId,
+    val accountType: AccountType,
+    val displayName: String,
+    val avatarUrl: String?,
+    val lastUsedAtMs: Long,
+)
+
+/**
+ * Persists server profiles, account slots, and global app settings in app_meta.db.
+ */
+class AppMetaRepository(
+    private val databaseManager: DatabaseManager,
+) {
+    private val queries get() = databaseManager.metaDatabase.appMetaQueries
+
+    fun ensureDefaultServerSeeded(nowMs: Long = 0L): List<ServerProfile> {
+        val existing = getAllServers()
+        if (existing.isEmpty()) {
+            upsertServer(OfficialServerPresets.NIGHTCORD.copy(createdAtMs = nowMs))
+            return getAllServers()
+        }
+        return existing
+    }
+
+    fun getAllServers(): List<ServerProfile> =
+        queries.selectAllServers().executeAsList().map { it.toModel() }
+
+    fun getServer(id: String): ServerProfile? =
+        queries.selectServerById(id).executeAsOneOrNull()?.toModel()
+
+    fun upsertServer(profile: ServerProfile) {
+        queries.upsertServer(
+            id = profile.id,
+            name = profile.name,
+            chat_base_url = profile.chatBaseUrl.trimEnd('/'),
+            origin = profile.origin.trimEnd('/'),
+            auth_issuer = profile.authIssuer?.trimEnd('/'),
+            oauth_client_id = profile.oauthClientId,
+            storage_base_url = profile.storageBaseUrl?.trimEnd('/'),
+            media_base_url = profile.mediaBaseUrl?.trimEnd('/'),
+            nako_base_url = profile.nakoBaseUrl?.trimEnd('/'),
+            sticker_base_url = profile.stickerBaseUrl?.trimEnd('/'),
+            is_official = if (profile.isOfficial) 1L else 0L,
+            sort_order = profile.sortOrder.toLong(),
+            created_at_ms = profile.createdAtMs,
+        )
+    }
+
+    fun deleteServer(id: String) {
+        if (id == OfficialServerPresets.OFFICIAL_ID) return
+        queries.deleteServerById(id)
+    }
+
+    fun upsertAccountSlot(record: AccountSlotRecord) {
+        queries.upsertAccountSlot(
+            server_id = record.slotId.serverId,
+            account_key = record.slotId.accountKey,
+            account_type = record.accountType.name,
+            display_name = record.displayName,
+            avatar_url = record.avatarUrl,
+            db_file_name = record.slotId.dbFileName,
+            last_used_at_ms = record.lastUsedAtMs,
+        )
+    }
+
+    fun getAccountsForServer(serverId: String): List<AccountSlotRecord> =
+        queries.selectAccountsForServer(serverId).executeAsList().map { row ->
+            AccountSlotRecord(
+                slotId = AccountSlotId(row.server_id, row.account_key),
+                accountType = runCatching { AccountType.valueOf(row.account_type) }.getOrDefault(AccountType.GUEST),
+                displayName = row.display_name,
+                avatarUrl = row.avatar_url,
+                lastUsedAtMs = row.last_used_at_ms,
+            )
+        }
+
+    fun getActiveServerId(): String =
+        getSetting(KEY_ACTIVE_SERVER) ?: OfficialServerPresets.OFFICIAL_ID
+
+    fun setActiveServerId(serverId: String) = setSetting(KEY_ACTIVE_SERVER, serverId)
+
+    fun getThemePreset(): ThemePreset {
+        val raw = getSetting(KEY_THEME_PRESET) ?: return ThemePreset.TWILIGHT_DARK
+        return runCatching { ThemePreset.valueOf(raw) }.getOrDefault(ThemePreset.TWILIGHT_DARK)
+    }
+
+    fun setThemePreset(preset: ThemePreset) = setSetting(KEY_THEME_PRESET, preset.name)
+
+    fun getGuestNickname(serverId: String): String {
+        val existing = getSetting("$KEY_GUEST_NICKNAME_PREFIX$serverId")
+            ?: getSetting(KEY_GUEST_NICKNAME_GLOBAL)
+        if (!existing.isNullOrBlank() && existing != LEGACY_DEFAULT_GUEST_NICKNAME) {
+            return existing
+        }
+        val generated = ChatRoomProtocol.generateDefaultGuestNickname()
+        setSetting("$KEY_GUEST_NICKNAME_PREFIX$serverId", generated)
+        setSetting(KEY_GUEST_NICKNAME_GLOBAL, generated)
+        return generated
+    }
+
+    fun setGuestNickname(serverId: String, nickname: String) {
+        val trimmed = nickname.trim().take(32).ifEmpty {
+            ChatRoomProtocol.generateDefaultGuestNickname()
+        }
+        setSetting("$KEY_GUEST_NICKNAME_PREFIX$serverId", trimmed)
+        setSetting(KEY_GUEST_NICKNAME_GLOBAL, trimmed)
+    }
+
+    fun getSetting(key: String): String? =
+        queries.selectSetting(key).executeAsOneOrNull()
+
+    fun setSetting(key: String, value: String) {
+        queries.upsertSetting(key, value)
+    }
+
+    private fun Server_profile.toModel(): ServerProfile = ServerProfile(
+        id = id,
+        name = name,
+        chatBaseUrl = chat_base_url,
+        origin = origin,
+        authIssuer = auth_issuer,
+        oauthClientId = oauth_client_id,
+        storageBaseUrl = storage_base_url,
+        mediaBaseUrl = media_base_url,
+        nakoBaseUrl = nako_base_url,
+        stickerBaseUrl = sticker_base_url,
+        isOfficial = is_official != 0L,
+        sortOrder = sort_order.toInt(),
+        createdAtMs = created_at_ms,
+    )
+
+    companion object {
+        private const val KEY_ACTIVE_SERVER = "active_server_id"
+        private const val KEY_THEME_PRESET = "theme_preset"
+        private const val KEY_GUEST_NICKNAME_GLOBAL = "guest_nickname"
+        private const val KEY_GUEST_NICKNAME_PREFIX = "guest_nickname:"
+        private const val LEGACY_DEFAULT_GUEST_NICKNAME = "TwilightGuest"
+    }
+}

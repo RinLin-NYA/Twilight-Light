@@ -1,0 +1,306 @@
+/*
+ * Copyright 2026 Twilight Light Contributors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ */
+package moe.asahinahotaru.twilight.light.protocol.chatroom
+
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+import moe.asahinahotaru.twilight.light.core.network.TwilightJson
+import kotlin.random.Random
+import kotlin.time.Clock
+
+const val MAX_CHAT_MESSAGE_UTF16 = 256
+
+@Serializable
+data class ChatUserProfile(
+    val id: String = "",
+    val displayName: String = "",
+    val authenticated: Boolean = false,
+    val avatarUrl: String? = null,
+    val isMobile: Boolean = false,
+    val online: Boolean = false,
+)
+
+@Serializable
+data class GuestJoinFrame(
+    val name: String,
+    val isMobile: Boolean,
+)
+
+@Serializable
+data class SendChatMessageFrame(
+    val message: String,
+    val clientMessageId: String,
+)
+
+@Serializable
+data class RoomVisibilityFrame(
+    val type: String = "room:visibility",
+    val visibility: String,
+)
+
+sealed interface ChatRoomServerEvent {
+    data object SessionReset : ChatRoomServerEvent
+
+    data class SessionEstablished(
+        val user: ChatUserProfile,
+        val authExpiresAt: Long,
+        val guestExpiresAt: Long,
+        val visibility: String,
+    ) : ChatRoomServerEvent
+
+    data class Ready(
+        val user: ChatUserProfile,
+        val authExpiresAt: Long,
+        val guestExpiresAt: Long,
+    ) : ChatRoomServerEvent
+
+    data class MessageReceived(
+        val senderName: String,
+        val message: String,
+        val timestamp: Long,
+        val user: ChatUserProfile,
+        val repeated: Boolean = false,
+    ) : ChatRoomServerEvent
+
+    data class MembersSnapshot(
+        val users: List<ChatUserProfile>,
+    ) : ChatRoomServerEvent
+
+    data class MemberJoined(
+        val name: String,
+        val user: ChatUserProfile?,
+    ) : ChatRoomServerEvent
+
+    data class MemberLeft(
+        val name: String,
+        val user: ChatUserProfile?,
+    ) : ChatRoomServerEvent
+
+    data class MemberProfileUpdated(
+        val user: ChatUserProfile,
+    ) : ChatRoomServerEvent
+
+    data class ServerError(
+        val message: String,
+        val code: String? = null,
+        val retryAfterSeconds: Int? = null,
+    ) : ChatRoomServerEvent
+
+    data class Ignored(val rawType: String?) : ChatRoomServerEvent
+}
+
+object ChatRoomProtocol {
+    private val ID_ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-".toCharArray()
+    private val GUEST_SUFFIX_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".toCharArray()
+    private val VALID_CLIENT_ID = Regex("^[a-zA-Z0-9_-]{16,80}$")
+
+    const val GUEST_NICKNAME_PREFIX = "Twilight#"
+    const val GUEST_SUFFIX_LENGTH = 6
+
+    fun generateDefaultGuestNickname(random: Random = Random.Default): String {
+        val suffix = CharArray(GUEST_SUFFIX_LENGTH) {
+            GUEST_SUFFIX_ALPHABET[random.nextInt(GUEST_SUFFIX_ALPHABET.size)]
+        }.concatToString()
+        return "$GUEST_NICKNAME_PREFIX$suffix"
+    }
+
+    fun utf16Length(text: String): Int = text.length
+
+    fun isValidMessage(text: String): Boolean =
+        text.isNotBlank() && text.length <= MAX_CHAT_MESSAGE_UTF16
+
+    fun isValidClientMessageId(id: String): Boolean = VALID_CLIENT_ID.matches(id)
+
+    fun generateClientMessageId(
+        nowMs: Long = Clock.System.now().toEpochMilliseconds(),
+        random: Random = Random.Default,
+    ): String {
+        val sb = StringBuilder(28)
+        sb.append("tl_")
+        sb.append(nowMs.toString(36))
+        sb.append('_')
+        while (sb.length < 28) {
+            sb.append(ID_ALPHABET[random.nextInt(ID_ALPHABET.size)])
+        }
+        return sb.toString()
+    }
+
+    fun parseServerFrame(rawJson: String): ChatRoomServerEvent {
+        val obj = runCatching { TwilightJson.parseToJsonElement(rawJson).jsonObject }.getOrNull()
+            ?: return ChatRoomServerEvent.ServerError("Malformed server JSON frame")
+
+        val errorMsg = obj["error"]?.jsonPrimitive?.contentOrNull
+        if (errorMsg != null) {
+            return ChatRoomServerEvent.ServerError(
+                message = errorMsg,
+                code = obj["code"]?.jsonPrimitive?.contentOrNull,
+                retryAfterSeconds = obj["retryAfter"]?.jsonPrimitive?.intOrNull,
+            )
+        }
+
+        if (obj["ready"]?.jsonPrimitive?.booleanOrNull == true) {
+            val user = obj.decodeUser() ?: ChatUserProfile()
+            return ChatRoomServerEvent.Ready(
+                user = user,
+                authExpiresAt = obj["authExpiresAt"]?.jsonPrimitive?.longOrNull ?: 0L,
+                guestExpiresAt = obj["guestExpiresAt"]?.jsonPrimitive?.longOrNull ?: 0L,
+            )
+        }
+
+        val type = obj["type"]?.jsonPrimitive?.contentOrNull
+        when (type) {
+            "session" -> {
+                val user = obj.decodeUser() ?: ChatUserProfile()
+                return ChatRoomServerEvent.SessionEstablished(
+                    user = user,
+                    authExpiresAt = obj["authExpiresAt"]?.jsonPrimitive?.longOrNull ?: 0L,
+                    guestExpiresAt = obj["guestExpiresAt"]?.jsonPrimitive?.longOrNull ?: 0L,
+                    visibility = obj["visibility"]?.jsonPrimitive?.contentOrNull ?: "online",
+                )
+            }
+            "room:members" -> {
+                val users = obj["users"]?.jsonArray?.mapNotNull { elem ->
+                    runCatching { TwilightJson.decodeFromJsonElement<ChatUserProfile>(elem) }.getOrNull()
+                }.orEmpty()
+                return ChatRoomServerEvent.MembersSnapshot(users)
+            }
+            "profile" -> {
+                val user = obj.decodeUser()
+                if (user != null) return ChatRoomServerEvent.MemberProfileUpdated(user)
+            }
+            "voice:state", "room:history", "voice:ticket" -> {
+                return ChatRoomServerEvent.Ignored(type)
+            }
+        }
+
+        val joined = obj["joined"]?.jsonPrimitive?.contentOrNull
+        if (joined != null) {
+            return ChatRoomServerEvent.MemberJoined(joined, obj.decodeUser())
+        }
+
+        val quit = obj["quit"]?.jsonPrimitive?.contentOrNull ?: obj["left"]?.jsonPrimitive?.contentOrNull
+        if (quit != null) {
+            return ChatRoomServerEvent.MemberLeft(quit, obj.decodeUser())
+        }
+
+        val msg = obj["message"]?.jsonPrimitive?.contentOrNull
+        if (msg != null) {
+            val senderName = obj["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val user = obj.decodeUser() ?: ChatUserProfile(displayName = senderName)
+            val timestamp = obj["timestamp"]?.jsonPrimitive?.longOrNull
+                ?: Clock.System.now().toEpochMilliseconds()
+            val repeated = obj["repeated"]?.jsonPrimitive?.booleanOrNull == true
+            return ChatRoomServerEvent.MessageReceived(
+                senderName = senderName.ifBlank { user.displayName },
+                message = msg,
+                timestamp = timestamp,
+                user = user,
+                repeated = repeated,
+            )
+        }
+
+        return ChatRoomServerEvent.Ignored(type)
+    }
+
+    private fun JsonObject.decodeUser(): ChatUserProfile? {
+        val elem = this["user"] ?: return null
+        return runCatching { TwilightJson.decodeFromJsonElement<ChatUserProfile>(elem) }.getOrNull()
+    }
+}
+
+/**
+ * Pure state machine tracking live online presence (`session` / `joined` / `quit` / `profile`)
+ * separately from persisted historical verified room members (`room:members`).
+ */
+data class RoomPresenceState(
+    val onlineByKey: Map<String, ChatUserProfile> = emptyMap(),
+    val knownById: Map<String, ChatUserProfile> = emptyMap(),
+) {
+    val onlineMembers: List<ChatUserProfile>
+        get() = onlineByKey.values
+            .map { it.copy(online = true) }
+            .sortedWith(
+                compareByDescending<ChatUserProfile> { it.authenticated }
+                    .thenBy { it.displayName.lowercase() },
+            )
+
+    val offlineMembers: List<ChatUserProfile>
+        get() {
+            val onlineIds = onlineByKey.values
+                .mapNotNull { it.id.takeIf(String::isNotBlank) }
+                .toSet()
+            return knownById.values
+                .filter { it.authenticated && it.id.isNotBlank() && it.id !in onlineIds }
+                .map { it.copy(online = false) }
+                .sortedBy { it.displayName.lowercase() }
+        }
+
+    fun onSessionEstablished(user: ChatUserProfile, visibility: String): RoomPresenceState {
+        val key = memberKey(user)
+        return if (visibility.isBlank() || visibility == "online") {
+            copy(onlineByKey = onlineByKey + (key to user.copy(online = true)))
+        } else {
+            val nextKnown = if (visibility == "hidden" && user.id.isNotBlank()) {
+                knownById - user.id
+            } else {
+                knownById
+            }
+            copy(onlineByKey = onlineByKey - key, knownById = nextKnown)
+        }
+    }
+
+    fun onMemberJoined(name: String, user: ChatUserProfile?): RoomPresenceState {
+        val base = user ?: ChatUserProfile(displayName = name)
+        val normalized = if (base.displayName.isBlank()) base.copy(displayName = name) else base
+        val onlineProfile = normalized.copy(online = true)
+        return copy(onlineByKey = onlineByKey + (memberKey(onlineProfile) to onlineProfile))
+    }
+
+    fun onMemberLeft(name: String, user: ChatUserProfile?): RoomPresenceState {
+        val targetId = user?.id?.takeIf(String::isNotBlank)
+        val remaining = onlineByKey.filterValues { existing ->
+            if (targetId != null && existing.id.isNotBlank()) {
+                existing.id != targetId
+            } else {
+                existing.displayName != name
+            }
+        }
+        return copy(onlineByKey = remaining)
+    }
+
+    fun onMemberProfileUpdated(user: ChatUserProfile): RoomPresenceState {
+        val key = memberKey(user)
+        val nextOnline = onlineByKey + (key to user.copy(online = true))
+        val nextKnown = if (user.authenticated && user.id.isNotBlank() && user.id in knownById) {
+            knownById + (user.id to user.copy(online = false))
+        } else {
+            knownById
+        }
+        return copy(onlineByKey = nextOnline, knownById = nextKnown)
+    }
+
+    fun onMembersSnapshot(users: List<ChatUserProfile>): RoomPresenceState {
+        val verified = users
+            .filter { it.authenticated && it.id.isNotBlank() }
+            .associate { it.id to it.copy(online = false) }
+        return copy(knownById = verified)
+    }
+
+    private fun memberKey(user: ChatUserProfile): String =
+        user.id.ifBlank { "name:${user.displayName}" }
+}
