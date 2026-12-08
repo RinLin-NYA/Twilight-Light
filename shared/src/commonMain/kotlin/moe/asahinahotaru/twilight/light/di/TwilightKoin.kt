@@ -23,6 +23,7 @@ import moe.asahinahotaru.twilight.light.core.platform.createPlatformFilePicker
 import moe.asahinahotaru.twilight.light.core.platform.getPlatformInfo
 import moe.asahinahotaru.twilight.light.domain.state.TwilightAppStore
 import moe.asahinahotaru.twilight.light.protocol.dm.SocialAndDmClient
+import moe.asahinahotaru.twilight.light.protocol.nako.NakoAiClient
 import moe.asahinahotaru.twilight.light.protocol.rooms.ManagedRoomsClient
 import moe.asahinahotaru.twilight.light.protocol.rooms.OfficialRoomsClient
 import moe.asahinahotaru.twilight.light.protocol.sticker.StickerCatalogClient
@@ -53,6 +54,7 @@ val coreModule = module {
     single { SocialAndDmClient() }
     single { StickerCatalogClient() }
     single { StorageV2Client() }
+    single { NakoAiClient() }
     single {
         TwilightAppStore(
             platformInfo = get(),
@@ -65,6 +67,7 @@ val coreModule = module {
             socialAndDmClient = get(),
             stickerCatalogClient = get(),
             storageV2Client = get(),
+            nakoAiClient = get(),
             filePicker = get(),
             clipboardMedia = get(),
         )
@@ -76,4 +79,14 @@ fun initTwilightKoin() {
     startKoin {
         modules(coreModule)
     }
+}
+
+fun getTwilightMetaRepository(): AppMetaRepository {
+    initTwilightKoin()
+    return KoinPlatformTools.defaultContext().get().get()
+}
+
+fun getTwilightAppStore(): TwilightAppStore {
+    initTwilightKoin()
+    return KoinPlatformTools.defaultContext().get().get()
 }

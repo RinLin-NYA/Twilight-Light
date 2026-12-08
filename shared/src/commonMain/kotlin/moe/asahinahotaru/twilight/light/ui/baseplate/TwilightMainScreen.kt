@@ -30,7 +30,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -46,13 +45,16 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -65,25 +67,37 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.number
 import kotlinx.datetime.toLocalDateTime
 import moe.asahinahotaru.twilight.light.config.ServerProfile
 import moe.asahinahotaru.twilight.light.core.platform.PlatformInfo
+import moe.asahinahotaru.twilight.light.core.platform.ProvideAppLocale
 import moe.asahinahotaru.twilight.light.domain.state.TwilightAppStore
 import moe.asahinahotaru.twilight.light.domain.state.TwilightUiState
 import moe.asahinahotaru.twilight.light.domain.state.WorkspaceSection
 import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatRoomProtocol
 import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatUserProfile
 import moe.asahinahotaru.twilight.light.protocol.chatroom.MAX_CHAT_MESSAGE_UTF16
+import moe.asahinahotaru.twilight.light.protocol.chatroom.MentionCandidate
+import moe.asahinahotaru.twilight.light.protocol.chatroom.MentionKind
+import moe.asahinahotaru.twilight.light.protocol.chatroom.MentionProtocol
+import moe.asahinahotaru.twilight.light.protocol.chatroom.MessageIdentityBadge
+import moe.asahinahotaru.twilight.light.protocol.chatroom.MessageIdentityResolver
 import moe.asahinahotaru.twilight.light.protocol.chatroom.RoomConnectionState
 import moe.asahinahotaru.twilight.light.protocol.dm.SocialPerson
 import moe.asahinahotaru.twilight.light.protocol.rooms.OfficialRoomInfo
 import moe.asahinahotaru.twilight.light.renderer.compose.RichMessageView
+import moe.asahinahotaru.twilight.light.storage.repository.AccountCacheRepository
 import moe.asahinahotaru.twilight.light.storage.repository.CachedMessageModel
 import moe.asahinahotaru.twilight.light.storage.repository.DeliveryState
 import moe.asahinahotaru.twilight.light.ui.components.AccountSwitcherDialog
@@ -91,9 +105,20 @@ import moe.asahinahotaru.twilight.light.ui.components.AddServerDialog
 import moe.asahinahotaru.twilight.light.ui.components.CreateManagedRoomDialog
 import moe.asahinahotaru.twilight.light.ui.components.FullscreenImagePreviewDialog
 import moe.asahinahotaru.twilight.light.ui.components.JoinRoomDialog
+import moe.asahinahotaru.twilight.light.ui.components.JumpToLatestButton
+import moe.asahinahotaru.twilight.light.ui.components.MentionAutocompletePopup
+import moe.asahinahotaru.twilight.light.ui.components.NakoStreamingCard
+import moe.asahinahotaru.twilight.light.ui.components.QuickSwitcherDialog
+import moe.asahinahotaru.twilight.light.ui.components.QuickSwitcherKind
+import moe.asahinahotaru.twilight.light.ui.components.RoleplayIdentityBar
+import moe.asahinahotaru.twilight.light.ui.components.RoleplaySelectorDialog
 import moe.asahinahotaru.twilight.light.ui.components.SettingsDialog
 import moe.asahinahotaru.twilight.light.ui.components.StickerPickerPanel
+import moe.asahinahotaru.twilight.light.ui.components.TimelineScrollAction
+import moe.asahinahotaru.twilight.light.ui.components.TimelineScrollEngine
+import moe.asahinahotaru.twilight.light.ui.components.TimelineScrollRegistry
 import moe.asahinahotaru.twilight.light.ui.components.UserAvatar
+import moe.asahinahotaru.twilight.light.ui.components.isViewportAtBottom
 import moe.asahinahotaru.twilight.light.ui.components.VisibilityConsentDialog
 import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightColors
 import moe.asahinahotaru.twilight.light.ui.theme.TwilightTheme
@@ -125,6 +150,8 @@ import twilight_light.shared.generated.resources.dm_request_pending_banner
 import twilight_light.shared.generated.resources.dm_search_action
 import twilight_light.shared.generated.resources.dm_search_people_hint
 import twilight_light.shared.generated.resources.dm_select_hint
+import twilight_light.shared.generated.resources.drop_files_overlay_subtitle
+import twilight_light.shared.generated.resources.drop_files_overlay_title
 import twilight_light.shared.generated.resources.managed_create_room
 import twilight_light.shared.generated.resources.managed_room_join
 import twilight_light.shared.generated.resources.managed_room_leave
@@ -145,6 +172,10 @@ import twilight_light.shared.generated.resources.nav_my_managed_rooms
 import twilight_light.shared.generated.resources.nav_official_rooms
 import twilight_light.shared.generated.resources.nav_public_rooms_tab
 import twilight_light.shared.generated.resources.nav_settings
+import twilight_light.shared.generated.resources.nako_ai_badge
+import twilight_light.shared.generated.resources.nako_forwarded_by
+import twilight_light.shared.generated.resources.quick_switcher_button
+import twilight_light.shared.generated.resources.roleplay_badge
 import twilight_light.shared.generated.resources.status_connected
 import twilight_light.shared.generated.resources.status_connecting
 import twilight_light.shared.generated.resources.status_disconnected
@@ -157,88 +188,200 @@ import kotlin.time.Instant
 fun TwilightMainScreen(
     store: TwilightAppStore,
     platformInfo: PlatformInfo,
+    isDragOverFiles: Boolean = false,
 ) {
     LaunchedEffect(store) {
         store.start()
     }
     val state by store.state.collectAsState()
-
-    TwilightTheme(preset = state.themePreset) {
-        val colors = LocalTwilightColors.current
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(colors.railBg)
-                .safeDrawingPadding(),
-        ) {
-            val isExpanded = maxWidth >= 840.dp
-            if (isExpanded) {
-                DesktopFourPaneShell(state = state, store = store)
+    val scrollRegistry = remember { TimelineScrollRegistry() }
+    val baseDensity = LocalDensity.current
+    val effectiveDensity = remember(baseDensity, state.uiScaleOverride, platformInfo.isMobile) {
+        val override = state.uiScaleOverride
+        if (override != null) {
+            val targetDensity = if (platformInfo.isMobile) {
+                baseDensity.density * override
             } else {
-                MobileDualDrawerShell(state = state, store = store)
+                override
             }
+            Density(density = targetDensity, fontScale = baseDensity.fontScale)
+        } else {
+            baseDensity
         }
+    }
 
-        if (state.showAddServerDialog) {
-            AddServerDialog(
-                onDismiss = { store.setShowAddServerDialog(false) },
-                onAdd = { name, chatUrl, origin, authIssuer, oauthClientId, stickerUrl, mediaUrl ->
-                    store.addServer(name, chatUrl, origin, authIssuer, oauthClientId, stickerUrl, mediaUrl)
-                },
-            )
-        }
-        if (state.showJoinRoomDialog) {
-            JoinRoomDialog(
-                onDismiss = { store.setShowJoinRoomDialog(false) },
-                onJoin = { roomId -> store.selectRoom(roomId) },
-            )
-        }
-        if (state.showCreateManagedRoomDialog) {
-            CreateManagedRoomDialog(
-                onDismiss = { store.setShowCreateManagedRoomDialog(false) },
-                onCreate = { name, desc, discoverability, joinPolicy, visibilityPolicy ->
-                    store.createManagedRoom(name, desc, discoverability, joinPolicy, visibilityPolicy)
-                },
-            )
-        }
-        if (state.showAccountSwitcherDialog) {
-            AccountSwitcherDialog(
-                serverName = state.activeServer.name,
-                activeSlot = state.activeSlot,
-                accounts = state.accountsForServer,
-                authBusy = state.authBusy,
-                onSwitchAccount = store::switchAccount,
-                onSignInSekaiPass = store::signInWithSekaiPass,
-                onSignOutAccount = store::signOutAccount,
-                onDismiss = { store.setShowAccountSwitcherDialog(false) },
-            )
-        }
-        if (state.showSettingsDialog) {
-            SettingsDialog(
-                activeServer = state.activeServer,
-                activeSlot = state.activeSlot,
-                platformInfo = platformInfo,
-                currentNickname = state.guestNickname,
-                activeTheme = state.themePreset,
-                onSelectTheme = store::setThemePreset,
-                onSaveNickname = store::updateGuestNickname,
-                onSaveServerOAuth = store::updateServerOAuthConfig,
-                onDeleteServer = store::deleteServer,
-                onDismiss = { store.setShowSettingsDialog(false) },
-            )
-        }
-        state.visibilityConsent?.let { requirement ->
-            VisibilityConsentDialog(
-                requirement = requirement,
-                onConfirmVisibility = store::confirmManagedVisibility,
-                onLeaveRoom = { store.selectWorkspaceSection(WorkspaceSection.PUBLIC_ROOMS) },
-            )
-        }
-        state.previewImageUrl?.let { url ->
-            FullscreenImagePreviewDialog(
-                imageUrl = url,
-                onDismiss = { store.setPreviewImageUrl(null) },
-            )
+    ProvideAppLocale(language = state.appLanguage) {
+        CompositionLocalProvider(LocalDensity provides effectiveDensity) {
+            TwilightTheme(preset = state.themePreset) {
+                val colors = LocalTwilightColors.current
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .onPreviewKeyEvent { keyEvent ->
+                            if (keyEvent.type == KeyEventType.KeyDown &&
+                                keyEvent.key == Key.K &&
+                                (keyEvent.isCtrlPressed || keyEvent.isMetaPressed)
+                            ) {
+                                store.toggleQuickSwitcher()
+                                true
+                            } else {
+                                false
+                            }
+                        },
+                ) {
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(colors.railBg)
+                            .safeDrawingPadding(),
+                    ) {
+                        val isExpanded = maxWidth >= 840.dp
+                        if (isExpanded) {
+                            DesktopFourPaneShell(state = state, store = store, scrollRegistry = scrollRegistry)
+                        } else {
+                            MobileDualDrawerShell(state = state, store = store, scrollRegistry = scrollRegistry)
+                        }
+                    }
+
+                    if (isDragOverFiles) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(colors.railBg.copy(alpha = 0.78f))
+                                .padding(24.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = colors.elevatedBg,
+                                modifier = Modifier.border(2.dp, colors.accent, RoundedCornerShape(16.dp)),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 32.dp, vertical = 24.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = stringResource(Res.string.drop_files_overlay_title),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = colors.textPrimary,
+                                    )
+                                    Text(
+                                        text = stringResource(Res.string.drop_files_overlay_subtitle),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.textSecondary,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (state.showQuickSwitcher) {
+                    QuickSwitcherDialog(
+                        state = state,
+                        onDismiss = { store.setShowQuickSwitcher(false) },
+                        onSelect = { item ->
+                            store.setShowQuickSwitcher(false)
+                            when (item.kind) {
+                                QuickSwitcherKind.SERVER -> store.selectServer(item.id)
+                                QuickSwitcherKind.PUBLIC_ROOM -> store.selectRoom(item.id)
+                                QuickSwitcherKind.MANAGED_ROOM -> {
+                                    store.selectWorkspaceSection(WorkspaceSection.MANAGED_ROOMS)
+                                    store.selectManagedRoom(item.id)
+                                }
+                                QuickSwitcherKind.DIRECT_MESSAGE -> {
+                                    store.selectWorkspaceSection(WorkspaceSection.DIRECT_MESSAGES)
+                                    store.selectDmConversation(item.id)
+                                }
+                                QuickSwitcherKind.FRIEND -> {
+                                    store.selectWorkspaceSection(WorkspaceSection.DIRECT_MESSAGES)
+                                    store.openDmWithPeer(item.id)
+                                }
+                            }
+                        },
+                    )
+                }
+                if (state.showRoleplayDialog) {
+                    RoleplaySelectorDialog(
+                        serverProfile = state.activeServer,
+                        selfDisplayName = state.activeDisplayName,
+                        selfAvatarUrl = state.currentUser?.avatarUrl ?: state.activeAccountRecord?.avatarUrl,
+                        customRoles = state.roleplayCustomRoles,
+                        activeRole = state.roleplayActiveRole,
+                        onSelectRole = store::selectRoleplayRole,
+                        onAddCustomRole = store::addRoleplayCustomRole,
+                        onRemoveCustomRole = store::removeRoleplayCustomRole,
+                        onDismiss = { store.setShowRoleplayDialog(false) },
+                    )
+                }
+                if (state.showAddServerDialog) {
+                    AddServerDialog(
+                        onDismiss = { store.setShowAddServerDialog(false) },
+                        onAdd = { name, chatUrl, origin, authIssuer, oauthClientId, stickerUrl, mediaUrl ->
+                            store.addServer(name, chatUrl, origin, authIssuer, oauthClientId, stickerUrl, mediaUrl)
+                        },
+                    )
+                }
+                if (state.showJoinRoomDialog) {
+                    JoinRoomDialog(
+                        onDismiss = { store.setShowJoinRoomDialog(false) },
+                        onJoin = { roomId -> store.selectRoom(roomId) },
+                    )
+                }
+                if (state.showCreateManagedRoomDialog) {
+                    CreateManagedRoomDialog(
+                        onDismiss = { store.setShowCreateManagedRoomDialog(false) },
+                        onCreate = { name, desc, discoverability, joinPolicy, visibilityPolicy ->
+                            store.createManagedRoom(name, desc, discoverability, joinPolicy, visibilityPolicy)
+                        },
+                    )
+                }
+                if (state.showAccountSwitcherDialog) {
+                    AccountSwitcherDialog(
+                        serverName = state.activeServer.name,
+                        activeSlot = state.activeSlot,
+                        accounts = state.accountsForServer,
+                        authBusy = state.authBusy,
+                        onSwitchAccount = store::switchAccount,
+                        onSignInSekaiPass = store::signInWithSekaiPass,
+                        onSignOutAccount = store::signOutAccount,
+                        onDismiss = { store.setShowAccountSwitcherDialog(false) },
+                    )
+                }
+                if (state.showSettingsDialog) {
+                    SettingsDialog(
+                        activeServer = state.activeServer,
+                        activeSlot = state.activeSlot,
+                        platformInfo = platformInfo,
+                        currentNickname = state.guestNickname,
+                        activeTheme = state.themePreset,
+                        activeLanguage = state.appLanguage,
+                        uiScaleOverride = state.uiScaleOverride,
+                        onSelectTheme = store::setThemePreset,
+                        onSelectLanguage = store::setAppLanguage,
+                        onSelectUiScale = store::setUiScaleOverride,
+                        onSaveNickname = store::updateGuestNickname,
+                        onSaveServerOAuth = store::updateServerOAuthConfig,
+                        onDeleteServer = store::deleteServer,
+                        onDismiss = { store.setShowSettingsDialog(false) },
+                    )
+                }
+                state.visibilityConsent?.let { requirement ->
+                    VisibilityConsentDialog(
+                        requirement = requirement,
+                        onConfirmVisibility = store::confirmManagedVisibility,
+                        onLeaveRoom = { store.selectWorkspaceSection(WorkspaceSection.PUBLIC_ROOMS) },
+                    )
+                }
+                state.previewImageUrl?.let { url ->
+                    FullscreenImagePreviewDialog(
+                        imageUrl = url,
+                        onDismiss = { store.setPreviewImageUrl(null) },
+                    )
+                }
+            }
         }
     }
 }
@@ -247,6 +390,7 @@ fun TwilightMainScreen(
 private fun DesktopFourPaneShell(
     state: TwilightUiState,
     store: TwilightAppStore,
+    scrollRegistry: TimelineScrollRegistry,
 ) {
     val colors = LocalTwilightColors.current
     Row(modifier = Modifier.fillMaxSize()) {
@@ -265,6 +409,7 @@ private fun DesktopFourPaneShell(
         ChatWorkspacePane(
             state = state,
             store = store,
+            scrollRegistry = scrollRegistry,
             isCompact = false,
             onOpenNavDrawer = null,
             onToggleMembers = store::toggleMembersPane,
@@ -278,6 +423,18 @@ private fun DesktopFourPaneShell(
                 MembersSidebarPane(
                     onlineMembers = state.onlineMembers,
                     offlineMembers = state.offlineMembers,
+                    onMentionMember = { member ->
+                        store.insertMentionIntoDraft(
+                            MentionCandidate(
+                                kind = MentionKind.USER,
+                                id = member.id,
+                                displayName = member.displayName.ifBlank { member.id },
+                                avatarUrl = member.avatarUrl,
+                                isOnline = member.online,
+                                authenticated = member.authenticated,
+                            ),
+                        )
+                    },
                     modifier = Modifier.width(236.dp).fillMaxHeight(),
                 )
             }
@@ -289,6 +446,7 @@ private fun DesktopFourPaneShell(
 private fun MobileDualDrawerShell(
     state: TwilightUiState,
     store: TwilightAppStore,
+    scrollRegistry: TimelineScrollRegistry,
 ) {
     val colors = LocalTwilightColors.current
     val drawerState = rememberDrawerState(DrawerValue.Closed)
@@ -326,6 +484,7 @@ private fun MobileDualDrawerShell(
             ChatWorkspacePane(
                 state = state,
                 store = store,
+                scrollRegistry = scrollRegistry,
                 isCompact = true,
                 onOpenNavDrawer = { coroutineScope.launch { drawerState.open() } },
                 onToggleMembers = { showMobileMembers = !showMobileMembers },
@@ -365,6 +524,19 @@ private fun MobileDualDrawerShell(
                         MembersSidebarPane(
                             onlineMembers = state.onlineMembers,
                             offlineMembers = state.offlineMembers,
+                            onMentionMember = { member ->
+                                store.insertMentionIntoDraft(
+                                    MentionCandidate(
+                                        kind = MentionKind.USER,
+                                        id = member.id,
+                                        displayName = member.displayName.ifBlank { member.id },
+                                        avatarUrl = member.avatarUrl,
+                                        isOnline = member.online,
+                                        authenticated = member.authenticated,
+                                    ),
+                                )
+                                showMobileMembers = false
+                            },
                             modifier = Modifier.fillMaxWidth().weight(1f),
                         )
                     }
@@ -501,11 +673,33 @@ private fun ChannelSidebarPane(
         }
         HorizontalDivider(color = colors.divider)
 
+        // Quick Switcher trigger pill (Ctrl/Cmd+K)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 6.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(colors.railBg.copy(alpha = 0.75f))
+                .clickable {
+                    onCloseMobileDrawer?.invoke()
+                    store.setShowQuickSwitcher(true)
+                }
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+        ) {
+            Text(
+                text = stringResource(Res.string.quick_switcher_button),
+                color = colors.textMuted,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
         // Section Switcher (Public / Community / DMs)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .padding(horizontal = 8.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             SectionTabPill(
@@ -1138,13 +1332,14 @@ private fun RoomChannelRow(
 private fun ChatWorkspacePane(
     state: TwilightUiState,
     store: TwilightAppStore,
+    scrollRegistry: TimelineScrollRegistry,
     isCompact: Boolean,
     onOpenNavDrawer: (() -> Unit)?,
     onToggleMembers: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalTwilightColors.current
-    val listState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
     val messagesByTs = remember(state.messages) { state.messages.associateBy { it.createdAtMs } }
 
     val channelKey = when (state.workspaceSection) {
@@ -1152,10 +1347,70 @@ private fun ChatWorkspacePane(
         WorkspaceSection.MANAGED_ROOMS -> "mgd:${state.activeManagedRoomId}"
         WorkspaceSection.DIRECT_MESSAGES -> "dm:${state.activeDmId}"
     }
+    val channelScopeKey = "${state.activeServer.id}:${state.activeSlot.accountKey}:$channelKey"
 
-    LaunchedEffect(state.messages.lastOrNull()?.messageId, channelKey) {
-        if (state.messages.isNotEmpty() && !state.loadingOlderHistory) {
-            listState.animateScrollToItem(state.messages.lastIndex)
+    val activeStreaming = state.nakoStreaming?.takeIf { s ->
+        state.workspaceSection == WorkspaceSection.PUBLIC_ROOMS &&
+            s.targetChannelKind == AccountCacheRepository.CHANNEL_ROOM &&
+            s.targetChannelId == state.activeRoomId
+    }
+
+    val hasTimelineItems = state.messages.isNotEmpty() || activeStreaming != null
+    val totalListItems = if (!hasTimelineItems) {
+        0
+    } else {
+        (if (state.hasMoreHistory) 1 else 0) +
+            state.messages.size +
+            (if (activeStreaming != null) 1 else 0) +
+            1 // trailing bottom anchor spacer
+    }
+
+    val scrollEntry = remember(scrollRegistry, channelScopeKey) {
+        scrollRegistry.getOrCreate(channelScopeKey, totalListItems)
+    }
+    val listState = scrollEntry.listState
+    val currentUserId = state.currentUser?.id ?: state.activeSlot.accountKey.takeIf { state.isAuthenticated }
+    val currentDisplayName = state.activeDisplayName
+
+    LaunchedEffect(channelScopeKey, listState) {
+        snapshotFlow {
+            Triple(
+                listState.isViewportAtBottom(),
+                listState.layoutInfo.totalItemsCount,
+                listState.isScrollInProgress,
+            )
+        }
+            .distinctUntilChanged()
+            .collect { (atBottom, layoutCount, scrolling) ->
+                scrollEntry.snapshot = TimelineScrollEngine.onViewportPositionChanged(
+                    previous = scrollEntry.snapshot,
+                    isAtBottom = atBottom,
+                    layoutItemCount = layoutCount,
+                    isUserScrolling = scrolling,
+                )
+            }
+    }
+
+    LaunchedEffect(
+        channelScopeKey,
+        state.messages.size,
+        state.messages.lastOrNull()?.messageId,
+        state.messages.lastOrNull()?.deliveryState,
+        activeStreaming?.content?.length,
+        totalListItems,
+    ) {
+        val update = TimelineScrollEngine.onMessagesUpdated(
+            previous = scrollEntry.snapshot,
+            messages = state.messages,
+            totalListItems = totalListItems,
+            isUserScrolling = listState.isScrollInProgress,
+            currentUserId = currentUserId,
+            currentDisplayName = currentDisplayName,
+            hasActiveStreaming = activeStreaming != null,
+        )
+        scrollEntry.snapshot = update.snapshot
+        if (update.action == TimelineScrollAction.JUMP_TO_BOTTOM && totalListItems > 0) {
+            listState.scrollToItem((totalListItems - 1).coerceAtLeast(0))
         }
     }
 
@@ -1311,9 +1566,9 @@ private fun ChatWorkspacePane(
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
-        } else if (state.messages.isEmpty()) {
+        } else if (state.messages.isEmpty() && activeStreaming == null) {
             Box(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 24.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -1323,42 +1578,91 @@ private fun ChatWorkspacePane(
                 )
             }
         } else {
-            LazyColumn(
-                state = listState,
+            Box(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                if (state.hasMoreHistory) {
-                    item(key = "load-older-history") {
-                        Box(
-                            modifier = Modifier.fillMaxWidth(),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            TextButton(
-                                onClick = store::loadOlderHistory,
-                                enabled = !state.loadingOlderHistory,
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (state.hasMoreHistory) {
+                        item(key = "load-older-history") {
+                            Box(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                Text(
-                                    if (state.loadingOlderHistory) {
-                                        stringResource(Res.string.chat_loading_older)
-                                    } else {
-                                        stringResource(Res.string.chat_load_older)
-                                    },
-                                )
+                                TextButton(
+                                    onClick = store::loadOlderHistory,
+                                    enabled = !state.loadingOlderHistory,
+                                ) {
+                                    Text(
+                                        if (state.loadingOlderHistory) {
+                                            stringResource(Res.string.chat_loading_older)
+                                        } else {
+                                            stringResource(Res.string.chat_load_older)
+                                        },
+                                    )
+                                }
                             }
                         }
                     }
+                    items(state.messages, key = { it.messageId }) { message ->
+                        ChatMessageRow(
+                            message = message,
+                            serverProfile = state.activeServer,
+                            currentUserId = currentUserId,
+                            currentDisplayName = currentDisplayName,
+                            lookupReply = { ts -> messagesByTs[ts] },
+                            onReply = { store.setReplyTarget(message) },
+                            onMentionUser = { uid, display ->
+                                store.insertMentionIntoDraft(
+                                    MentionCandidate(
+                                        kind = MentionKind.USER,
+                                        id = uid,
+                                        displayName = display,
+                                    ),
+                                )
+                            },
+                            onImageClick = store::setPreviewImageUrl,
+                        )
+                    }
+                    if (activeStreaming != null) {
+                        item(key = "nako-streaming-preview") {
+                            NakoStreamingCard(
+                                streaming = activeStreaming,
+                                serverProfile = state.activeServer,
+                                onStop = store::cancelNakoStreaming,
+                                onOpenImage = store::setPreviewImageUrl,
+                            )
+                        }
+                    }
+                    item(key = "timeline-bottom-anchor") {
+                        Spacer(modifier = Modifier.height(1.dp))
+                    }
                 }
-                items(state.messages, key = { it.messageId }) { message ->
-                    ChatMessageRow(
-                        message = message,
-                        serverProfile = state.activeServer,
-                        lookupReply = { ts -> messagesByTs[ts] },
-                        onReply = { store.setReplyTarget(message) },
-                        onImageClick = store::setPreviewImageUrl,
-                    )
-                }
+
+                val unreadNewCount = scrollEntry.snapshot.unreadNewCount
+                val showJumpToLatest = unreadNewCount > 0 || !scrollEntry.snapshot.wasAtBottom
+                JumpToLatestButton(
+                    visible = showJumpToLatest,
+                    unreadNewCount = unreadNewCount,
+                    onClick = {
+                        scrollEntry.snapshot = TimelineScrollEngine.onManualJumpToLatest(
+                            previous = scrollEntry.snapshot,
+                            totalListItems = totalListItems,
+                        )
+                        coroutineScope.launch {
+                            if (totalListItems > 0) {
+                                listState.scrollToItem((totalListItems - 1).coerceAtLeast(0))
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 12.dp),
+                )
             }
         }
 
@@ -1406,12 +1710,97 @@ private fun ChatWorkspacePane(
                     }
                 }
 
+                if (state.isInRoleplayRoom) {
+                    RoleplayIdentityBar(
+                        serverProfile = state.activeServer,
+                        selfDisplayName = state.activeDisplayName,
+                        selfAvatarUrl = state.currentUser?.avatarUrl ?: state.activeAccountRecord?.avatarUrl,
+                        activeRole = state.roleplayActiveRole,
+                        onOpenSelector = { store.setShowRoleplayDialog(true) },
+                        onClearRole = { store.selectRoleplayRole(null) },
+                    )
+                }
+
+                var draftValue by remember(channelKey) {
+                    mutableStateOf(
+                        TextFieldValue(
+                            text = state.draftText,
+                            selection = TextRange(state.draftText.length),
+                        ),
+                    )
+                }
+                if (draftValue.text != state.draftText) {
+                    draftValue = TextFieldValue(
+                        text = state.draftText,
+                        selection = TextRange(state.draftText.length),
+                    )
+                }
+
+                var mentionDismissedAt by remember(channelKey) { mutableIntStateOf(-1) }
+                val activeMentionQuery = remember(draftValue.text, draftValue.selection.start, mentionDismissedAt) {
+                    val found = MentionProtocol.findActiveQuery(draftValue.text, draftValue.selection.start)
+                    if (found != null && found.atIndex == mentionDismissedAt) null else found
+                }
+                val recentSenders = remember(state.messages, state.activeDmConversation) {
+                    val list = mutableListOf<ChatUserProfile>()
+                    state.activeDmConversation?.peer?.let { list += it }
+                    for (m in state.messages.asReversed()) {
+                        if (m.senderName.isNotBlank()) {
+                            list += ChatUserProfile(
+                                id = m.senderId.orEmpty(),
+                                displayName = m.senderName,
+                                authenticated = !m.senderId.isNullOrBlank(),
+                                avatarUrl = m.senderAvatarUrl,
+                            )
+                        }
+                        if (list.size >= 30) break
+                    }
+                    list
+                }
+                val mentionCandidates = remember(
+                    activeMentionQuery,
+                    state.onlineMembers,
+                    state.offlineMembers,
+                    recentSenders,
+                    state.workspaceSection,
+                ) {
+                    val q = activeMentionQuery ?: return@remember emptyList()
+                    MentionProtocol.buildCandidates(
+                        onlineMembers = state.onlineMembers,
+                        offlineMembers = state.offlineMembers,
+                        recentSenders = recentSenders,
+                        allowEveryone = state.workspaceSection != WorkspaceSection.DIRECT_MESSAGES,
+                        query = q.query,
+                    )
+                }
+                var mentionSelectedIndex by remember(mentionCandidates) { mutableIntStateOf(0) }
+                val applyMentionCandidate: (MentionCandidate) -> Unit = { candidate ->
+                    val q = activeMentionQuery
+                    if (q != null) {
+                        val (nextText, nextCursor) = MentionProtocol.applyCandidate(draftValue.text, q, candidate)
+                        draftValue = TextFieldValue(text = nextText, selection = TextRange(nextCursor))
+                        mentionDismissedAt = -1
+                        store.updateDraft(nextText)
+                    } else {
+                        store.insertMentionIntoDraft(candidate)
+                    }
+                }
+
+                if (mentionCandidates.isNotEmpty()) {
+                    MentionAutocompletePopup(
+                        candidates = mentionCandidates,
+                        selectedIndex = mentionSelectedIndex.coerceIn(0, mentionCandidates.lastIndex),
+                        onSelect = applyMentionCandidate,
+                    )
+                }
+
                 val replyPrefixLen = if (state.workspaceSection == WorkspaceSection.PUBLIC_ROOMS) {
                     state.replyTarget?.let { "<\$SEKAI:Reply::${it.createdAtMs}> ".length } ?: 0
                 } else {
                     0
                 }
-                val totalUtf16 = ChatRoomProtocol.utf16Length(state.draftText) + replyPrefixLen
+                val roleplayPrefixLen = state.effectiveRoleplayPrefixLength
+                val totalUtf16 = ChatRoomProtocol.utf16Length(state.draftText) + replyPrefixLen + roleplayPrefixLen
                 val overLimit = totalUtf16 > MAX_CHAT_MESSAGE_UTF16
                 val inputTargetName = when (state.workspaceSection) {
                     WorkspaceSection.PUBLIC_ROOMS -> state.activeRoom.name
@@ -1425,7 +1814,7 @@ private fun ChatWorkspacePane(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     TextButton(
                         onClick = store::pickAndUploadFile,
@@ -1443,9 +1832,33 @@ private fun ChatWorkspacePane(
                     TextButton(onClick = store::toggleStickerPicker) {
                         Text(stringResource(Res.string.chat_stickers))
                     }
+                    TextButton(
+                        onClick = {
+                            val cursor = draftValue.selection.start.coerceIn(0, draftValue.text.length)
+                            val needSpace = cursor > 0 && !draftValue.text[cursor - 1].isWhitespace()
+                            val insert = if (needSpace) " @" else "@"
+                            val nextText = draftValue.text.substring(0, cursor) + insert + draftValue.text.substring(cursor)
+                            val nextCursor = cursor + insert.length
+                            mentionDismissedAt = -1
+                            draftValue = TextFieldValue(nextText, TextRange(nextCursor))
+                            store.updateDraft(nextText)
+                        },
+                    ) {
+                        Text("@", fontWeight = FontWeight.Bold)
+                    }
                     OutlinedTextField(
-                        value = state.draftText,
-                        onValueChange = store::updateDraft,
+                        value = draftValue,
+                        onValueChange = { nextVal ->
+                            draftValue = nextVal
+                            if (mentionDismissedAt >= 0 &&
+                                MentionProtocol.findActiveQuery(nextVal.text, nextVal.selection.start)?.atIndex != mentionDismissedAt
+                            ) {
+                                mentionDismissedAt = -1
+                            }
+                            if (nextVal.text != state.draftText) {
+                                store.updateDraft(nextVal.text)
+                            }
+                        },
                         placeholder = {
                             Text(stringResource(Res.string.chat_input_placeholder, inputTargetName))
                         },
@@ -1460,15 +1873,39 @@ private fun ChatWorkspacePane(
                         modifier = Modifier
                             .weight(1f)
                             .onPreviewKeyEvent { keyEvent ->
-                                if (keyEvent.type == KeyEventType.KeyDown &&
-                                    keyEvent.key == Key.V &&
+                                if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                if (mentionCandidates.isNotEmpty()) {
+                                    when (keyEvent.key) {
+                                        Key.DirectionDown -> {
+                                            mentionSelectedIndex = (mentionSelectedIndex + 1) % mentionCandidates.size
+                                            return@onPreviewKeyEvent true
+                                        }
+                                        Key.DirectionUp -> {
+                                            mentionSelectedIndex =
+                                                (mentionSelectedIndex - 1 + mentionCandidates.size) % mentionCandidates.size
+                                            return@onPreviewKeyEvent true
+                                        }
+                                        Key.Tab, Key.Enter, Key.NumPadEnter -> {
+                                            val chosen = mentionCandidates.getOrNull(
+                                                mentionSelectedIndex.coerceIn(0, mentionCandidates.lastIndex),
+                                            )
+                                            if (chosen != null) applyMentionCandidate(chosen)
+                                            return@onPreviewKeyEvent true
+                                        }
+                                        Key.Escape -> {
+                                            mentionDismissedAt = activeMentionQuery?.atIndex ?: -1
+                                            return@onPreviewKeyEvent true
+                                        }
+                                        else -> Unit
+                                    }
+                                }
+                                if (keyEvent.key == Key.V &&
                                     (keyEvent.isCtrlPressed || keyEvent.isMetaPressed) &&
                                     store.hasClipboardMedia()
                                 ) {
                                     store.pasteClipboardMedia()
                                     true
-                                } else if (keyEvent.type == KeyEventType.KeyDown &&
-                                    (keyEvent.key == Key.Enter || keyEvent.key == Key.NumPadEnter) &&
+                                } else if ((keyEvent.key == Key.Enter || keyEvent.key == Key.NumPadEnter) &&
                                     !keyEvent.isShiftPressed
                                 ) {
                                     if (canSend) {
@@ -1496,21 +1933,42 @@ private fun ChatWorkspacePane(
 private fun ChatMessageRow(
     message: CachedMessageModel,
     serverProfile: ServerProfile,
+    currentUserId: String?,
+    currentDisplayName: String?,
     lookupReply: (Long) -> CachedMessageModel?,
     onReply: () -> Unit,
+    onMentionUser: (userId: String, displayName: String) -> Unit,
     onImageClick: (String) -> Unit,
 ) {
     val colors = LocalTwilightColors.current
     val timeLabel = remember(message.createdAtMs) { formatMessageTimestamp(message.createdAtMs) }
+    val resolved = remember(message.messageId, message.content, message.senderName, message.senderAvatarUrl, serverProfile) {
+        MessageIdentityResolver.resolve(message, serverProfile)
+    }
+    val effectiveBadge = resolved.badge
+    val isMentioningMe = remember(resolved.displayContent, currentUserId, currentDisplayName) {
+        MentionProtocol.isMentioningMe(resolved.displayContent, currentUserId, currentDisplayName)
+    }
+
+    val rowBgModifier = if (isMentioningMe) {
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(colors.idle.copy(alpha = 0.11f))
+            .border(1.dp, colors.idle.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+            .padding(horizontal = 8.dp, vertical = 6.dp)
+    } else {
+        Modifier.fillMaxWidth()
+    }
 
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = rowBgModifier,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.Top,
     ) {
         UserAvatar(
-            displayName = message.senderName,
-            avatarUrl = message.senderAvatarUrl,
+            displayName = resolved.displayAuthor,
+            avatarUrl = resolved.displayAvatarUrl,
             size = 38.dp,
             containerColor = colors.elevatedBg,
             contentColor = colors.accent,
@@ -1522,14 +1980,50 @@ private fun ChatMessageRow(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
-                    text = message.senderName,
-                    color = colors.textPrimary,
+                    text = resolved.displayAuthor,
+                    color = if (effectiveBadge == MessageIdentityBadge.AI) colors.accent else colors.textPrimary,
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
+                when (effectiveBadge) {
+                    MessageIdentityBadge.AI -> Surface(
+                        shape = RoundedCornerShape(4.dp),
+                        color = colors.accentMuted,
+                    ) {
+                        Text(
+                            text = stringResource(Res.string.nako_ai_badge),
+                            color = colors.accent,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                        )
+                    }
+                    MessageIdentityBadge.ROLEPLAY -> Surface(
+                        shape = RoundedCornerShape(4.dp),
+                        color = colors.accentMuted,
+                    ) {
+                        Text(
+                            text = stringResource(Res.string.roleplay_badge),
+                            color = colors.accent,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                        )
+                    }
+                    MessageIdentityBadge.NONE -> Unit
+                }
+                if (resolved.forwardedBy != null) {
+                    Text(
+                        text = stringResource(Res.string.nako_forwarded_by, resolved.forwardedBy),
+                        color = colors.textMuted,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 Text(
                     text = timeLabel,
                     color = colors.textMuted,
@@ -1561,9 +2055,15 @@ private fun ChatMessageRow(
             }
 
             RichMessageView(
-                rawContent = message.content,
+                rawContent = resolved.displayContent,
                 serverProfile = serverProfile,
                 lookupReplyMessage = lookupReply,
+                currentUserId = currentUserId,
+                currentDisplayName = currentDisplayName,
+                onMentionClick = { mention ->
+                    val name = mention.display?.ifBlank { null } ?: mention.payload
+                    onMentionUser(mention.payload, name)
+                },
                 onImageClick = onImageClick,
             )
         }
@@ -1574,6 +2074,7 @@ private fun ChatMessageRow(
 private fun MembersSidebarPane(
     onlineMembers: List<ChatUserProfile>,
     offlineMembers: List<ChatUserProfile>,
+    onMentionMember: (ChatUserProfile) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalTwilightColors.current
@@ -1591,7 +2092,11 @@ private fun MembersSidebarPane(
             )
         }
         items(onlineMembers, key = { "online:${it.id.ifBlank { it.displayName }}" }) { member ->
-            MemberRosterRow(member = member, isOnline = true)
+            MemberRosterRow(
+                member = member,
+                isOnline = true,
+                onClick = { onMentionMember(member) },
+            )
         }
         if (offlineMembers.isNotEmpty()) {
             item(key = "header-offline") {
@@ -1604,7 +2109,11 @@ private fun MembersSidebarPane(
                 )
             }
             items(offlineMembers, key = { "offline:${it.id.ifBlank { it.displayName }}" }) { member ->
-                MemberRosterRow(member = member, isOnline = false)
+                MemberRosterRow(
+                    member = member,
+                    isOnline = false,
+                    onClick = { onMentionMember(member) },
+                )
             }
         }
     }
@@ -1614,10 +2123,15 @@ private fun MembersSidebarPane(
 private fun MemberRosterRow(
     member: ChatUserProfile,
     isOnline: Boolean,
+    onClick: () -> Unit,
 ) {
     val colors = LocalTwilightColors.current
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(6.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {

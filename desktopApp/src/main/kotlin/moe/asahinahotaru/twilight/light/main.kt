@@ -9,46 +9,253 @@
  */
 package moe.asahinahotaru.twilight.light
 
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.WindowPlacement
+import androidx.compose.ui.window.WindowPosition
+import androidx.compose.ui.window.WindowState
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import moe.asahinahotaru.twilight.light.core.platform.PickedFile
+import moe.asahinahotaru.twilight.light.di.getTwilightAppStore
+import moe.asahinahotaru.twilight.light.di.getTwilightMetaRepository
 import moe.asahinahotaru.twilight.light.di.initTwilightKoin
+import moe.asahinahotaru.twilight.light.storage.repository.DesktopWindowBounds
+import java.awt.datatransfer.DataFlavor
+import java.awt.datatransfer.Transferable
+import java.awt.dnd.DnDConstants
+import java.awt.dnd.DropTarget
+import java.awt.dnd.DropTargetDragEvent
+import java.awt.dnd.DropTargetDropEvent
+import java.awt.dnd.DropTargetEvent
+import java.awt.dnd.DropTargetListener
 import java.io.File
+import java.net.URI
+import java.nio.file.Files
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
+import kotlin.math.roundToInt
+
+private const val MAX_DROP_FILE_BYTES = 100L * 1024L * 1024L
 
 fun main() {
-    configureDesktopDisplayScale()
+    initTwilightKoin()
+    val metaRepository = getTwilightMetaRepository()
+    val savedScaleOverride = runCatching { metaRepository.getUiScaleOverride() }.getOrNull()
+    val savedBounds = runCatching { metaRepository.getDesktopWindowBounds() }.getOrNull()
+
+    configureDesktopDisplayScale(savedScaleOverride?.toDouble())
+
     application {
-        initTwilightKoin()
+        val store = remember { getTwilightAppStore() }
+        val initialPlacement = if (savedBounds?.maximized == true) {
+            WindowPlacement.Maximized
+        } else {
+            WindowPlacement.Floating
+        }
+        val initialSize = DpSize(
+            width = (savedBounds?.widthDp ?: 1200).coerceIn(640, 3840).dp,
+            height = (savedBounds?.heightDp ?: 800).coerceIn(480, 2160).dp,
+        )
+        val savedX = savedBounds?.xDp
+        val savedY = savedBounds?.yDp
+        val initialPosition = if (savedX != null && savedY != null) {
+            WindowPosition.Absolute(
+                x = savedX.coerceIn(0, 3200).dp,
+                y = savedY.coerceIn(0, 1800).dp,
+            )
+        } else {
+            WindowPosition.PlatformDefault
+        }
+        val windowState = rememberWindowState(
+            placement = initialPlacement,
+            position = initialPosition,
+            size = initialSize,
+        )
+        var isDragOverFiles by remember { mutableStateOf(false) }
+
+        // Debounced persistence of window bounds while resizing/moving
+        LaunchedEffect(windowState) {
+            snapshotFlow { captureWindowBounds(windowState) }
+                .distinctUntilChanged()
+                .collectLatest { bounds ->
+                    delay(400L)
+                    try {
+                        metaRepository.setDesktopWindowBounds(bounds)
+                    } catch (_: Exception) {
+                        // Best-effort persistence
+                    }
+                }
+        }
+
         Window(
-            onCloseRequest = ::exitApplication,
+            onCloseRequest = {
+                try {
+                    metaRepository.setDesktopWindowBounds(captureWindowBounds(windowState))
+                } catch (_: Exception) {
+                    // Best-effort persistence on exit
+                }
+                store.close()
+                exitApplication()
+            },
             title = "Twilight Light",
-            state = rememberWindowState(width = 1200.dp, height = 800.dp),
+            state = windowState,
         ) {
-            App()
+            DisposableEffect(window) {
+                val listener = object : DropTargetListener {
+                    override fun dragEnter(dtde: DropTargetDragEvent) {
+                        if (hasSupportedFileFlavor(dtde.transferable)) {
+                            dtde.acceptDrag(DnDConstants.ACTION_COPY)
+                            isDragOverFiles = true
+                        } else {
+                            dtde.rejectDrag()
+                        }
+                    }
+
+                    override fun dragOver(dtde: DropTargetDragEvent) {
+                        if (hasSupportedFileFlavor(dtde.transferable)) {
+                            dtde.acceptDrag(DnDConstants.ACTION_COPY)
+                            isDragOverFiles = true
+                        } else {
+                            dtde.rejectDrag()
+                        }
+                    }
+
+                    override fun dropActionChanged(dtde: DropTargetDragEvent) = Unit
+
+                    override fun dragExit(dte: DropTargetEvent) {
+                        isDragOverFiles = false
+                    }
+
+                    override fun drop(dtde: DropTargetDropEvent) {
+                        isDragOverFiles = false
+                        if (!hasSupportedFileFlavor(dtde.transferable)) {
+                            dtde.rejectDrop()
+                            return
+                        }
+                        dtde.acceptDrop(DnDConstants.ACTION_COPY)
+                        val droppedFiles = extractDroppedFiles(dtde.transferable)
+                        dtde.dropComplete(droppedFiles.isNotEmpty())
+                        val firstFile = droppedFiles.firstOrNull { it.isFile && it.canRead() } ?: return
+                        if (firstFile.length() > MAX_DROP_FILE_BYTES) return
+                        val picked = readDroppedFile(firstFile) ?: return
+                        store.uploadExternalFile(picked)
+                    }
+                }
+                val previous = window.dropTarget
+                window.dropTarget = DropTarget(window, DnDConstants.ACTION_COPY, listener, true)
+                onDispose {
+                    window.dropTarget = previous
+                }
+            }
+
+            App(isDragOverFiles = isDragOverFiles)
         }
     }
 }
 
+private fun captureWindowBounds(windowState: WindowState): DesktopWindowBounds {
+    val pos = windowState.position
+    val xDp = if (pos is WindowPosition.Absolute) pos.x.value.roundToInt() else null
+    val yDp = if (pos is WindowPosition.Absolute) pos.y.value.roundToInt() else null
+    return DesktopWindowBounds(
+        widthDp = windowState.size.width.value.roundToInt().coerceIn(640, 4096),
+        heightDp = windowState.size.height.value.roundToInt().coerceIn(480, 2560),
+        xDp = xDp,
+        yDp = yDp,
+        maximized = windowState.placement == WindowPlacement.Maximized,
+    )
+}
+
+private val uriListFlavor: DataFlavor? = runCatching {
+    DataFlavor("text/uri-list;class=java.lang.String")
+}.getOrNull()
+
+private fun hasSupportedFileFlavor(transferable: Transferable): Boolean {
+    if (transferable.isDataFlavorSupported(DataFlavor.javaFileListFlavor)) return true
+    val uriFlavor = uriListFlavor
+    return uriFlavor != null && transferable.isDataFlavorSupported(uriFlavor)
+}
+
+private fun extractDroppedFiles(transferable: Transferable): List<File> {
+    if (transferable.isDataFlavorSupported(DataFlavor.javaFileListFlavor)) {
+        val raw = runCatching { transferable.getTransferData(DataFlavor.javaFileListFlavor) }.getOrNull()
+        val files = (raw as? List<*>)?.filterIsInstance<File>().orEmpty()
+        if (files.isNotEmpty()) return files
+    }
+    val uriFlavor = uriListFlavor
+    if (uriFlavor != null && transferable.isDataFlavorSupported(uriFlavor)) {
+        val raw = runCatching { transferable.getTransferData(uriFlavor) as? String }.getOrNull().orEmpty()
+        return raw.lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("#") }
+            .mapNotNull { line ->
+                runCatching { File(URI(line)) }.getOrNull()
+            }
+            .toList()
+    }
+    return emptyList()
+}
+
+private fun readDroppedFile(file: File): PickedFile? {
+    val bytes = runCatching { file.readBytes() }.getOrNull() ?: return null
+    val detectedMime = runCatching { Files.probeContentType(file.toPath()) }.getOrNull()
+        ?: guessMimeByExtension(file.extension)
+    return PickedFile(
+        name = file.name,
+        mimeType = detectedMime,
+        bytes = bytes,
+    )
+}
+
+private fun guessMimeByExtension(ext: String): String = when (ext.lowercase(Locale.ROOT)) {
+    "png" -> "image/png"
+    "jpg", "jpeg" -> "image/jpeg"
+    "gif" -> "image/gif"
+    "webp" -> "image/webp"
+    "bmp" -> "image/bmp"
+    "svg" -> "image/svg+xml"
+    "mp4" -> "video/mp4"
+    "webm" -> "video/webm"
+    "mp3" -> "audio/mpeg"
+    "ogg" -> "audio/ogg"
+    "wav" -> "audio/wav"
+    "pdf" -> "application/pdf"
+    "txt", "md", "log" -> "text/plain"
+    "json" -> "application/json"
+    "zip" -> "application/zip"
+    else -> "application/octet-stream"
+}
+
 /**
  * Automatically adapts Java2D / Skiko scaling on Linux desktops (Wayland compositors, KDE, GNOME,
- * X11 Xft.dpi) before AWT initializes. macOS and Windows already handle HiDPI natively.
+ * X11 Xft.dpi) before AWT initializes. Explicit user overrides in Settings take precedence.
  */
-private fun configureDesktopDisplayScale() {
+private fun configureDesktopDisplayScale(userOverrideScale: Double?) {
     val osName = System.getProperty("os.name").orEmpty().lowercase(Locale.ROOT)
-    if (!osName.contains("linux")) return
-
-    System.setProperty("awt.useSystemAAFontSettings", "on")
-    System.setProperty("swing.aatext", "true")
+    if (osName.contains("linux")) {
+        System.setProperty("awt.useSystemAAFontSettings", "on")
+        System.setProperty("swing.aatext", "true")
+    }
 
     if (!System.getProperty("sun.java2d.uiScale").isNullOrBlank()) return
 
-    val detected = detectLinuxDisplayScale() ?: return
-    val clamped = detected.coerceIn(0.75, 4.0)
-    if (abs(clamped - 1.0) > 0.02) {
+    val targetScale = userOverrideScale ?: if (osName.contains("linux")) detectLinuxDisplayScale() else null
+    if (targetScale == null) return
+    val clamped = targetScale.coerceIn(0.75, 4.0)
+    if (abs(clamped - 1.0) > 0.02 || userOverrideScale != null) {
         val formatted = String.format(Locale.ROOT, "%.2f", clamped).trimEnd('0').trimEnd('.')
         System.setProperty("sun.java2d.uiScale.enabled", "true")
         System.setProperty("sun.java2d.uiScale", formatted)

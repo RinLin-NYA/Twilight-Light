@@ -10,6 +10,9 @@
 package moe.asahinahotaru.twilight.light.storage.repository
 
 import moe.asahinahotaru.twilight.light.auth.model.AccountSlotId
+import moe.asahinahotaru.twilight.light.core.network.TwilightJson
+import moe.asahinahotaru.twilight.light.protocol.roleplay.RoleplayProtocol
+import moe.asahinahotaru.twilight.light.protocol.roleplay.RoleValidationResult
 import moe.asahinahotaru.twilight.light.storage.DatabaseManager
 
 enum class DeliveryState {
@@ -111,6 +114,11 @@ class AccountCacheRepository(
         queries.deleteMessageById(messageId)
     }
 
+    fun clearChannelMessages(slotId: AccountSlotId, channelKind: String, channelId: String) {
+        val queries = databaseManager.openAccountDatabase(slotId).accountCacheQueries
+        queries.deleteMessagesByChannel(channelKind, channelId)
+    }
+
     /**
      * Returns messages ordered chronologically (oldest first) for chat timeline display.
      */
@@ -189,14 +197,59 @@ class AccountCacheRepository(
         }
     }
 
+    fun getRoleplayCustomRoles(slotId: AccountSlotId): List<String> {
+        val raw = getDraft(slotId, CHANNEL_META, META_ROLEPLAY_ROLES)
+        if (raw.isBlank()) return emptyList()
+        val parsed = runCatching { TwilightJson.decodeFromString<List<String>>(raw) }.getOrNull().orEmpty()
+        val sanitized = mutableListOf<String>()
+        for (entry in parsed) {
+            if (sanitized.size >= RoleplayProtocol.MAX_CUSTOM_ROLES) break
+            val check = RoleplayProtocol.validateRoleName(entry, RoleplayProtocol.DEFAULT_ROLES + sanitized)
+            if (check is RoleValidationResult.Valid) {
+                sanitized += check.name
+            }
+        }
+        return sanitized
+    }
+
+    fun saveRoleplayCustomRoles(slotId: AccountSlotId, roles: List<String>, nowMs: Long = 0L) {
+        val encoded = TwilightJson.encodeToString(roles.take(RoleplayProtocol.MAX_CUSTOM_ROLES))
+        saveDraft(slotId, CHANNEL_META, META_ROLEPLAY_ROLES, encoded, nowMs)
+    }
+
+    fun getRoleplayActiveRole(slotId: AccountSlotId, availableRoles: List<String>): String? {
+        val raw = getDraft(slotId, CHANNEL_META, META_ROLEPLAY_ACTIVE).ifBlank { return null }
+        if (raw in availableRoles) return raw
+        val normalized = RoleplayProtocol.normalizeLegacyRoleName(raw)
+        return normalized.takeIf { it in availableRoles }
+    }
+
+    fun saveRoleplayActiveRole(slotId: AccountSlotId, activeRole: String?, nowMs: Long = 0L) {
+        saveDraft(slotId, CHANNEL_META, META_ROLEPLAY_ACTIVE, activeRole.orEmpty(), nowMs)
+    }
+
+    fun getNakoClearTimestamp(slotId: AccountSlotId, scopeKey: String): Long =
+        getDraft(slotId, CHANNEL_META, "$META_NAKO_CLEAR_PREFIX$scopeKey").toLongOrNull() ?: 0L
+
+    fun saveNakoClearTimestamp(slotId: AccountSlotId, scopeKey: String, timestampMs: Long) {
+        saveDraft(slotId, CHANNEL_META, "$META_NAKO_CLEAR_PREFIX$scopeKey", timestampMs.toString(), timestampMs)
+    }
+
     companion object {
         const val CHANNEL_ROOM = "ROOM"
         const val CHANNEL_MANAGED_ROOM = "MANAGED_ROOM"
         const val CHANNEL_DM = "DM"
+        const val CHANNEL_NAKO_AI = "NAKO_AI"
+        private const val CHANNEL_META = "META"
+        private const val META_ROLEPLAY_ROLES = "roleplay_custom_roles"
+        private const val META_ROLEPLAY_ACTIVE = "roleplay_active_role"
+        private const val META_NAKO_CLEAR_PREFIX = "nako_clear:"
 
         fun roomMessageId(roomId: String, timestamp: Long): String = "room_${roomId}_$timestamp"
         fun managedMessageId(roomId: String, seq: Long): String = "managed_${roomId}_$seq"
         fun dmMessageId(conversationId: String, seq: Long): String = "dm_${conversationId}_$seq"
+        fun nakoMessageId(personaId: String, timestamp: Long, suffix: String): String =
+            "nako_${personaId}_${timestamp}_$suffix"
         fun pendingMessageId(clientMessageId: String): String = "pending_$clientMessageId"
     }
 }

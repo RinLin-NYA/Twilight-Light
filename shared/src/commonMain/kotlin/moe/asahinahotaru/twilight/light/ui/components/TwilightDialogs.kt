@@ -57,6 +57,7 @@ import moe.asahinahotaru.twilight.light.config.ServerProfile
 import moe.asahinahotaru.twilight.light.core.platform.PlatformInfo
 import moe.asahinahotaru.twilight.light.protocol.rooms.VisibilityConsentRequirement
 import moe.asahinahotaru.twilight.light.storage.repository.AccountSlotRecord
+import moe.asahinahotaru.twilight.light.storage.repository.AppLanguage
 import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightColors
 import moe.asahinahotaru.twilight.light.ui.theme.ThemePreset
 import org.jetbrains.compose.resources.stringResource
@@ -69,6 +70,9 @@ import twilight_light.shared.generated.resources.auth_sekai_pass_badge
 import twilight_light.shared.generated.resources.auth_sign_in_sekai_pass
 import twilight_light.shared.generated.resources.auth_sign_out
 import twilight_light.shared.generated.resources.auth_signing_in
+import twilight_light.shared.generated.resources.language_english
+import twilight_light.shared.generated.resources.language_system
+import twilight_light.shared.generated.resources.language_zh_cn
 import twilight_light.shared.generated.resources.managed_create_room
 import twilight_light.shared.generated.resources.managed_room_desc_label
 import twilight_light.shared.generated.resources.managed_room_name_label
@@ -89,17 +93,20 @@ import twilight_light.shared.generated.resources.server_sticker_url_label
 import twilight_light.shared.generated.resources.settings_db_isolation
 import twilight_light.shared.generated.resources.settings_guest_nickname
 import twilight_light.shared.generated.resources.settings_guest_nickname_hint
+import twilight_light.shared.generated.resources.settings_language_section
 import twilight_light.shared.generated.resources.settings_oauth_section
 import twilight_light.shared.generated.resources.settings_platform_info
 import twilight_light.shared.generated.resources.settings_save_apply
 import twilight_light.shared.generated.resources.settings_save_oauth
 import twilight_light.shared.generated.resources.settings_server_info
+import twilight_light.shared.generated.resources.settings_ui_scale_section
 import twilight_light.shared.generated.resources.status_guest_mode
 import twilight_light.shared.generated.resources.theme_discord_dark
 import twilight_light.shared.generated.resources.theme_light
 import twilight_light.shared.generated.resources.theme_monet_dynamic
 import twilight_light.shared.generated.resources.theme_section_title
 import twilight_light.shared.generated.resources.theme_twilight_dark
+import twilight_light.shared.generated.resources.ui_scale_auto
 import twilight_light.shared.generated.resources.visibility_hidden
 import twilight_light.shared.generated.resources.visibility_offline
 import twilight_light.shared.generated.resources.visibility_online
@@ -535,7 +542,11 @@ fun SettingsDialog(
     platformInfo: PlatformInfo,
     currentNickname: String,
     activeTheme: ThemePreset,
+    activeLanguage: AppLanguage,
+    uiScaleOverride: Float?,
     onSelectTheme: (ThemePreset) -> Unit,
+    onSelectLanguage: (AppLanguage) -> Unit,
+    onSelectUiScale: (Float?) -> Unit,
     onSaveNickname: (String) -> Unit,
     onSaveServerOAuth: (serverId: String, authIssuer: String?, oauthClientId: String?) -> Unit,
     onDeleteServer: (String) -> Unit,
@@ -637,6 +648,60 @@ fun SettingsDialog(
                         onClick = { onSelectTheme(ThemePreset.MONET_DYNAMIC) },
                         label = { Text(stringResource(Res.string.theme_monet_dynamic)) },
                     )
+                }
+
+                HorizontalDivider(color = colors.divider)
+
+                Text(
+                    text = stringResource(Res.string.settings_language_section),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = colors.textSecondary,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    FilterChip(
+                        selected = activeLanguage == AppLanguage.SYSTEM,
+                        onClick = { onSelectLanguage(AppLanguage.SYSTEM) },
+                        label = { Text(stringResource(Res.string.language_system)) },
+                    )
+                    FilterChip(
+                        selected = activeLanguage == AppLanguage.ENGLISH,
+                        onClick = { onSelectLanguage(AppLanguage.ENGLISH) },
+                        label = { Text(stringResource(Res.string.language_english)) },
+                    )
+                    FilterChip(
+                        selected = activeLanguage == AppLanguage.ZH_CN,
+                        onClick = { onSelectLanguage(AppLanguage.ZH_CN) },
+                        label = { Text(stringResource(Res.string.language_zh_cn)) },
+                    )
+                }
+
+                HorizontalDivider(color = colors.divider)
+
+                Text(
+                    text = stringResource(Res.string.settings_ui_scale_section),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = colors.textSecondary,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    FilterChip(
+                        selected = uiScaleOverride == null,
+                        onClick = { onSelectUiScale(null) },
+                        label = { Text(stringResource(Res.string.ui_scale_auto)) },
+                    )
+                    listOf(1.0f to "1.0x", 1.25f to "1.25x", 1.5f to "1.5x", 1.75f to "1.75x", 2.0f to "2.0x")
+                        .forEach { (factor, label) ->
+                            FilterChip(
+                                selected = uiScaleOverride != null && kotlin.math.abs(uiScaleOverride - factor) < 0.02f,
+                                onClick = { onSelectUiScale(factor) },
+                                label = { Text(label) },
+                            )
+                        }
                 }
 
                 HorizontalDivider(color = colors.divider)

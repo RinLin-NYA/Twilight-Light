@@ -61,6 +61,9 @@ fun RichMessageView(
     rawContent: String,
     serverProfile: ServerProfile,
     lookupReplyMessage: (Long) -> CachedMessageModel?,
+    currentUserId: String? = null,
+    currentDisplayName: String? = null,
+    onMentionClick: ((MessageSegment.Mention) -> Unit)? = null,
     onImageClick: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -133,7 +136,13 @@ fun RichMessageView(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 for (seg in snapshot) {
-                    RenderInlineSegment(seg, serverProfile)
+                    RenderInlineSegment(
+                        segment = seg,
+                        serverProfile = serverProfile,
+                        currentUserId = currentUserId,
+                        currentDisplayName = currentDisplayName,
+                        onMentionClick = onMentionClick,
+                    )
                 }
             }
         }
@@ -156,7 +165,13 @@ fun RichMessageView(
 }
 
 @Composable
-private fun RenderInlineSegment(segment: MessageSegment, serverProfile: ServerProfile) {
+private fun RenderInlineSegment(
+    segment: MessageSegment,
+    serverProfile: ServerProfile,
+    currentUserId: String?,
+    currentDisplayName: String?,
+    onMentionClick: ((MessageSegment.Mention) -> Unit)?,
+) {
     val colors = LocalTwilightColors.current
     when (segment) {
         is MessageSegment.PlainText -> {
@@ -254,19 +269,32 @@ private fun RenderInlineSegment(segment: MessageSegment, serverProfile: ServerPr
             )
         }
         is MessageSegment.Mention -> {
+            val typeLower = segment.mentionType.lowercase()
             val label = when {
+                typeLower == "all" -> "@everyone"
                 !segment.display.isNullOrBlank() -> "@${segment.display}"
-                segment.mentionType == "all" -> "@everyone"
                 else -> "@${segment.payload}"
+            }
+            val isSelfMention = typeLower == "all" ||
+                (typeLower == "user" && !currentUserId.isNullOrBlank() && segment.payload == currentUserId) ||
+                (typeLower == "user" && !currentDisplayName.isNullOrBlank() &&
+                    segment.display?.equals(currentDisplayName, ignoreCase = true) == true)
+            val chipBg = if (isSelfMention) colors.idle.copy(alpha = 0.24f) else colors.accentMuted
+            val chipFg = if (isSelfMention) colors.idle else colors.accent
+            val clickableMod = if (onMentionClick != null && typeLower == "user") {
+                Modifier.clickable { onMentionClick(segment) }
+            } else {
+                Modifier
             }
             Text(
                 text = label,
-                color = colors.accent,
-                fontWeight = FontWeight.SemiBold,
+                color = chipFg,
+                fontWeight = if (isSelfMention) FontWeight.Bold else FontWeight.SemiBold,
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier
                     .clip(RoundedCornerShape(4.dp))
-                    .background(colors.accentMuted)
+                    .background(chipBg)
+                    .then(clickableMod)
                     .padding(horizontal = 5.dp, vertical = 1.dp),
             )
         }

@@ -9,14 +9,31 @@
  */
 package moe.asahinahotaru.twilight.light.storage.repository
 
+import kotlinx.serialization.Serializable
 import moe.asahinahotaru.twilight.light.auth.model.AccountSlotId
 import moe.asahinahotaru.twilight.light.auth.model.AccountType
 import moe.asahinahotaru.twilight.light.config.OfficialServerPresets
 import moe.asahinahotaru.twilight.light.config.ServerProfile
+import moe.asahinahotaru.twilight.light.core.network.TwilightJson
 import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatRoomProtocol
 import moe.asahinahotaru.twilight.light.storage.DatabaseManager
 import moe.asahinahotaru.twilight.light.storage.meta.Server_profile
 import moe.asahinahotaru.twilight.light.ui.theme.ThemePreset
+
+enum class AppLanguage(val tag: String?) {
+    SYSTEM(null),
+    ENGLISH("en"),
+    ZH_CN("zh-CN"),
+}
+
+@Serializable
+data class DesktopWindowBounds(
+    val widthDp: Int = 1200,
+    val heightDp: Int = 800,
+    val xDp: Int? = null,
+    val yDp: Int? = null,
+    val maximized: Boolean = false,
+)
 
 data class AccountSlotRecord(
     val slotId: AccountSlotId,
@@ -129,6 +146,40 @@ class AppMetaRepository(
 
     fun setThemePreset(preset: ThemePreset) = setSetting(KEY_THEME_PRESET, preset.name)
 
+    fun getAppLanguage(): AppLanguage {
+        val raw = getSetting(KEY_APP_LANGUAGE) ?: return AppLanguage.SYSTEM
+        return runCatching { AppLanguage.valueOf(raw) }.getOrDefault(AppLanguage.SYSTEM)
+    }
+
+    fun setAppLanguage(language: AppLanguage) = setSetting(KEY_APP_LANGUAGE, language.name)
+
+    /**
+     * Optional UI scale multiplier override (null = Follow System / Auto).
+     */
+    fun getUiScaleOverride(): Float? =
+        getSetting(KEY_UI_SCALE_OVERRIDE)?.toFloatOrNull()?.takeIf { it in 0.75f..2.5f }
+
+    fun setUiScaleOverride(scale: Float?) {
+        if (scale == null) {
+            queries.deleteSetting(KEY_UI_SCALE_OVERRIDE)
+        } else {
+            setSetting(KEY_UI_SCALE_OVERRIDE, scale.coerceIn(0.75f, 2.5f).toString())
+        }
+    }
+
+    fun getDesktopWindowBounds(): DesktopWindowBounds? {
+        val raw = getSetting(KEY_DESKTOP_WINDOW_BOUNDS) ?: return null
+        return runCatching { TwilightJson.decodeFromString<DesktopWindowBounds>(raw) }.getOrNull()
+    }
+
+    fun setDesktopWindowBounds(bounds: DesktopWindowBounds) {
+        val sanitized = bounds.copy(
+            widthDp = bounds.widthDp.coerceIn(640, 4096),
+            heightDp = bounds.heightDp.coerceIn(480, 2560),
+        )
+        setSetting(KEY_DESKTOP_WINDOW_BOUNDS, TwilightJson.encodeToString(sanitized))
+    }
+
     fun getGuestNickname(serverId: String): String {
         val existing = getSetting("$KEY_GUEST_NICKNAME_PREFIX$serverId")
             ?: getSetting(KEY_GUEST_NICKNAME_GLOBAL)
@@ -176,6 +227,9 @@ class AppMetaRepository(
         private const val KEY_ACTIVE_SERVER = "active_server_id"
         private const val KEY_ACTIVE_ACCOUNT_PREFIX = "active_account:"
         private const val KEY_THEME_PRESET = "theme_preset"
+        private const val KEY_APP_LANGUAGE = "app_language"
+        private const val KEY_UI_SCALE_OVERRIDE = "ui_scale_override"
+        private const val KEY_DESKTOP_WINDOW_BOUNDS = "desktop_window_bounds"
         private const val KEY_GUEST_NICKNAME_GLOBAL = "guest_nickname"
         private const val KEY_GUEST_NICKNAME_PREFIX = "guest_nickname:"
         private const val LEGACY_DEFAULT_GUEST_NICKNAME = "TwilightGuest"

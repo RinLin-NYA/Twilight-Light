@@ -10,11 +10,13 @@
 package moe.asahinahotaru.twilight.light.domain.state
 
 import io.ktor.client.HttpClient
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -36,6 +38,8 @@ import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatRoomProtocol
 import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatRoomServerEvent
 import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatRoomSocketClient
 import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatUserProfile
+import moe.asahinahotaru.twilight.light.protocol.chatroom.MentionCandidate
+import moe.asahinahotaru.twilight.light.protocol.chatroom.MentionProtocol
 import moe.asahinahotaru.twilight.light.protocol.chatroom.RoomConnectionState
 import moe.asahinahotaru.twilight.light.protocol.chatroom.RoomPresenceState
 import moe.asahinahotaru.twilight.light.protocol.dm.DmConversation
@@ -44,6 +48,14 @@ import moe.asahinahotaru.twilight.light.protocol.dm.SocialAndDmClient
 import moe.asahinahotaru.twilight.light.protocol.dm.SocialPerson
 import moe.asahinahotaru.twilight.light.protocol.dm.UserInboxEvent
 import moe.asahinahotaru.twilight.light.protocol.dm.UserInboxSocketClient
+import moe.asahinahotaru.twilight.light.protocol.nako.NakoAiClient
+import moe.asahinahotaru.twilight.light.protocol.nako.NakoHistoryItem
+import moe.asahinahotaru.twilight.light.protocol.nako.NakoPersona
+import moe.asahinahotaru.twilight.light.protocol.nako.NakoProtocol
+import moe.asahinahotaru.twilight.light.protocol.nako.NakoTrigger
+import moe.asahinahotaru.twilight.light.protocol.roleplay.RoleValidationResult
+import moe.asahinahotaru.twilight.light.protocol.roleplay.RoleplayCommand
+import moe.asahinahotaru.twilight.light.protocol.roleplay.RoleplayProtocol
 import moe.asahinahotaru.twilight.light.protocol.rooms.ManagedRoomEvent
 import moe.asahinahotaru.twilight.light.protocol.rooms.ManagedRoomMessage
 import moe.asahinahotaru.twilight.light.protocol.rooms.ManagedRoomSocketClient
@@ -57,6 +69,7 @@ import moe.asahinahotaru.twilight.light.protocol.sticker.StickerEntry
 import moe.asahinahotaru.twilight.light.protocol.storage.StorageV2Client
 import moe.asahinahotaru.twilight.light.storage.repository.AccountCacheRepository
 import moe.asahinahotaru.twilight.light.storage.repository.AccountSlotRecord
+import moe.asahinahotaru.twilight.light.storage.repository.AppLanguage
 import moe.asahinahotaru.twilight.light.storage.repository.AppMetaRepository
 import moe.asahinahotaru.twilight.light.storage.repository.CachedDmConversationModel
 import moe.asahinahotaru.twilight.light.storage.repository.CachedMessageModel
@@ -71,6 +84,14 @@ enum class WorkspaceSection {
     DIRECT_MESSAGES,
 }
 
+data class NakoStreamingState(
+    val persona: NakoPersona,
+    val targetChannelKind: String,
+    val targetChannelId: String,
+    val content: String = "",
+    val reasoning: String = "",
+)
+
 data class TwilightUiState(
     val servers: List<ServerProfile> = listOf(OfficialServerPresets.NIGHTCORD),
     val activeServer: ServerProfile = OfficialServerPresets.NIGHTCORD,
@@ -79,6 +100,8 @@ data class TwilightUiState(
     val authBusy: Boolean = false,
     val workspaceSection: WorkspaceSection = WorkspaceSection.PUBLIC_ROOMS,
     val themePreset: ThemePreset = ThemePreset.TWILIGHT_DARK,
+    val appLanguage: AppLanguage = AppLanguage.SYSTEM,
+    val uiScaleOverride: Float? = null,
     val guestNickname: String = "",
     val rooms: List<OfficialRoomInfo> = OfficialRoomsClient.DEFAULT_OFFICIAL_ROOMS,
     val activeRoomId: String = OfficialRoomsClient.DEFAULT_OFFICIAL_ROOMS.first().id,
@@ -91,6 +114,9 @@ data class TwilightUiState(
     val friends: List<SocialPerson> = emptyList(),
     val socialSearchQuery: String = "",
     val socialSearchResults: List<SocialPerson> = emptyList(),
+    val nakoStreaming: NakoStreamingState? = null,
+    val roleplayCustomRoles: List<String> = emptyList(),
+    val roleplayActiveRole: String? = null,
     val connectionState: RoomConnectionState = RoomConnectionState.DISCONNECTED,
     val currentUser: ChatUserProfile? = null,
     val messages: List<CachedMessageModel> = emptyList(),
@@ -111,6 +137,8 @@ data class TwilightUiState(
     val showJoinRoomDialog: Boolean = false,
     val showAccountSwitcherDialog: Boolean = false,
     val showCreateManagedRoomDialog: Boolean = false,
+    val showQuickSwitcher: Boolean = false,
+    val showRoleplayDialog: Boolean = false,
 ) {
     val isAuthenticated: Boolean
         get() = activeSlot.accountKey != AccountSlotId.GUEST_KEY
@@ -139,6 +167,15 @@ data class TwilightUiState(
 
     val offlineMembers: List<ChatUserProfile>
         get() = presence.offlineMembers
+
+    val isInRoleplayRoom: Boolean
+        get() = workspaceSection == WorkspaceSection.PUBLIC_ROOMS && RoleplayProtocol.isRoleplayRoom(activeRoomId)
+
+    val allRoleplayRoles: List<String>
+        get() = RoleplayProtocol.DEFAULT_ROLES + roleplayCustomRoles
+
+    val effectiveRoleplayPrefixLength: Int
+        get() = if (isInRoleplayRoom) RoleplayProtocol.prefixFor(activeRoomId, roleplayActiveRole).length else 0
 }
 
 /**
@@ -157,6 +194,7 @@ class TwilightAppStore(
     private val socialAndDmClient: SocialAndDmClient,
     private val stickerCatalogClient: StickerCatalogClient,
     private val storageV2Client: StorageV2Client,
+    private val nakoAiClient: NakoAiClient,
     private val filePicker: PlatformFilePicker,
     private val clipboardMedia: PlatformClipboardMedia,
 ) {
@@ -170,6 +208,7 @@ class TwilightAppStore(
     private var publicSocket: ChatRoomSocketClient? = null
     private var managedSocket: ManagedRoomSocketClient? = null
     private var inboxSocket: UserInboxSocketClient? = null
+    private var nakoStreamJob: Job? = null
     private val collectorJobs = mutableListOf<Job>()
     private var managedOldestSeq: Long = Long.MAX_VALUE
     private var dmOldestSeq: Long = Long.MAX_VALUE
@@ -185,12 +224,16 @@ class TwilightAppStore(
         val savedServerId = metaRepository.getActiveServerId()
         val activeServer = servers.firstOrNull { it.id == savedServerId } ?: servers.first()
         val theme = metaRepository.getThemePreset()
+        val appLanguage = metaRepository.getAppLanguage()
+        val uiScale = metaRepository.getUiScaleOverride()
 
         _state.update {
             it.copy(
                 servers = servers,
                 activeServer = activeServer,
                 themePreset = theme,
+                appLanguage = appLanguage,
+                uiScaleOverride = uiScale,
             )
         }
         val savedAccountKey = metaRepository.getActiveAccountKey(activeServer.id)
@@ -268,6 +311,16 @@ class TwilightAppStore(
     fun setThemePreset(preset: ThemePreset) {
         metaRepository.setThemePreset(preset)
         _state.update { it.copy(themePreset = preset) }
+    }
+
+    fun setAppLanguage(language: AppLanguage) {
+        metaRepository.setAppLanguage(language)
+        _state.update { it.copy(appLanguage = language) }
+    }
+
+    fun setUiScaleOverride(scale: Float?) {
+        metaRepository.setUiScaleOverride(scale)
+        _state.update { it.copy(uiScaleOverride = metaRepository.getUiScaleOverride()) }
     }
 
     fun updateGuestNickname(nickname: String) {
@@ -967,6 +1020,15 @@ class TwilightAppStore(
         }
     }
 
+    fun insertMentionIntoDraft(candidate: MentionCandidate) {
+        val token = MentionProtocol.formatCandidate(candidate)
+        _state.update { current ->
+            val base = current.draftText
+            val sep = if (base.isEmpty() || base.last().isWhitespace()) "" else " "
+            current.copy(draftText = "$base$sep$token ")
+        }
+    }
+
     fun hasClipboardMedia(): Boolean = clipboardMedia.hasMediaOrFile()
 
     fun pasteClipboardMedia() {
@@ -984,6 +1046,75 @@ class TwilightAppStore(
         scope.launch {
             val picked = runCatching { filePicker.pickFile() }.getOrNull() ?: return@launch
             uploadPickedFile(picked)
+        }
+    }
+
+    fun uploadExternalFile(file: PickedFile) {
+        if (_state.value.uploadProgress != null) return
+        val scope = accountScope ?: return
+        scope.launch {
+            uploadPickedFile(file)
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Nako AI (Self-Hosted) & Roleplay ("语C")
+    // -------------------------------------------------------------------------
+
+    fun cancelNakoStreaming() {
+        nakoStreamJob?.cancel()
+        nakoStreamJob = null
+        _state.update { it.copy(nakoStreaming = null) }
+    }
+
+    fun selectRoleplayRole(roleName: String?) {
+        val current = _state.value
+        val resolved = roleName?.takeIf { it in current.allRoleplayRoles }
+        cacheRepository.saveRoleplayActiveRole(
+            current.activeSlot,
+            resolved,
+            Clock.System.now().toEpochMilliseconds(),
+        )
+        _state.update { it.copy(roleplayActiveRole = resolved, showRoleplayDialog = false) }
+    }
+
+    fun addRoleplayCustomRole(rawName: String): String? {
+        val current = _state.value
+        if (current.roleplayCustomRoles.size >= RoleplayProtocol.MAX_CUSTOM_ROLES) {
+            return "Maximum of ${RoleplayProtocol.MAX_CUSTOM_ROLES} custom roles reached."
+        }
+        val check = RoleplayProtocol.validateRoleName(rawName, current.allRoleplayRoles)
+        if (check is RoleValidationResult.Invalid) {
+            return check.message
+        }
+        val validName = (check as RoleValidationResult.Valid).name
+        val updated = current.roleplayCustomRoles + validName
+        val now = Clock.System.now().toEpochMilliseconds()
+        cacheRepository.saveRoleplayCustomRoles(current.activeSlot, updated, now)
+        cacheRepository.saveRoleplayActiveRole(current.activeSlot, validName, now)
+        _state.update {
+            it.copy(
+                roleplayCustomRoles = updated,
+                roleplayActiveRole = validName,
+                showRoleplayDialog = false,
+            )
+        }
+        return null
+    }
+
+    fun removeRoleplayCustomRole(roleName: String) {
+        val current = _state.value
+        if (roleName !in current.roleplayCustomRoles) return
+        val updated = current.roleplayCustomRoles.filterNot { it == roleName }
+        val nextActive = if (current.roleplayActiveRole == roleName) null else current.roleplayActiveRole
+        val now = Clock.System.now().toEpochMilliseconds()
+        cacheRepository.saveRoleplayCustomRoles(current.activeSlot, updated, now)
+        cacheRepository.saveRoleplayActiveRole(current.activeSlot, nextActive, now)
+        _state.update {
+            it.copy(
+                roleplayCustomRoles = updated,
+                roleplayActiveRole = nextActive,
+            )
         }
     }
 
@@ -1036,17 +1167,103 @@ class TwilightAppStore(
     }
 
     private fun sendPublicRoomMessage(current: TwilightUiState, rawBody: String) {
-        val replyPrefix = current.replyTarget?.let { target ->
-            "<\$SEKAI:Reply::${target.createdAtMs}> "
-        }.orEmpty()
-        val fullContent = replyPrefix + rawBody
+        val now = Clock.System.now().toEpochMilliseconds()
 
-        if (!ChatRoomProtocol.isValidMessage(fullContent)) {
-            _state.update { it.copy(statusBanner = "Message exceeds 256 UTF-16 code units") }
+        // 1. Local /clear command resets Nako AI context cursor for this public room
+        if (NakoProtocol.isClearCommand(rawBody)) {
+            cacheRepository.saveNakoClearTimestamp(current.activeSlot, "room:${current.activeRoomId}", now)
+            cacheRepository.saveDraft(current.activeSlot, AccountCacheRepository.CHANNEL_ROOM, current.activeRoomId, "", now)
+            _state.update {
+                it.copy(
+                    draftText = "",
+                    replyTarget = null,
+                    statusBanner = "Nako AI context cleared for #${current.activeRoom.name}.",
+                )
+            }
             return
         }
 
-        val now = Clock.System.now().toEpochMilliseconds()
+        // 2. Local /role convenience command in the roleplay room
+        if (current.isInRoleplayRoom) {
+            val roleCmd = RoleplayProtocol.parseRoleCommand(rawBody)
+            if (roleCmd != null) {
+                cacheRepository.saveDraft(current.activeSlot, AccountCacheRepository.CHANNEL_ROOM, current.activeRoomId, "", now)
+                when (roleCmd) {
+                    RoleplayCommand.Clear -> {
+                        selectRoleplayRole(null)
+                        _state.update { it.copy(draftText = "", statusBanner = null) }
+                    }
+                    is RoleplayCommand.Select -> {
+                        val existing = current.allRoleplayRoles.firstOrNull {
+                            it.equals(roleCmd.roleName, ignoreCase = true)
+                        }
+                        if (existing != null) {
+                            selectRoleplayRole(existing)
+                            _state.update { it.copy(draftText = "", statusBanner = null) }
+                        } else {
+                            val err = addRoleplayCustomRole(roleCmd.roleName)
+                            _state.update {
+                                it.copy(
+                                    draftText = if (err == null) "" else it.draftText,
+                                    statusBanner = err,
+                                )
+                            }
+                        }
+                    }
+                }
+                return
+            }
+        }
+
+        // 3. Detect in-room Nako AI trigger ONLY on self-hosted servers with a custom Nako endpoint
+        // (Official nako.nightcord.de5.net restricts API calls to first-party SEKAI clients.)
+        val canCallNako = !current.activeServer.isOfficial && !current.activeServer.nakoBaseUrl.isNullOrBlank()
+        val nakoTrigger = if (canCallNako) NakoProtocol.detectTrigger(rawBody) else null
+        if (nakoTrigger != null) {
+            if (nakoTrigger.prompt.isBlank()) {
+                _state.update {
+                    it.copy(statusBanner = "Please enter a prompt for ${nakoTrigger.persona.displayName}.")
+                }
+                return
+            }
+            val replyPrefix = current.replyTarget?.let { target ->
+                "<\$SEKAI:Reply::${target.createdAtMs}> "
+            }.orEmpty()
+            val userContent = replyPrefix + rawBody
+            if (!ChatRoomProtocol.isValidMessage(userContent)) {
+                _state.update { it.copy(statusBanner = "Message exceeds 256 UTF-16 code units") }
+                return
+            }
+            enqueuePublicRoomSend(current, userContent, now)
+            triggerRoomNakoReply(current, nakoTrigger)
+            return
+        }
+
+        // 4. Standard public room message (with optional roleplay identity prefix)
+        val replyPrefix = current.replyTarget?.let { target ->
+            "<\$SEKAI:Reply::${target.createdAtMs}> "
+        }.orEmpty()
+        val encodedContent = RoleplayProtocol.encode(
+            roomId = current.activeRoomId,
+            activeRole = current.roleplayActiveRole,
+            message = replyPrefix + rawBody,
+        )
+
+        if (!ChatRoomProtocol.isValidMessage(encodedContent)) {
+            val prefixLen = current.effectiveRoleplayPrefixLength
+            val msg = if (prefixLen > 0) {
+                "Roleplay message exceeds ${256 - prefixLen} characters (prefix uses $prefixLen)."
+            } else {
+                "Message exceeds 256 UTF-16 code units"
+            }
+            _state.update { it.copy(statusBanner = msg) }
+            return
+        }
+
+        enqueuePublicRoomSend(current, encodedContent, now)
+    }
+
+    private fun enqueuePublicRoomSend(current: TwilightUiState, wireContent: String, now: Long) {
         val clientMessageId = ChatRoomProtocol.generateClientMessageId(now)
         val pendingMsg = CachedMessageModel(
             messageId = AccountCacheRepository.pendingMessageId(clientMessageId),
@@ -1056,7 +1273,7 @@ class TwilightAppStore(
             senderId = current.currentUser?.id ?: current.activeSlot.accountKey.takeIf { current.isAuthenticated },
             senderName = current.activeDisplayName,
             senderAvatarUrl = current.currentUser?.avatarUrl ?: current.activeAccountRecord?.avatarUrl,
-            content = fullContent,
+            content = wireContent,
             createdAtMs = now,
             deliveryState = DeliveryState.PENDING,
         )
@@ -1075,9 +1292,101 @@ class TwilightAppStore(
 
         val activeScope = accountScope ?: return
         activeScope.launch {
-            val sent = publicSocket?.sendMessage(fullContent, clientMessageId) == true
+            val sent = publicSocket?.sendMessage(wireContent, clientMessageId) == true
             if (!sent) {
                 markMessageFailed(current.activeSlot, pendingMsg)
+            }
+        }
+    }
+
+    private fun triggerRoomNakoReply(current: TwilightUiState, trigger: NakoTrigger) {
+        if (!current.isAuthenticated) {
+            _state.update { it.copy(statusBanner = "Sign in with SEKAI Pass to invoke ${trigger.persona.displayName}.") }
+            return
+        }
+        val scope = accountScope ?: return
+        val client = activeHttpClient ?: return
+        val roomId = current.activeRoomId
+        val slot = current.activeSlot
+        val clearTs = cacheRepository.getNakoClearTimestamp(slot, "room:$roomId")
+        val history = current.messages
+            .asSequence()
+            .filter { it.createdAtMs > clearTs && it.deliveryState == DeliveryState.SENT }
+            .toList()
+            .takeLast(15)
+            .map { msg ->
+                val aiDecoded = NakoProtocol.decodeForwardedMessage(msg.content)
+                if (aiDecoded != null) {
+                    NakoHistoryItem(
+                        userId = aiDecoded.persona.displayName,
+                        message = aiDecoded.body,
+                        isBot = true,
+                    )
+                } else {
+                    val rpDecoded = RoleplayProtocol.decode(roomId, msg.content)
+                    NakoHistoryItem(
+                        userId = rpDecoded?.roleName ?: msg.senderName,
+                        message = rpDecoded?.body ?: msg.content,
+                        isBot = false,
+                    )
+                }
+            }
+
+        nakoStreamJob?.cancel()
+        _state.update {
+            it.copy(
+                nakoStreaming = NakoStreamingState(
+                    persona = trigger.persona,
+                    targetChannelKind = AccountCacheRepository.CHANNEL_ROOM,
+                    targetChannelId = roomId,
+                ),
+            )
+        }
+
+        nakoStreamJob = scope.launch {
+            try {
+                val token = obtainAccessToken(current.activeServer, slot, client, false)
+                val result = nakoAiClient.streamChat(
+                    server = current.activeServer,
+                    httpClient = client,
+                    accessToken = token,
+                    persona = trigger.persona,
+                    userId = current.activeDisplayName,
+                    prompt = trigger.prompt,
+                    history = history,
+                    stream = true,
+                    onDelta = { contentDelta, reasoningDelta ->
+                        _state.update { state ->
+                            val existing = state.nakoStreaming ?: return@update state
+                            state.copy(
+                                nakoStreaming = existing.copy(
+                                    content = existing.content + contentDelta,
+                                    reasoning = existing.reasoning + reasoningDelta,
+                                ),
+                            )
+                        }
+                    },
+                )
+                val chunks = NakoProtocol.encodeForwardedChunks(trigger.persona, result.fullContent)
+                for ((index, chunk) in chunks.withIndex()) {
+                    if (index > 0) delay(120L)
+                    val cid = ChatRoomProtocol.generateClientMessageId(Clock.System.now().toEpochMilliseconds() + index)
+                    publicSocket?.sendMessage(chunk, cid)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(statusBanner = e.message ?: "Nako AI request failed") }
+            } finally {
+                _state.update { state ->
+                    if (state.nakoStreaming?.targetChannelId == roomId &&
+                        state.nakoStreaming.targetChannelKind == AccountCacheRepository.CHANNEL_ROOM
+                    ) {
+                        state.copy(nakoStreaming = null)
+                    } else {
+                        state
+                    }
+                }
             }
         }
     }
@@ -1193,6 +1502,9 @@ class TwilightAppStore(
     fun setShowJoinRoomDialog(show: Boolean) = _state.update { it.copy(showJoinRoomDialog = show) }
     fun setShowAccountSwitcherDialog(show: Boolean) = _state.update { it.copy(showAccountSwitcherDialog = show) }
     fun setShowCreateManagedRoomDialog(show: Boolean) = _state.update { it.copy(showCreateManagedRoomDialog = show) }
+    fun setShowQuickSwitcher(show: Boolean) = _state.update { it.copy(showQuickSwitcher = show) }
+    fun toggleQuickSwitcher() = _state.update { it.copy(showQuickSwitcher = !it.showQuickSwitcher) }
+    fun setShowRoleplayDialog(show: Boolean) = _state.update { it.copy(showRoleplayDialog = show) }
     fun setPreviewImageUrl(url: String?) = _state.update { it.copy(previewImageUrl = url) }
     fun dismissBanner() = _state.update { it.copy(statusBanner = null) }
 
@@ -1275,6 +1587,11 @@ class TwilightAppStore(
             channelKind = AccountCacheRepository.CHANNEL_ROOM,
             channelId = initialRoomId,
         )
+        val roleplayCustom = cacheRepository.getRoleplayCustomRoles(resolvedSlot)
+        val roleplayActive = cacheRepository.getRoleplayActiveRole(
+            resolvedSlot,
+            RoleplayProtocol.DEFAULT_ROLES + roleplayCustom,
+        )
 
         _state.update {
             it.copy(
@@ -1292,6 +1609,9 @@ class TwilightAppStore(
                 activeDmId = null,
                 friends = emptyList(),
                 socialSearchResults = emptyList(),
+                nakoStreaming = null,
+                roleplayCustomRoles = roleplayCustom,
+                roleplayActiveRole = roleplayActive,
                 currentUser = null,
                 messages = cachedMessages,
                 hasMoreHistory = isAuth,
@@ -1807,6 +2127,8 @@ class TwilightAppStore(
     }
 
     private fun teardownAccountSession() {
+        nakoStreamJob?.cancel()
+        nakoStreamJob = null
         collectorJobs.forEach { it.cancel() }
         collectorJobs.clear()
         publicSocket?.disconnect()

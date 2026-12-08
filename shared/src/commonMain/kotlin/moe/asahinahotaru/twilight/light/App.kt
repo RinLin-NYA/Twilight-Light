@@ -20,7 +20,9 @@ import org.koin.mp.KoinPlatformTools
 
 @Composable
 @Preview
-fun App() {
+fun App(
+    isDragOverFiles: Boolean = false,
+) {
     initTwilightKoin()
     val koin = remember { KoinPlatformTools.defaultContext().get() }
     val store = remember(koin) { koin.get<TwilightAppStore>() }
@@ -29,5 +31,6 @@ fun App() {
     TwilightMainScreen(
         store = store,
         platformInfo = platformInfo,
+        isDragOverFiles = isDragOverFiles,
     )
 }
