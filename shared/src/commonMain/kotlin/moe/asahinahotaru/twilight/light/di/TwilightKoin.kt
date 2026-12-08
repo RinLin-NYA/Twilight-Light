@@ -16,9 +16,9 @@ import moe.asahinahotaru.twilight.light.core.platform.getPlatformInfo
 import moe.asahinahotaru.twilight.light.storage.DatabaseDriverFactory
 import moe.asahinahotaru.twilight.light.storage.DatabaseManager
 import moe.asahinahotaru.twilight.light.storage.createDatabaseDriverFactory
-import org.koin.core.context.GlobalContext
 import org.koin.core.context.startKoin
 import org.koin.dsl.module
+import org.koin.mp.KoinPlatformTools
 
 val coreModule = module {
     single<PlatformInfo> { getPlatformInfo() }
@@ -28,7 +28,7 @@ val coreModule = module {
 }
 
 fun initTwilightKoin() {
-    if (GlobalContext.getOrNull() != null) return
+    if (KoinPlatformTools.defaultContext().getOrNull() != null) return
     startKoin {
         modules(coreModule)
     }
