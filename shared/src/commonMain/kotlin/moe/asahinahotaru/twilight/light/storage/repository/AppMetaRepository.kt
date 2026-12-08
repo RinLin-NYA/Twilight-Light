@@ -40,6 +40,17 @@ class AppMetaRepository(
             upsertServer(OfficialServerPresets.NIGHTCORD.copy(createdAtMs = nowMs))
             return getAllServers()
         }
+        val official = existing.firstOrNull { it.id == OfficialServerPresets.OFFICIAL_ID }
+        if (official != null && (official.oauthClientId.isNullOrBlank() || official.authIssuer.isNullOrBlank())) {
+            upsertServer(
+                official.copy(
+                    authIssuer = official.authIssuer?.ifBlank { null } ?: OfficialServerPresets.NIGHTCORD.authIssuer,
+                    oauthClientId = official.oauthClientId?.ifBlank { null } ?: OfficialServerPresets.OFFICIAL_OAUTH_CLIENT_ID,
+                    storageBaseUrl = official.storageBaseUrl?.ifBlank { null } ?: OfficialServerPresets.NIGHTCORD.storageBaseUrl,
+                ),
+            )
+            return getAllServers()
+        }
         return existing
     }
 
@@ -94,6 +105,17 @@ class AppMetaRepository(
                 lastUsedAtMs = row.last_used_at_ms,
             )
         }
+
+    fun deleteAccountSlot(slotId: AccountSlotId) {
+        queries.deleteAccountSlot(slotId.serverId, slotId.accountKey)
+    }
+
+    fun getActiveAccountKey(serverId: String): String =
+        getSetting("$KEY_ACTIVE_ACCOUNT_PREFIX$serverId") ?: AccountSlotId.GUEST_KEY
+
+    fun setActiveAccountKey(serverId: String, accountKey: String) {
+        setSetting("$KEY_ACTIVE_ACCOUNT_PREFIX$serverId", accountKey)
+    }
 
     fun getActiveServerId(): String =
         getSetting(KEY_ACTIVE_SERVER) ?: OfficialServerPresets.OFFICIAL_ID
@@ -152,6 +174,7 @@ class AppMetaRepository(
 
     companion object {
         private const val KEY_ACTIVE_SERVER = "active_server_id"
+        private const val KEY_ACTIVE_ACCOUNT_PREFIX = "active_account:"
         private const val KEY_THEME_PRESET = "theme_preset"
         private const val KEY_GUEST_NICKNAME_GLOBAL = "guest_nickname"
         private const val KEY_GUEST_NICKNAME_PREFIX = "guest_nickname:"

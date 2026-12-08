@@ -23,8 +23,21 @@ data class CachedRoomModel(
     val roomKind: String,
     val displayName: String,
     val description: String,
+    val visibilityPolicy: String? = null,
     val lastActivityAtMs: Long = 0L,
     val unreadCount: Int = 0,
+)
+
+data class CachedDmConversationModel(
+    val conversationId: String,
+    val peerAccountId: String,
+    val peerDisplayName: String,
+    val peerAvatarUrl: String?,
+    val state: String,
+    val revision: Long,
+    val lastMessagePreview: String?,
+    val lastActivityAtMs: Long,
+    val unreadCount: Int,
 )
 
 data class CachedMessageModel(
@@ -53,7 +66,7 @@ class AccountCacheRepository(
             room_kind = room.roomKind,
             display_name = room.displayName,
             description = room.description,
-            visibility_policy = null,
+            visibility_policy = room.visibilityPolicy,
             last_message_id = null,
             last_activity_at_ms = room.lastActivityAtMs,
             unread_count = room.unreadCount.toLong(),
@@ -68,6 +81,7 @@ class AccountCacheRepository(
                 roomKind = row.room_kind,
                 displayName = row.display_name,
                 description = row.description.orEmpty(),
+                visibilityPolicy = row.visibility_policy,
                 lastActivityAtMs = row.last_activity_at_ms,
                 unreadCount = row.unread_count.toInt(),
             )
@@ -127,6 +141,38 @@ class AccountCacheRepository(
             }
     }
 
+    fun getDmConversations(slotId: AccountSlotId): List<CachedDmConversationModel> {
+        val queries = databaseManager.openAccountDatabase(slotId).accountCacheQueries
+        return queries.selectAllDmConversations().executeAsList().map { row ->
+            CachedDmConversationModel(
+                conversationId = row.conversation_id,
+                peerAccountId = row.peer_account_id,
+                peerDisplayName = row.peer_display_name,
+                peerAvatarUrl = row.peer_avatar_url,
+                state = row.state,
+                revision = row.revision,
+                lastMessagePreview = row.last_message_preview,
+                lastActivityAtMs = row.last_activity_at_ms,
+                unreadCount = row.unread_count.toInt(),
+            )
+        }
+    }
+
+    fun upsertDmConversation(slotId: AccountSlotId, conversation: CachedDmConversationModel) {
+        val queries = databaseManager.openAccountDatabase(slotId).accountCacheQueries
+        queries.upsertDmConversation(
+            conversation_id = conversation.conversationId,
+            peer_account_id = conversation.peerAccountId,
+            peer_display_name = conversation.peerDisplayName,
+            peer_avatar_url = conversation.peerAvatarUrl,
+            state = conversation.state,
+            revision = conversation.revision,
+            last_message_preview = conversation.lastMessagePreview,
+            last_activity_at_ms = conversation.lastActivityAtMs,
+            unread_count = conversation.unreadCount.toLong(),
+        )
+    }
+
     fun getDraft(slotId: AccountSlotId, channelKind: String, channelId: String): String =
         databaseManager.openAccountDatabase(slotId)
             .accountCacheQueries
@@ -145,8 +191,12 @@ class AccountCacheRepository(
 
     companion object {
         const val CHANNEL_ROOM = "ROOM"
+        const val CHANNEL_MANAGED_ROOM = "MANAGED_ROOM"
+        const val CHANNEL_DM = "DM"
 
         fun roomMessageId(roomId: String, timestamp: Long): String = "room_${roomId}_$timestamp"
+        fun managedMessageId(roomId: String, seq: Long): String = "managed_${roomId}_$seq"
+        fun dmMessageId(conversationId: String, seq: Long): String = "dm_${conversationId}_$seq"
         fun pendingMessageId(clientMessageId: String): String = "pending_$clientMessageId"
     }
 }

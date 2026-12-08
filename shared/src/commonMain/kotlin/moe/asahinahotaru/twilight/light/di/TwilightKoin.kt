@@ -10,13 +10,23 @@
 package moe.asahinahotaru.twilight.light.di
 
 import moe.asahinahotaru.twilight.light.auth.guest.GuestAuthService
+import moe.asahinahotaru.twilight.light.auth.oauth.OAuthPlatformLauncher
+import moe.asahinahotaru.twilight.light.auth.oauth.SekaiPassOAuthService
+import moe.asahinahotaru.twilight.light.auth.oauth.createOAuthPlatformLauncher
 import moe.asahinahotaru.twilight.light.auth.storage.SecureSecretStore
 import moe.asahinahotaru.twilight.light.auth.storage.createSecureSecretStore
+import moe.asahinahotaru.twilight.light.core.platform.PlatformClipboardMedia
+import moe.asahinahotaru.twilight.light.core.platform.PlatformFilePicker
 import moe.asahinahotaru.twilight.light.core.platform.PlatformInfo
+import moe.asahinahotaru.twilight.light.core.platform.createPlatformClipboardMedia
+import moe.asahinahotaru.twilight.light.core.platform.createPlatformFilePicker
 import moe.asahinahotaru.twilight.light.core.platform.getPlatformInfo
 import moe.asahinahotaru.twilight.light.domain.state.TwilightAppStore
+import moe.asahinahotaru.twilight.light.protocol.dm.SocialAndDmClient
+import moe.asahinahotaru.twilight.light.protocol.rooms.ManagedRoomsClient
 import moe.asahinahotaru.twilight.light.protocol.rooms.OfficialRoomsClient
 import moe.asahinahotaru.twilight.light.protocol.sticker.StickerCatalogClient
+import moe.asahinahotaru.twilight.light.protocol.storage.StorageV2Client
 import moe.asahinahotaru.twilight.light.storage.DatabaseDriverFactory
 import moe.asahinahotaru.twilight.light.storage.DatabaseManager
 import moe.asahinahotaru.twilight.light.storage.createDatabaseDriverFactory
@@ -29,14 +39,36 @@ import org.koin.mp.KoinPlatformTools
 val coreModule = module {
     single<PlatformInfo> { getPlatformInfo() }
     single<SecureSecretStore> { createSecureSecretStore() }
+    single<OAuthPlatformLauncher> { createOAuthPlatformLauncher() }
+    single<PlatformFilePicker> { createPlatformFilePicker() }
+    single<PlatformClipboardMedia> { createPlatformClipboardMedia() }
     single<DatabaseDriverFactory> { createDatabaseDriverFactory() }
     single { DatabaseManager(get()) }
     single { AppMetaRepository(get()) }
     single { AccountCacheRepository(get()) }
     single { GuestAuthService(get()) }
+    single { SekaiPassOAuthService(get(), get()) }
     single { OfficialRoomsClient() }
+    single { ManagedRoomsClient() }
+    single { SocialAndDmClient() }
     single { StickerCatalogClient() }
-    single { TwilightAppStore(get(), get(), get(), get(), get(), get()) }
+    single { StorageV2Client() }
+    single {
+        TwilightAppStore(
+            platformInfo = get(),
+            metaRepository = get(),
+            cacheRepository = get(),
+            guestAuthService = get(),
+            oauthService = get(),
+            officialRoomsClient = get(),
+            managedRoomsClient = get(),
+            socialAndDmClient = get(),
+            stickerCatalogClient = get(),
+            storageV2Client = get(),
+            filePicker = get(),
+            clipboardMedia = get(),
+        )
+    }
 }
 
 fun initTwilightKoin() {

@@ -27,6 +27,7 @@ dependencies {
 
     implementation(libs.compose.ui)
     implementation(libs.kotlinx.coroutinesSwing)
+    runtimeOnly(libs.slf4j.nop)
 
     implementation(libs.compose.uiToolingPreview)
 }

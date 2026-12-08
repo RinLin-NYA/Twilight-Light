@@ -33,6 +33,7 @@ import moe.asahinahotaru.twilight.light.config.ServerProfile
 import moe.asahinahotaru.twilight.light.core.network.TwilightJson
 import moe.asahinahotaru.twilight.light.core.platform.PlatformInfo
 import kotlin.math.min
+import kotlin.time.Clock
 
 enum class RoomConnectionState {
     DISCONNECTED,
@@ -56,6 +57,7 @@ class ChatRoomSocketClient(
     val events: SharedFlow<ChatRoomServerEvent> = _events.asSharedFlow()
 
     private var connectionJob: Job? = null
+    private var leaseRenewalJob: Job? = null
     private var activeSession: DefaultClientWebSocketSession? = null
 
     fun connectGuest(
@@ -121,7 +123,7 @@ class ChatRoomSocketClient(
                                     _connectionState.value = RoomConnectionState.CONNECTED
                                 }
                                 is ChatRoomServerEvent.ServerError -> {
-                                    if (event.code == "guest_required") {
+                                    if (event.code == "guest_required" || event.code == "guest_session_required") {
                                         forceRefreshGuest = true
                                     }
                                 }
@@ -150,6 +152,156 @@ class ChatRoomSocketClient(
         }
     }
 
+    fun connectAuthenticated(
+        httpClient: HttpClient,
+        serverProfile: ServerProfile,
+        roomId: String,
+        accessTokenProvider: suspend (forceRefresh: Boolean) -> String,
+        initialAfterProvider: () -> Long? = { null },
+    ) {
+        disconnect()
+        connectionJob = scope.launch {
+            var attempt = 0
+            var forceRefreshToken = false
+            while (isActive) {
+                _connectionState.value = if (attempt == 0) {
+                    RoomConnectionState.CONNECTING
+                } else {
+                    RoomConnectionState.RECONNECTING
+                }
+
+                val accessToken = try {
+                    accessTokenProvider(forceRefreshToken).also { forceRefreshToken = false }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    _connectionState.value = RoomConnectionState.ERROR
+                    _events.tryEmit(
+                        ChatRoomServerEvent.ServerError(
+                            message = e.message ?: "Failed to obtain SEKAI Pass access token",
+                            code = "auth_invalid",
+                        ),
+                    )
+                    delay(backoffMs(attempt++))
+                    continue
+                }
+
+                val wsUrl = "${serverProfile.wsBaseUrl}/api/room/$roomId/websocket"
+                try {
+                    httpClient.webSocket(urlString = wsUrl) {
+                        activeSession = this
+                        _events.emit(ChatRoomServerEvent.SessionReset)
+                        val joinPayload = TwilightJson.encodeToString(
+                            AuthenticatedJoinFrame(
+                                accessToken = accessToken,
+                                isMobile = platformInfo.isMobile,
+                                history = true,
+                                after = initialAfterProvider(),
+                            ),
+                        )
+                        send(Frame.Text(joinPayload))
+
+                        for (frame in incoming) {
+                            if (frame !is Frame.Text) continue
+                            val event = ChatRoomProtocol.parseServerFrame(frame.readText())
+                            when (event) {
+                                is ChatRoomServerEvent.SessionEstablished -> {
+                                    scheduleLeaseRenewal(this, event.authExpiresAt, accessTokenProvider)
+                                }
+                                is ChatRoomServerEvent.Ready -> {
+                                    attempt = 0
+                                    _connectionState.value = RoomConnectionState.CONNECTED
+                                    scheduleLeaseRenewal(this, event.authExpiresAt, accessTokenProvider)
+                                }
+                                is ChatRoomServerEvent.ServerError -> {
+                                    when (event.code) {
+                                        "auth_required" -> {
+                                            launch {
+                                                try {
+                                                    val refreshed = accessTokenProvider(true)
+                                                    send(
+                                                        Frame.Text(
+                                                            TwilightJson.encodeToString(
+                                                                AuthRenewalFrame(accessToken = refreshed),
+                                                            ),
+                                                        ),
+                                                    )
+                                                } catch (_: Exception) {
+                                                    // Reconnect loop handles expired token
+                                                }
+                                            }
+                                        }
+                                        "auth_invalid" -> forceRefreshToken = true
+                                    }
+                                }
+                                else -> Unit
+                            }
+                            _events.emit(event)
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    _events.tryEmit(
+                        ChatRoomServerEvent.ServerError(
+                            message = e.message ?: "WebSocket connection interrupted",
+                            code = "ws_error",
+                        ),
+                    )
+                } finally {
+                    leaseRenewalJob?.cancel()
+                    leaseRenewalJob = null
+                    activeSession = null
+                }
+
+                if (!isActive) break
+                _connectionState.value = RoomConnectionState.RECONNECTING
+                delay(backoffMs(attempt++))
+            }
+        }
+    }
+
+    private fun scheduleLeaseRenewal(
+        session: DefaultClientWebSocketSession,
+        authExpiresAtMs: Long,
+        accessTokenProvider: suspend (forceRefresh: Boolean) -> String,
+    ) {
+        if (authExpiresAtMs <= 0L) return
+        leaseRenewalJob?.cancel()
+        leaseRenewalJob = scope.launch {
+            val now = Clock.System.now().toEpochMilliseconds()
+            val waitMs = (authExpiresAtMs - now - LEASE_RENEWAL_LEAD_MS).coerceAtLeast(MIN_LEASE_RENEWAL_WAIT_MS)
+            delay(waitMs)
+            if (activeSession !== session) return@launch
+            try {
+                val freshToken = accessTokenProvider(false)
+                session.send(
+                    Frame.Text(
+                        TwilightJson.encodeToString(AuthRenewalFrame(accessToken = freshToken)),
+                    ),
+                )
+            } catch (_: Exception) {
+                // Reconnect loop handles lease renewal failure
+            }
+        }
+    }
+
+    suspend fun requestHistory(before: Long? = null, after: Long? = null): String? {
+        val session = activeSession ?: return null
+        val requestId = ChatRoomProtocol.generateClientMessageId()
+        val payload = TwilightJson.encodeToString(
+            RoomHistoryRequestFrame(
+                requestId = requestId,
+                before = before,
+                after = after,
+            ),
+        )
+        return runCatching {
+            session.send(Frame.Text(payload))
+            requestId
+        }.getOrNull()
+    }
+
     suspend fun sendMessage(content: String, clientMessageId: String): Boolean {
         val session = activeSession ?: return false
         if (!ChatRoomProtocol.isValidMessage(content)) return false
@@ -172,6 +324,8 @@ class ChatRoomSocketClient(
     }
 
     fun disconnect() {
+        leaseRenewalJob?.cancel()
+        leaseRenewalJob = null
         connectionJob?.cancel()
         connectionJob = null
         activeSession = null
@@ -181,5 +335,10 @@ class ChatRoomSocketClient(
     private fun backoffMs(attempt: Int): Long {
         val shift = min(attempt, 4)
         return min(15_000L, 1_000L shl shift)
+    }
+
+    companion object {
+        private const val LEASE_RENEWAL_LEAD_MS = 30_000L
+        private const val MIN_LEASE_RENEWAL_WAIT_MS = 10_000L
     }
 }

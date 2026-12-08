@@ -61,6 +61,7 @@ fun RichMessageView(
     rawContent: String,
     serverProfile: ServerProfile,
     lookupReplyMessage: (Long) -> CachedMessageModel?,
+    onImageClick: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val parsed = remember(rawContent) { SekaiMessageParser.parse(rawContent) }
@@ -145,7 +146,7 @@ fun RichMessageView(
                 is MessageSegment.CodeBlock,
                 -> {
                     flushInline()
-                    RenderBlockSegment(seg, serverProfile)
+                    RenderBlockSegment(seg, serverProfile, onImageClick)
                 }
                 else -> inlineBuffer.add(seg)
             }
@@ -281,7 +282,11 @@ private fun RenderInlineSegment(segment: MessageSegment, serverProfile: ServerPr
 }
 
 @Composable
-private fun RenderBlockSegment(segment: MessageSegment, serverProfile: ServerProfile) {
+private fun RenderBlockSegment(
+    segment: MessageSegment,
+    serverProfile: ServerProfile,
+    onImageClick: (String) -> Unit,
+) {
     val colors = LocalTwilightColors.current
     when (segment) {
         is MessageSegment.ImageItem -> {
@@ -321,7 +326,8 @@ private fun RenderBlockSegment(segment: MessageSegment, serverProfile: ServerPro
                         .fillMaxWidth()
                         .aspectRatio(ratio)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(colors.elevatedBg),
+                        .background(colors.elevatedBg)
+                        .clickable { onImageClick(url) },
                 )
             }
         }

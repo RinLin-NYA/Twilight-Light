@@ -24,6 +24,9 @@ class DesktopKeyringSecretStore(
     private val serviceName: String = KEYRING_SERVICE,
 ) : SecureSecretStore {
 
+    private val lock = Any()
+    private var sharedKeyring: Keyring? = null
+
     override suspend fun get(key: String): String? = withContext(Dispatchers.IO) {
         withKeyring { keyring ->
             try {
@@ -50,13 +53,14 @@ class DesktopKeyringSecretStore(
         }
     }
 
-    private inline fun <T> withKeyring(block: (Keyring) -> T): T {
-        val keyring = Keyring.create()
-        return try {
-            block(keyring)
-        } finally {
-            (keyring as? AutoCloseable)?.close()
-        }
+    /**
+     * Reuses a single OS keyring handle across calls. On Linux, closing a java-keyring handle
+     * terminates its DBusConnection executor while its internal JVM shutdown hook remains
+     * registered, causing RejectedExecutionException on exit if closed prematurely.
+     */
+    private inline fun <T> withKeyring(block: (Keyring) -> T): T = synchronized(lock) {
+        val keyring = sharedKeyring ?: Keyring.create().also { sharedKeyring = it }
+        block(keyring)
     }
 }
 

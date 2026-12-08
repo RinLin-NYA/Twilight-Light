@@ -11,27 +11,57 @@ package moe.asahinahotaru.twilight.light
 
 import android.content.Intent
 import android.os.Bundle
+import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.Preview
 import moe.asahinahotaru.twilight.light.auth.oauth.OAuthCallbackBus
+import moe.asahinahotaru.twilight.light.core.platform.AndroidFilePickerBridge
 import moe.asahinahotaru.twilight.light.core.platform.AndroidPlatformContext
+import moe.asahinahotaru.twilight.light.core.platform.PickedFile
 import moe.asahinahotaru.twilight.light.di.initTwilightKoin
 
 class MainActivity : ComponentActivity() {
+    private val openDocumentLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) {
+            AndroidFilePickerBridge.onFilePicked(null)
+            return@registerForActivityResult
+        }
+        val picked = runCatching {
+            val mime = contentResolver.getType(uri) ?: "application/octet-stream"
+            val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            } ?: "attachment"
+            val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@runCatching null
+            PickedFile(name = name, mimeType = mime, bytes = bytes)
+        }.getOrNull()
+        AndroidFilePickerBridge.onFilePicked(picked)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
 
         AndroidPlatformContext.init(applicationContext)
+        AndroidFilePickerBridge.registerLauncher {
+            openDocumentLauncher.launch(arrayOf("*/*"))
+        }
         initTwilightKoin()
         dispatchOAuthIntent(intent)
 
         setContent {
             App()
         }
+    }
+
+    override fun onDestroy() {
+        AndroidFilePickerBridge.unregisterLauncher()
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {

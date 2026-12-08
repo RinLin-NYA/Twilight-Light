@@ -42,6 +42,28 @@ data class GuestJoinFrame(
 )
 
 @Serializable
+data class AuthenticatedJoinFrame(
+    val accessToken: String,
+    val isMobile: Boolean,
+    val history: Boolean = true,
+    val after: Long? = null,
+)
+
+@Serializable
+data class AuthRenewalFrame(
+    val type: String = "auth",
+    val accessToken: String,
+)
+
+@Serializable
+data class RoomHistoryRequestFrame(
+    val type: String = "room:history",
+    val requestId: String,
+    val before: Long? = null,
+    val after: Long? = null,
+)
+
+@Serializable
 data class SendChatMessageFrame(
     val message: String,
     val clientMessageId: String,
@@ -93,6 +115,18 @@ sealed interface ChatRoomServerEvent {
 
     data class MemberProfileUpdated(
         val user: ChatUserProfile,
+    ) : ChatRoomServerEvent
+
+    data class HistoryPage(
+        val requestId: String?,
+        val initial: Boolean,
+        val direction: String,
+        val messages: List<MessageReceived>,
+        val hasMore: Boolean,
+        val oldestTimestamp: Long,
+        val latestTimestamp: Long,
+        val truncated: Boolean,
+        val errorCode: String? = null,
     ) : ChatRoomServerEvent
 
     data class ServerError(
@@ -183,7 +217,41 @@ object ChatRoomProtocol {
                 val user = obj.decodeUser()
                 if (user != null) return ChatRoomServerEvent.MemberProfileUpdated(user)
             }
-            "voice:state", "room:history", "voice:ticket" -> {
+            "room:history" -> {
+                val requestId = obj["requestId"]?.jsonPrimitive?.contentOrNull
+                val code = obj["code"]?.jsonPrimitive?.contentOrNull
+                val direction = obj["direction"]?.jsonPrimitive?.contentOrNull ?: "latest"
+                val initial = obj["initial"]?.jsonPrimitive?.booleanOrNull == true
+                val hasMore = obj["more"]?.jsonPrimitive?.booleanOrNull == true
+                val oldestTs = obj["oldestTimestamp"]?.jsonPrimitive?.longOrNull ?: 0L
+                val latestTs = obj["latestTimestamp"]?.jsonPrimitive?.longOrNull ?: 0L
+                val truncated = obj["truncated"]?.jsonPrimitive?.booleanOrNull == true
+                val messages = obj["messages"]?.jsonArray?.mapNotNull { elem ->
+                    val msgObj = runCatching { elem.jsonObject }.getOrNull() ?: return@mapNotNull null
+                    val content = msgObj["message"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                    val senderName = msgObj["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val user = msgObj.decodeUser() ?: ChatUserProfile(displayName = senderName)
+                    val timestamp = msgObj["timestamp"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null
+                    ChatRoomServerEvent.MessageReceived(
+                        senderName = senderName.ifBlank { user.displayName },
+                        message = content,
+                        timestamp = timestamp,
+                        user = user,
+                    )
+                }.orEmpty()
+                return ChatRoomServerEvent.HistoryPage(
+                    requestId = requestId,
+                    initial = initial,
+                    direction = direction,
+                    messages = messages,
+                    hasMore = hasMore,
+                    oldestTimestamp = oldestTs,
+                    latestTimestamp = latestTs,
+                    truncated = truncated,
+                    errorCode = code,
+                )
+            }
+            "voice:state", "voice:ticket" -> {
                 return ChatRoomServerEvent.Ignored(type)
             }
         }

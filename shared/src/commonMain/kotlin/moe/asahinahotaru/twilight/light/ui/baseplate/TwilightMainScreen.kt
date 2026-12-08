@@ -39,6 +39,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -58,6 +59,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -73,40 +76,74 @@ import moe.asahinahotaru.twilight.light.config.ServerProfile
 import moe.asahinahotaru.twilight.light.core.platform.PlatformInfo
 import moe.asahinahotaru.twilight.light.domain.state.TwilightAppStore
 import moe.asahinahotaru.twilight.light.domain.state.TwilightUiState
+import moe.asahinahotaru.twilight.light.domain.state.WorkspaceSection
 import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatRoomProtocol
 import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatUserProfile
 import moe.asahinahotaru.twilight.light.protocol.chatroom.MAX_CHAT_MESSAGE_UTF16
 import moe.asahinahotaru.twilight.light.protocol.chatroom.RoomConnectionState
+import moe.asahinahotaru.twilight.light.protocol.dm.SocialPerson
 import moe.asahinahotaru.twilight.light.protocol.rooms.OfficialRoomInfo
 import moe.asahinahotaru.twilight.light.renderer.compose.RichMessageView
 import moe.asahinahotaru.twilight.light.storage.repository.CachedMessageModel
 import moe.asahinahotaru.twilight.light.storage.repository.DeliveryState
+import moe.asahinahotaru.twilight.light.ui.components.AccountSwitcherDialog
 import moe.asahinahotaru.twilight.light.ui.components.AddServerDialog
+import moe.asahinahotaru.twilight.light.ui.components.CreateManagedRoomDialog
+import moe.asahinahotaru.twilight.light.ui.components.FullscreenImagePreviewDialog
 import moe.asahinahotaru.twilight.light.ui.components.JoinRoomDialog
 import moe.asahinahotaru.twilight.light.ui.components.SettingsDialog
 import moe.asahinahotaru.twilight.light.ui.components.StickerPickerPanel
+import moe.asahinahotaru.twilight.light.ui.components.UserAvatar
+import moe.asahinahotaru.twilight.light.ui.components.VisibilityConsentDialog
 import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightColors
 import moe.asahinahotaru.twilight.light.ui.theme.TwilightTheme
 import org.jetbrains.compose.resources.stringResource
 import twilight_light.shared.generated.resources.Res
 import twilight_light.shared.generated.resources.action_close
 import twilight_light.shared.generated.resources.action_dismiss
+import twilight_light.shared.generated.resources.auth_requires_sekai_pass
+import twilight_light.shared.generated.resources.auth_sekai_pass_badge
+import twilight_light.shared.generated.resources.auth_sign_in_sekai_pass
+import twilight_light.shared.generated.resources.auth_signing_in
 import twilight_light.shared.generated.resources.chat_empty_timeline
 import twilight_light.shared.generated.resources.chat_input_placeholder
+import twilight_light.shared.generated.resources.chat_load_older
+import twilight_light.shared.generated.resources.chat_loading_older
 import twilight_light.shared.generated.resources.chat_message_failed
 import twilight_light.shared.generated.resources.chat_message_pending
 import twilight_light.shared.generated.resources.chat_reply
 import twilight_light.shared.generated.resources.chat_replying_to
 import twilight_light.shared.generated.resources.chat_send
 import twilight_light.shared.generated.resources.chat_stickers
+import twilight_light.shared.generated.resources.chat_upload
+import twilight_light.shared.generated.resources.chat_uploading
+import twilight_light.shared.generated.resources.dm_accept
+import twilight_light.shared.generated.resources.dm_add_friend
+import twilight_light.shared.generated.resources.dm_open_chat
+import twilight_light.shared.generated.resources.dm_reject
+import twilight_light.shared.generated.resources.dm_request_pending_banner
+import twilight_light.shared.generated.resources.dm_search_action
+import twilight_light.shared.generated.resources.dm_search_people_hint
+import twilight_light.shared.generated.resources.dm_select_hint
+import twilight_light.shared.generated.resources.managed_create_room
+import twilight_light.shared.generated.resources.managed_room_join
+import twilight_light.shared.generated.resources.managed_room_leave
+import twilight_light.shared.generated.resources.managed_select_hint
 import twilight_light.shared.generated.resources.member_guest_badge
 import twilight_light.shared.generated.resources.member_mobile_badge
 import twilight_light.shared.generated.resources.members_offline_header
 import twilight_light.shared.generated.resources.members_online_header
 import twilight_light.shared.generated.resources.nav_custom_rooms
+import twilight_light.shared.generated.resources.nav_dm_conversations_section
+import twilight_light.shared.generated.resources.nav_dm_tab
+import twilight_light.shared.generated.resources.nav_friends_section
 import twilight_light.shared.generated.resources.nav_join_room
+import twilight_light.shared.generated.resources.nav_lobby_managed_rooms
+import twilight_light.shared.generated.resources.nav_managed_rooms_tab
 import twilight_light.shared.generated.resources.nav_members
+import twilight_light.shared.generated.resources.nav_my_managed_rooms
 import twilight_light.shared.generated.resources.nav_official_rooms
+import twilight_light.shared.generated.resources.nav_public_rooms_tab
 import twilight_light.shared.generated.resources.nav_settings
 import twilight_light.shared.generated.resources.status_connected
 import twilight_light.shared.generated.resources.status_connecting
@@ -145,8 +182,8 @@ fun TwilightMainScreen(
         if (state.showAddServerDialog) {
             AddServerDialog(
                 onDismiss = { store.setShowAddServerDialog(false) },
-                onAdd = { name, chatUrl, origin, stickerUrl, mediaUrl ->
-                    store.addServer(name, chatUrl, origin, stickerUrl, mediaUrl)
+                onAdd = { name, chatUrl, origin, authIssuer, oauthClientId, stickerUrl, mediaUrl ->
+                    store.addServer(name, chatUrl, origin, authIssuer, oauthClientId, stickerUrl, mediaUrl)
                 },
             )
         }
@@ -154,6 +191,26 @@ fun TwilightMainScreen(
             JoinRoomDialog(
                 onDismiss = { store.setShowJoinRoomDialog(false) },
                 onJoin = { roomId -> store.selectRoom(roomId) },
+            )
+        }
+        if (state.showCreateManagedRoomDialog) {
+            CreateManagedRoomDialog(
+                onDismiss = { store.setShowCreateManagedRoomDialog(false) },
+                onCreate = { name, desc, discoverability, joinPolicy, visibilityPolicy ->
+                    store.createManagedRoom(name, desc, discoverability, joinPolicy, visibilityPolicy)
+                },
+            )
+        }
+        if (state.showAccountSwitcherDialog) {
+            AccountSwitcherDialog(
+                serverName = state.activeServer.name,
+                activeSlot = state.activeSlot,
+                accounts = state.accountsForServer,
+                authBusy = state.authBusy,
+                onSwitchAccount = store::switchAccount,
+                onSignInSekaiPass = store::signInWithSekaiPass,
+                onSignOutAccount = store::signOutAccount,
+                onDismiss = { store.setShowAccountSwitcherDialog(false) },
             )
         }
         if (state.showSettingsDialog) {
@@ -165,8 +222,22 @@ fun TwilightMainScreen(
                 activeTheme = state.themePreset,
                 onSelectTheme = store::setThemePreset,
                 onSaveNickname = store::updateGuestNickname,
+                onSaveServerOAuth = store::updateServerOAuthConfig,
                 onDeleteServer = store::deleteServer,
                 onDismiss = { store.setShowSettingsDialog(false) },
+            )
+        }
+        state.visibilityConsent?.let { requirement ->
+            VisibilityConsentDialog(
+                requirement = requirement,
+                onConfirmVisibility = store::confirmManagedVisibility,
+                onLeaveRoom = { store.selectWorkspaceSection(WorkspaceSection.PUBLIC_ROOMS) },
+            )
+        }
+        state.previewImageUrl?.let { url ->
+            FullscreenImagePreviewDialog(
+                imageUrl = url,
+                onDismiss = { store.setPreviewImageUrl(null) },
             )
         }
     }
@@ -187,10 +258,9 @@ private fun DesktopFourPaneShell(
         )
         ChannelSidebarPane(
             state = state,
-            onSelectRoom = store::selectRoom,
-            onJoinCustomRoom = { store.setShowJoinRoomDialog(true) },
-            onOpenSettings = { store.setShowSettingsDialog(true) },
-            modifier = Modifier.width(240.dp).fillMaxHeight(),
+            store = store,
+            onCloseMobileDrawer = null,
+            modifier = Modifier.width(256.dp).fillMaxHeight(),
         )
         ChatWorkspacePane(
             state = state,
@@ -200,7 +270,9 @@ private fun DesktopFourPaneShell(
             onToggleMembers = store::toggleMembersPane,
             modifier = Modifier.weight(1f).fillMaxHeight(),
         )
-        AnimatedVisibility(visible = state.showMembersPane) {
+        AnimatedVisibility(
+            visible = state.showMembersPane && state.workspaceSection != WorkspaceSection.DIRECT_MESSAGES,
+        ) {
             Row(modifier = Modifier.fillMaxHeight()) {
                 Box(modifier = Modifier.width(1.dp).fillMaxHeight().background(colors.divider))
                 MembersSidebarPane(
@@ -228,7 +300,7 @@ private fun MobileDualDrawerShell(
         drawerContent = {
             ModalDrawerSheet(
                 drawerContainerColor = colors.sidebarBg,
-                modifier = Modifier.width(312.dp),
+                modifier = Modifier.width(324.dp),
             ) {
                 Row(modifier = Modifier.fillMaxSize()) {
                     ServerRailPane(
@@ -242,18 +314,8 @@ private fun MobileDualDrawerShell(
                     )
                     ChannelSidebarPane(
                         state = state,
-                        onSelectRoom = { roomId ->
-                            store.selectRoom(roomId)
-                            coroutineScope.launch { drawerState.close() }
-                        },
-                        onJoinCustomRoom = {
-                            coroutineScope.launch { drawerState.close() }
-                            store.setShowJoinRoomDialog(true)
-                        },
-                        onOpenSettings = {
-                            coroutineScope.launch { drawerState.close() }
-                            store.setShowSettingsDialog(true)
-                        },
+                        store = store,
+                        onCloseMobileDrawer = { coroutineScope.launch { drawerState.close() } },
                         modifier = Modifier.weight(1f).fillMaxHeight(),
                     )
                 }
@@ -269,7 +331,7 @@ private fun MobileDualDrawerShell(
                 onToggleMembers = { showMobileMembers = !showMobileMembers },
                 modifier = Modifier.fillMaxSize(),
             )
-            if (showMobileMembers) {
+            if (showMobileMembers && state.workspaceSection != WorkspaceSection.DIRECT_MESSAGES) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -329,7 +391,6 @@ private fun ServerRailPane(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // Brand / Home pill
         Box(
             modifier = Modifier
                 .size(48.dp)
@@ -409,19 +470,16 @@ private fun ServerRailPane(
 @Composable
 private fun ChannelSidebarPane(
     state: TwilightUiState,
-    onSelectRoom: (String) -> Unit,
-    onJoinCustomRoom: () -> Unit,
-    onOpenSettings: () -> Unit,
+    store: TwilightAppStore,
+    onCloseMobileDrawer: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalTwilightColors.current
-    val officialRooms = state.rooms.filter { it.kind == "official" }
-    val customRooms = state.rooms.filter { it.kind != "official" }
 
     Column(
         modifier = modifier.background(colors.sidebarBg),
     ) {
-        // Server title header
+        // Server header
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -443,87 +501,92 @@ private fun ChannelSidebarPane(
         }
         HorizontalDivider(color = colors.divider)
 
-        LazyColumn(
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+        // Section Switcher (Public / Community / DMs)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            item {
-                Text(
-                    text = stringResource(Res.string.nav_official_rooms),
-                    color = colors.textMuted,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                )
+            SectionTabPill(
+                label = stringResource(Res.string.nav_public_rooms_tab),
+                selected = state.workspaceSection == WorkspaceSection.PUBLIC_ROOMS,
+                onClick = { store.selectWorkspaceSection(WorkspaceSection.PUBLIC_ROOMS) },
+                modifier = Modifier.weight(1f),
+            )
+            SectionTabPill(
+                label = stringResource(Res.string.nav_managed_rooms_tab),
+                selected = state.workspaceSection == WorkspaceSection.MANAGED_ROOMS,
+                onClick = { store.selectWorkspaceSection(WorkspaceSection.MANAGED_ROOMS) },
+                modifier = Modifier.weight(1f),
+            )
+            val unreadTotal = state.dmConversations.sumOf { it.unread }
+            val dmLabel = if (unreadTotal > 0) {
+                "${stringResource(Res.string.nav_dm_tab)} ($unreadTotal)"
+            } else {
+                stringResource(Res.string.nav_dm_tab)
             }
-            items(officialRooms, key = { it.id }) { room ->
-                RoomChannelRow(
-                    room = room,
-                    selected = room.id == state.activeRoomId,
-                    onClick = { onSelectRoom(room.id) },
-                )
-            }
+            SectionTabPill(
+                label = dmLabel,
+                selected = state.workspaceSection == WorkspaceSection.DIRECT_MESSAGES,
+                onClick = { store.selectWorkspaceSection(WorkspaceSection.DIRECT_MESSAGES) },
+                modifier = Modifier.weight(1f),
+            )
+        }
+        HorizontalDivider(color = colors.divider)
 
-            if (customRooms.isNotEmpty()) {
-                item {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = stringResource(Res.string.nav_custom_rooms),
-                        color = colors.textMuted,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    )
-                }
-                items(customRooms, key = { it.id }) { room ->
-                    RoomChannelRow(
-                        room = room,
-                        selected = room.id == state.activeRoomId,
-                        onClick = { onSelectRoom(room.id) },
-                    )
-                }
-            }
-
-            item {
-                Spacer(modifier = Modifier.height(8.dp))
-                TextButton(
-                    onClick = onJoinCustomRoom,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("+ ${stringResource(Res.string.nav_join_room)}")
-                }
-            }
+        // Section list body
+        when (state.workspaceSection) {
+            WorkspaceSection.PUBLIC_ROOMS -> PublicRoomsSidebarList(
+                state = state,
+                onSelectRoom = { roomId ->
+                    store.selectRoom(roomId)
+                    onCloseMobileDrawer?.invoke()
+                },
+                onJoinCustomRoom = {
+                    onCloseMobileDrawer?.invoke()
+                    store.setShowJoinRoomDialog(true)
+                },
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            )
+            WorkspaceSection.MANAGED_ROOMS -> ManagedRoomsSidebarList(
+                state = state,
+                store = store,
+                onCloseMobileDrawer = onCloseMobileDrawer,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            )
+            WorkspaceSection.DIRECT_MESSAGES -> DirectMessagesSidebarList(
+                state = state,
+                store = store,
+                onCloseMobileDrawer = onCloseMobileDrawer,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            )
         }
 
-        // Bottom account / guest bar
+        // Bottom Account Bar (Hot Switcher + Settings)
         HorizontalDivider(color = colors.divider)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(colors.railBg.copy(alpha = 0.7f))
-                .clickable(onClick = onOpenSettings)
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .clickable {
+                    onCloseMobileDrawer?.invoke()
+                    store.setShowAccountSwitcherDialog(true)
+                }
+                .padding(horizontal = 10.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .background(colors.accent),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = state.guestNickname.take(1).uppercase(),
-                    color = colors.onAccent,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
+            UserAvatar(
+                displayName = state.activeDisplayName,
+                avatarUrl = state.currentUser?.avatarUrl ?: state.activeAccountRecord?.avatarUrl,
+                size = 34.dp,
+                containerColor = if (state.isAuthenticated) colors.online else colors.accent,
+                contentColor = colors.onAccent,
+            )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = state.guestNickname,
+                    text = state.activeDisplayName,
                     color = colors.textPrimary,
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.SemiBold,
@@ -531,8 +594,12 @@ private fun ChannelSidebarPane(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = stringResource(Res.string.status_guest_mode),
-                    color = colors.textMuted,
+                    text = if (state.isAuthenticated) {
+                        stringResource(Res.string.auth_sekai_pass_badge)
+                    } else {
+                        stringResource(Res.string.status_guest_mode)
+                    },
+                    color = if (state.isAuthenticated) colors.online else colors.textMuted,
                     style = MaterialTheme.typography.labelSmall,
                 )
             }
@@ -540,6 +607,494 @@ private fun ChannelSidebarPane(
                 text = stringResource(Res.string.nav_settings),
                 color = colors.textSecondary,
                 style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(colors.elevatedBg)
+                    .clickable {
+                        onCloseMobileDrawer?.invoke()
+                        store.setShowSettingsDialog(true)
+                    }
+                    .padding(horizontal = 7.dp, vertical = 4.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SectionTabPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalTwilightColors.current
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(if (selected) colors.accent else colors.elevatedBg)
+            .clickable(onClick = onClick)
+            .padding(vertical = 6.dp, horizontal = 4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = if (selected) colors.onAccent else colors.textSecondary,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun PublicRoomsSidebarList(
+    state: TwilightUiState,
+    onSelectRoom: (String) -> Unit,
+    onJoinCustomRoom: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalTwilightColors.current
+    val officialRooms = state.rooms.filter { it.kind == "official" }
+    val customRooms = state.rooms.filter { it.kind != "official" }
+
+    LazyColumn(
+        modifier = modifier,
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        item {
+            Text(
+                text = stringResource(Res.string.nav_official_rooms),
+                color = colors.textMuted,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+        }
+        items(officialRooms, key = { it.id }) { room ->
+            RoomChannelRow(
+                room = room,
+                selected = room.id == state.activeRoomId,
+                onClick = { onSelectRoom(room.id) },
+            )
+        }
+
+        if (customRooms.isNotEmpty()) {
+            item {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = stringResource(Res.string.nav_custom_rooms),
+                    color = colors.textMuted,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
+            items(customRooms, key = { it.id }) { room ->
+                RoomChannelRow(
+                    room = room,
+                    selected = room.id == state.activeRoomId,
+                    onClick = { onSelectRoom(room.id) },
+                )
+            }
+        }
+
+        item {
+            Spacer(modifier = Modifier.height(8.dp))
+            TextButton(
+                onClick = onJoinCustomRoom,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("+ ${stringResource(Res.string.nav_join_room)}")
+            }
+        }
+    }
+}
+
+@Composable
+private fun ManagedRoomsSidebarList(
+    state: TwilightUiState,
+    store: TwilightAppStore,
+    onCloseMobileDrawer: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalTwilightColors.current
+    LazyColumn(
+        modifier = modifier,
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (!state.isAuthenticated) {
+            item {
+                AuthRequiredCard(
+                    authBusy = state.authBusy,
+                    onSignIn = store::signInWithSekaiPass,
+                )
+            }
+        } else {
+            item {
+                OutlinedButton(
+                    onClick = {
+                        onCloseMobileDrawer?.invoke()
+                        store.setShowCreateManagedRoomDialog(true)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("+ ${stringResource(Res.string.managed_create_room)}")
+                }
+            }
+            if (state.myManagedRooms.isNotEmpty()) {
+                item {
+                    Text(
+                        text = stringResource(Res.string.nav_my_managed_rooms),
+                        color = colors.textMuted,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
+                }
+                items(state.myManagedRooms, key = { "my:${it.id}" }) { room ->
+                    val selected = room.id == state.activeManagedRoomId
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (selected) colors.elevatedBg else Color.Transparent)
+                            .clickable {
+                                store.selectManagedRoom(room.id)
+                                onCloseMobileDrawer?.invoke()
+                            }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "#",
+                            color = if (selected) colors.textPrimary else colors.textMuted,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = room.name,
+                            color = if (selected) colors.textPrimary else colors.textSecondary,
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+        }
+
+        if (state.lobbyManagedRooms.isNotEmpty()) {
+            item {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = stringResource(Res.string.nav_lobby_managed_rooms),
+                    color = colors.textMuted,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
+            val joinedIds = state.myManagedRooms.map { it.id }.toSet()
+            items(state.lobbyManagedRooms.filterNot { it.id in joinedIds }, key = { "lobby:${it.id}" }) { room ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(colors.elevatedBg.copy(alpha = 0.55f))
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = room.name,
+                            color = colors.textPrimary,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (room.description.isNotBlank()) {
+                            Text(
+                                text = room.description,
+                                color = colors.textMuted,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    if (state.isAuthenticated) {
+                        Text(
+                            text = stringResource(Res.string.managed_room_join),
+                            color = colors.accent,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .clickable {
+                                    store.joinManagedRoom(room.id)
+                                    onCloseMobileDrawer?.invoke()
+                                }
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DirectMessagesSidebarList(
+    state: TwilightUiState,
+    store: TwilightAppStore,
+    onCloseMobileDrawer: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalTwilightColors.current
+    if (!state.isAuthenticated) {
+        Box(modifier = modifier.padding(12.dp)) {
+            AuthRequiredCard(authBusy = state.authBusy, onSignIn = store::signInWithSekaiPass)
+        }
+        return
+    }
+
+    LazyColumn(
+        modifier = modifier,
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedTextField(
+                    value = state.socialSearchQuery,
+                    onValueChange = store::updateSocialSearchQuery,
+                    placeholder = {
+                        Text(
+                            text = stringResource(Res.string.dm_search_people_hint),
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = store::searchPeople) {
+                    Text(stringResource(Res.string.dm_search_action))
+                }
+            }
+        }
+
+        if (state.socialSearchResults.isNotEmpty()) {
+            items(state.socialSearchResults, key = { "search:${it.profile.id}" }) { person ->
+                SocialPersonRow(
+                    person = person,
+                    onAdd = { store.performFriendAction(person.profile.id, "request") },
+                    onAccept = { store.performFriendAction(person.profile.id, "accept", person.requestId) },
+                    onDecline = { store.performFriendAction(person.profile.id, "decline", person.requestId) },
+                    onMessage = {
+                        store.openDmWithPeer(person.profile.id, sourceType = "friend")
+                        onCloseMobileDrawer?.invoke()
+                    },
+                )
+            }
+        }
+
+        if (state.dmConversations.isNotEmpty()) {
+            item {
+                Text(
+                    text = stringResource(Res.string.nav_dm_conversations_section),
+                    color = colors.textMuted,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
+            items(state.dmConversations, key = { "dm:${it.id}" }) { conv ->
+                val selected = conv.id == state.activeDmId
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (selected) colors.elevatedBg else Color.Transparent)
+                        .clickable {
+                            store.selectDmConversation(conv.id)
+                            onCloseMobileDrawer?.invoke()
+                        }
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    UserAvatar(
+                        displayName = conv.peer.displayName.ifBlank { conv.peer.id },
+                        avatarUrl = conv.peer.avatarUrl,
+                        size = 26.dp,
+                        containerColor = colors.elevatedBg,
+                        contentColor = if (selected) colors.textPrimary else colors.textMuted,
+                    )
+                    Text(
+                        text = conv.peer.displayName.ifBlank { conv.peer.id },
+                        color = if (selected) colors.textPrimary else colors.textSecondary,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (conv.unread > 0) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(colors.danger)
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        ) {
+                            Text(
+                                text = conv.unread.toString(),
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (state.friends.isNotEmpty()) {
+            item {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = stringResource(Res.string.nav_friends_section),
+                    color = colors.textMuted,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
+            items(state.friends, key = { "friend:${it.profile.id}" }) { person ->
+                SocialPersonRow(
+                    person = person,
+                    onAdd = { store.performFriendAction(person.profile.id, "request") },
+                    onAccept = { store.performFriendAction(person.profile.id, "accept", person.requestId) },
+                    onDecline = { store.performFriendAction(person.profile.id, "decline", person.requestId) },
+                    onMessage = {
+                        store.openDmWithPeer(person.profile.id, sourceType = "friend")
+                        onCloseMobileDrawer?.invoke()
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SocialPersonRow(
+    person: SocialPerson,
+    onAdd: () -> Unit,
+    onAccept: () -> Unit,
+    onDecline: () -> Unit,
+    onMessage: () -> Unit,
+) {
+    val colors = LocalTwilightColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(6.dp))
+            .background(colors.elevatedBg.copy(alpha = 0.55f))
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        UserAvatar(
+            displayName = person.profile.displayName.ifBlank { person.profile.id },
+            avatarUrl = person.profile.avatarUrl,
+            size = 24.dp,
+            containerColor = colors.sidebarBg,
+            contentColor = colors.textSecondary,
+        )
+        Text(
+            text = person.profile.displayName.ifBlank { person.profile.id },
+            color = colors.textPrimary,
+            style = MaterialTheme.typography.bodySmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        when (person.state) {
+            "friends" -> Text(
+                text = stringResource(Res.string.dm_open_chat),
+                color = colors.accent,
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.clickable(onClick = onMessage).padding(4.dp),
+            )
+            "incoming" -> {
+                Text(
+                    text = stringResource(Res.string.dm_accept),
+                    color = colors.online,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.clickable(onClick = onAccept).padding(4.dp),
+                )
+                Text(
+                    text = stringResource(Res.string.dm_reject),
+                    color = colors.danger,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.clickable(onClick = onDecline).padding(4.dp),
+                )
+            }
+            "outgoing" -> Text(
+                text = "…",
+                color = colors.textMuted,
+                style = MaterialTheme.typography.labelSmall,
+            )
+            else -> Text(
+                text = stringResource(Res.string.dm_add_friend),
+                color = colors.accent,
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.clickable(onClick = onAdd).padding(4.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun AuthRequiredCard(
+    authBusy: Boolean,
+    onSignIn: () -> Unit,
+) {
+    val colors = LocalTwilightColors.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(colors.elevatedBg)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = stringResource(Res.string.auth_requires_sekai_pass),
+            color = colors.textSecondary,
+            style = MaterialTheme.typography.bodySmall,
+        )
+        Button(
+            onClick = onSignIn,
+            enabled = !authBusy,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                if (authBusy) {
+                    stringResource(Res.string.auth_signing_in)
+                } else {
+                    stringResource(Res.string.auth_sign_in_sekai_pass)
+                },
             )
         }
     }
@@ -592,10 +1147,35 @@ private fun ChatWorkspacePane(
     val listState = rememberLazyListState()
     val messagesByTs = remember(state.messages) { state.messages.associateBy { it.createdAtMs } }
 
-    LaunchedEffect(state.messages.size, state.activeRoomId) {
-        if (state.messages.isNotEmpty()) {
+    val channelKey = when (state.workspaceSection) {
+        WorkspaceSection.PUBLIC_ROOMS -> "pub:${state.activeRoomId}"
+        WorkspaceSection.MANAGED_ROOMS -> "mgd:${state.activeManagedRoomId}"
+        WorkspaceSection.DIRECT_MESSAGES -> "dm:${state.activeDmId}"
+    }
+
+    LaunchedEffect(state.messages.lastOrNull()?.messageId, channelKey) {
+        if (state.messages.isNotEmpty() && !state.loadingOlderHistory) {
             listState.animateScrollToItem(state.messages.lastIndex)
         }
+    }
+
+    val headerTitle = when (state.workspaceSection) {
+        WorkspaceSection.PUBLIC_ROOMS -> "# ${state.activeRoom.name}"
+        WorkspaceSection.MANAGED_ROOMS -> state.activeManagedRoom?.let { "# ${it.name}" }
+            ?: stringResource(Res.string.nav_managed_rooms_tab)
+        WorkspaceSection.DIRECT_MESSAGES -> state.activeDmConversation?.let {
+            "@ ${it.peer.displayName.ifBlank { it.peer.id }}"
+        } ?: stringResource(Res.string.nav_dm_tab)
+    }
+    val headerSubtitle = when (state.workspaceSection) {
+        WorkspaceSection.PUBLIC_ROOMS -> state.activeRoom.description
+        WorkspaceSection.MANAGED_ROOMS -> state.activeManagedRoom?.description.orEmpty()
+        WorkspaceSection.DIRECT_MESSAGES -> ""
+    }
+    val hasActiveChannel = when (state.workspaceSection) {
+        WorkspaceSection.PUBLIC_ROOMS -> true
+        WorkspaceSection.MANAGED_ROOMS -> state.activeManagedRoomId != null
+        WorkspaceSection.DIRECT_MESSAGES -> state.activeDmId != null
     }
 
     Column(modifier = modifier.background(colors.chatBg)) {
@@ -620,16 +1200,16 @@ private fun ChatWorkspacePane(
                 )
             }
             Text(
-                text = "# ${state.activeRoom.name}",
+                text = headerTitle,
                 color = colors.textPrimary,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (state.activeRoom.description.isNotBlank() && !isCompact) {
+            if (headerSubtitle.isNotBlank() && !isCompact) {
                 Text(
-                    text = state.activeRoom.description,
+                    text = headerSubtitle,
                     color = colors.textMuted,
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 1,
@@ -640,18 +1220,26 @@ private fun ChatWorkspacePane(
                 Spacer(modifier = Modifier.weight(1f))
             }
 
+            if (state.workspaceSection == WorkspaceSection.MANAGED_ROOMS && state.activeManagedRoomId != null) {
+                TextButton(onClick = { store.leaveManagedRoom(state.activeManagedRoomId) }) {
+                    Text(stringResource(Res.string.managed_room_leave), color = colors.danger)
+                }
+            }
+
             ConnectionStatusBadge(state.connectionState)
 
-            Text(
-                text = "${stringResource(Res.string.nav_members)} (${state.onlineMembers.size})",
-                color = colors.textSecondary,
-                style = MaterialTheme.typography.labelMedium,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(colors.elevatedBg)
-                    .clickable(onClick = onToggleMembers)
-                    .padding(horizontal = 8.dp, vertical = 5.dp),
-            )
+            if (state.workspaceSection != WorkspaceSection.DIRECT_MESSAGES) {
+                Text(
+                    text = "${stringResource(Res.string.nav_members)} (${state.onlineMembers.size})",
+                    color = colors.textSecondary,
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(colors.elevatedBg)
+                        .clickable(onClick = onToggleMembers)
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                )
+            }
         }
         HorizontalDivider(color = colors.divider)
 
@@ -677,8 +1265,53 @@ private fun ChatWorkspacePane(
             }
         }
 
+        // DM pending request action banner
+        val activeDm = state.activeDmConversation
+        if (state.workspaceSection == WorkspaceSection.DIRECT_MESSAGES &&
+            activeDm != null &&
+            activeDm.state == "pending" &&
+            activeDm.initiator != state.activeSlot.accountKey
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(colors.accentMuted)
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = stringResource(Res.string.dm_request_pending_banner),
+                    color = colors.textPrimary,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.weight(1f),
+                )
+                Button(onClick = { store.respondToDmRequest(activeDm.id, accept = true) }) {
+                    Text(stringResource(Res.string.dm_accept))
+                }
+                OutlinedButton(onClick = { store.respondToDmRequest(activeDm.id, accept = false) }) {
+                    Text(stringResource(Res.string.dm_reject))
+                }
+            }
+        }
+
         // Message timeline
-        if (state.messages.isEmpty()) {
+        if (!hasActiveChannel) {
+            Box(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = if (state.workspaceSection == WorkspaceSection.MANAGED_ROOMS) {
+                        stringResource(Res.string.managed_select_hint)
+                    } else {
+                        stringResource(Res.string.dm_select_hint)
+                    },
+                    color = colors.textMuted,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        } else if (state.messages.isEmpty()) {
             Box(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 contentAlignment = Alignment.Center,
@@ -696,108 +1329,163 @@ private fun ChatWorkspacePane(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                if (state.hasMoreHistory) {
+                    item(key = "load-older-history") {
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            TextButton(
+                                onClick = store::loadOlderHistory,
+                                enabled = !state.loadingOlderHistory,
+                            ) {
+                                Text(
+                                    if (state.loadingOlderHistory) {
+                                        stringResource(Res.string.chat_loading_older)
+                                    } else {
+                                        stringResource(Res.string.chat_load_older)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
                 items(state.messages, key = { it.messageId }) { message ->
                     ChatMessageRow(
                         message = message,
                         serverProfile = state.activeServer,
                         lookupReply = { ts -> messagesByTs[ts] },
                         onReply = { store.setReplyTarget(message) },
+                        onImageClick = store::setPreviewImageUrl,
                     )
                 }
             }
         }
 
         // Composer section
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            AnimatedVisibility(visible = state.showStickerPicker) {
-                StickerPickerPanel(
-                    stickers = state.stickers,
-                    loading = state.stickersLoading,
-                    onSelect = store::insertStickerIntoDraft,
-                )
-            }
-
-            state.replyTarget?.let { target ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(colors.sidebarBg)
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = "${stringResource(Res.string.chat_replying_to, target.senderName)}: ${target.content.take(40)}",
-                        color = colors.textSecondary,
-                        style = MaterialTheme.typography.labelSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        text = "✕",
-                        color = colors.textMuted,
-                        modifier = Modifier
-                            .clickable { store.setReplyTarget(null) }
-                            .padding(horizontal = 6.dp),
-                    )
-                }
-            }
-
-            val replyPrefixLen = state.replyTarget?.let { "<\$SEKAI:Reply::${it.createdAtMs}> ".length } ?: 0
-            val totalUtf16 = ChatRoomProtocol.utf16Length(state.draftText) + replyPrefixLen
-            val overLimit = totalUtf16 > MAX_CHAT_MESSAGE_UTF16
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+        if (hasActiveChannel) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                TextButton(onClick = store::toggleStickerPicker) {
-                    Text(stringResource(Res.string.chat_stickers))
+                AnimatedVisibility(visible = state.showStickerPicker) {
+                    StickerPickerPanel(
+                        stickers = state.stickers,
+                        loading = state.stickersLoading,
+                        onSelect = store::insertStickerIntoDraft,
+                    )
                 }
-                OutlinedTextField(
-                    value = state.draftText,
-                    onValueChange = store::updateDraft,
-                    placeholder = {
-                        Text(stringResource(Res.string.chat_input_placeholder, state.activeRoom.name))
-                    },
-                    isError = overLimit,
-                    supportingText = {
+
+                state.replyTarget?.let { target ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(colors.sidebarBg)
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
                         Text(
-                            text = "$totalUtf16 / $MAX_CHAT_MESSAGE_UTF16",
-                            color = if (overLimit) colors.danger else colors.textMuted,
+                            text = "${stringResource(Res.string.chat_replying_to, target.senderName)}: ${target.content.take(40)}",
+                            color = colors.textSecondary,
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
                         )
-                    },
-                    maxLines = 4,
-                    modifier = Modifier
-                        .weight(1f)
-                        .onPreviewKeyEvent { keyEvent ->
-                            if (keyEvent.type == KeyEventType.KeyDown &&
-                                (keyEvent.key == Key.Enter || keyEvent.key == Key.NumPadEnter) &&
-                                !keyEvent.isShiftPressed
-                            ) {
-                                if (!overLimit && state.draftText.isNotBlank()) {
-                                    store.sendCurrentDraft()
-                                }
-                                true
-                            } else {
-                                false
-                            }
-                        },
-                )
-                Button(
-                    onClick = store::sendCurrentDraft,
-                    enabled = state.draftText.isNotBlank() && !overLimit &&
-                        state.connectionState == RoomConnectionState.CONNECTED,
+                        Text(
+                            text = "✕",
+                            color = colors.textMuted,
+                            modifier = Modifier
+                                .clickable { store.setReplyTarget(null) }
+                                .padding(horizontal = 6.dp),
+                        )
+                    }
+                }
+
+                val replyPrefixLen = if (state.workspaceSection == WorkspaceSection.PUBLIC_ROOMS) {
+                    state.replyTarget?.let { "<\$SEKAI:Reply::${it.createdAtMs}> ".length } ?: 0
+                } else {
+                    0
+                }
+                val totalUtf16 = ChatRoomProtocol.utf16Length(state.draftText) + replyPrefixLen
+                val overLimit = totalUtf16 > MAX_CHAT_MESSAGE_UTF16
+                val inputTargetName = when (state.workspaceSection) {
+                    WorkspaceSection.PUBLIC_ROOMS -> state.activeRoom.name
+                    WorkspaceSection.MANAGED_ROOMS -> state.activeManagedRoom?.name.orEmpty()
+                    WorkspaceSection.DIRECT_MESSAGES -> state.activeDmConversation?.peer?.displayName.orEmpty()
+                }
+                val canSend = state.draftText.isNotBlank() && !overLimit &&
+                    (state.workspaceSection == WorkspaceSection.DIRECT_MESSAGES ||
+                        state.connectionState == RoomConnectionState.CONNECTED)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Text(stringResource(Res.string.chat_send))
+                    TextButton(
+                        onClick = store::pickAndUploadFile,
+                        enabled = state.uploadProgress == null,
+                    ) {
+                        val pct = state.uploadProgress?.let { (it * 100).toInt().coerceIn(0, 100) }
+                        Text(
+                            if (pct != null) {
+                                stringResource(Res.string.chat_uploading, pct)
+                            } else {
+                                stringResource(Res.string.chat_upload)
+                            },
+                        )
+                    }
+                    TextButton(onClick = store::toggleStickerPicker) {
+                        Text(stringResource(Res.string.chat_stickers))
+                    }
+                    OutlinedTextField(
+                        value = state.draftText,
+                        onValueChange = store::updateDraft,
+                        placeholder = {
+                            Text(stringResource(Res.string.chat_input_placeholder, inputTargetName))
+                        },
+                        isError = overLimit,
+                        supportingText = {
+                            Text(
+                                text = "$totalUtf16 / $MAX_CHAT_MESSAGE_UTF16",
+                                color = if (overLimit) colors.danger else colors.textMuted,
+                            )
+                        },
+                        maxLines = 4,
+                        modifier = Modifier
+                            .weight(1f)
+                            .onPreviewKeyEvent { keyEvent ->
+                                if (keyEvent.type == KeyEventType.KeyDown &&
+                                    keyEvent.key == Key.V &&
+                                    (keyEvent.isCtrlPressed || keyEvent.isMetaPressed) &&
+                                    store.hasClipboardMedia()
+                                ) {
+                                    store.pasteClipboardMedia()
+                                    true
+                                } else if (keyEvent.type == KeyEventType.KeyDown &&
+                                    (keyEvent.key == Key.Enter || keyEvent.key == Key.NumPadEnter) &&
+                                    !keyEvent.isShiftPressed
+                                ) {
+                                    if (canSend) {
+                                        store.sendCurrentDraft()
+                                    }
+                                    true
+                                } else {
+                                    false
+                                }
+                            },
+                    )
+                    Button(
+                        onClick = store::sendCurrentDraft,
+                        enabled = canSend,
+                    ) {
+                        Text(stringResource(Res.string.chat_send))
+                    }
                 }
             }
         }
@@ -810,6 +1498,7 @@ private fun ChatMessageRow(
     serverProfile: ServerProfile,
     lookupReply: (Long) -> CachedMessageModel?,
     onReply: () -> Unit,
+    onImageClick: (String) -> Unit,
 ) {
     val colors = LocalTwilightColors.current
     val timeLabel = remember(message.createdAtMs) { formatMessageTimestamp(message.createdAtMs) }
@@ -819,20 +1508,13 @@ private fun ChatMessageRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        Box(
-            modifier = Modifier
-                .size(38.dp)
-                .clip(CircleShape)
-                .background(colors.elevatedBg),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = message.senderName.trim().take(1).uppercase().ifEmpty { "?" },
-                color = colors.accent,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-            )
-        }
+        UserAvatar(
+            displayName = message.senderName,
+            avatarUrl = message.senderAvatarUrl,
+            size = 38.dp,
+            containerColor = colors.elevatedBg,
+            contentColor = colors.accent,
+        )
 
         Column(
             modifier = Modifier.weight(1f),
@@ -882,6 +1564,7 @@ private fun ChatMessageRow(
                 rawContent = message.content,
                 serverProfile = serverProfile,
                 lookupReplyMessage = lookupReply,
+                onImageClick = onImageClick,
             )
         }
     }
@@ -939,20 +1622,14 @@ private fun MemberRosterRow(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Box(modifier = Modifier.size(32.dp)) {
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .background(if (isOnline) colors.elevatedBg else colors.elevatedBg.copy(alpha = 0.55f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = member.displayName.take(1).uppercase().ifEmpty { "?" },
-                    color = if (isOnline) colors.textPrimary else colors.textMuted,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
+            UserAvatar(
+                displayName = member.displayName,
+                avatarUrl = member.avatarUrl,
+                size = 32.dp,
+                containerColor = if (isOnline) colors.elevatedBg else colors.elevatedBg.copy(alpha = 0.55f),
+                contentColor = if (isOnline) colors.textPrimary else colors.textMuted,
+                contentAlpha = if (isOnline) 1f else 0.55f,
+            )
             Box(
                 modifier = Modifier
                     .size(10.dp)

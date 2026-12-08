@@ -23,7 +23,58 @@ object EncodingUtils {
         this['_'.code] = 63
     }
 
+    private val BASE64_URL_ENCODE =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_".toCharArray()
+
     private val HEX_CHARS = "0123456789ABCDEF".toCharArray()
+
+    fun encodeBase64UrlNoPadding(bytes: ByteArray): String {
+        if (bytes.isEmpty()) return ""
+        val sb = StringBuilder(((bytes.size + 2) / 3) * 4)
+        var i = 0
+        while (i < bytes.size) {
+            val b0 = bytes[i].toInt() and 0xff
+            val b1 = if (i + 1 < bytes.size) bytes[i + 1].toInt() and 0xff else 0
+            val b2 = if (i + 2 < bytes.size) bytes[i + 2].toInt() and 0xff else 0
+            val rem = bytes.size - i
+
+            sb.append(BASE64_URL_ENCODE[b0 ushr 2])
+            sb.append(BASE64_URL_ENCODE[((b0 and 0x03) shl 4) or (b1 ushr 4)])
+            if (rem > 1) {
+                sb.append(BASE64_URL_ENCODE[((b1 and 0x0f) shl 2) or (b2 ushr 6)])
+            }
+            if (rem > 2) {
+                sb.append(BASE64_URL_ENCODE[b2 and 0x3f])
+            }
+            i += 3
+        }
+        return sb.toString()
+    }
+
+    fun parseQueryParams(uri: String): Map<String, String> {
+        val queryStart = uri.indexOf('?')
+        if (queryStart < 0) return emptyMap()
+        val fragmentStart = uri.indexOf('#', startIndex = queryStart + 1)
+        val rawQuery = if (fragmentStart >= 0) {
+            uri.substring(queryStart + 1, fragmentStart)
+        } else {
+            uri.substring(queryStart + 1)
+        }
+        if (rawQuery.isEmpty()) return emptyMap()
+        val result = LinkedHashMap<String, String>()
+        for (pair in rawQuery.split('&')) {
+            if (pair.isEmpty()) continue
+            val eq = pair.indexOf('=')
+            if (eq < 0) {
+                result[percentDecode(pair)] = ""
+            } else {
+                val key = percentDecode(pair.substring(0, eq))
+                val value = percentDecode(pair.substring(eq + 1))
+                result[key] = value
+            }
+        }
+        return result
+    }
 
     fun decodeBase64ToString(encoded: String): String? {
         val bytes = decodeBase64(encoded) ?: return null

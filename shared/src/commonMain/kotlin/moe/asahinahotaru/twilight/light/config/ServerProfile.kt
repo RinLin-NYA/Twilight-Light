@@ -40,6 +40,7 @@ data class ServerProfile(
 
 object OfficialServerPresets {
     const val OFFICIAL_ID = "official-nightcord"
+    const val OFFICIAL_OAUTH_CLIENT_ID = "app_LEwuTy3zbopjB7usmd6fQCT0"
     const val MOBILE_REDIRECT_URI = "moe.asahinahotaru.twilight.light:/auth/callback"
     val DESKTOP_LOOPBACK_PORTS = listOf(42500, 42501, 42502)
 
@@ -49,7 +50,7 @@ object OfficialServerPresets {
         chatBaseUrl = "https://chat.nightcord.de5.net",
         origin = "https://nightcord.de5.net",
         authIssuer = "https://id.nightcord.de5.net",
-        oauthClientId = null,
+        oauthClientId = OFFICIAL_OAUTH_CLIENT_ID,
         storageBaseUrl = "https://storage.nightcord.de5.net",
         mediaBaseUrl = "https://r2.nightcord.de5.net",
         nakoBaseUrl = "https://nako.nightcord.de5.net",
