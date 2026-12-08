@@ -29,12 +29,19 @@ import moe.asahinahotaru.twilight.light.auth.oauth.OAuthException
 import moe.asahinahotaru.twilight.light.auth.oauth.SekaiPassOAuthService
 import moe.asahinahotaru.twilight.light.config.OfficialServerPresets
 import moe.asahinahotaru.twilight.light.config.ServerProfile
+import moe.asahinahotaru.twilight.light.core.media.PlatformSoundEffects
+import moe.asahinahotaru.twilight.light.core.media.SoundCue
 import moe.asahinahotaru.twilight.light.core.network.HttpClientFactory
 import moe.asahinahotaru.twilight.light.core.platform.PickedFile
 import moe.asahinahotaru.twilight.light.core.platform.PlatformClipboardMedia
 import moe.asahinahotaru.twilight.light.core.platform.PlatformFilePicker
 import moe.asahinahotaru.twilight.light.core.platform.PlatformInfo
 import moe.asahinahotaru.twilight.light.core.voice.VoiceMediaEngine
+import moe.asahinahotaru.twilight.light.protocol.alerts.AlertKind
+import moe.asahinahotaru.twilight.light.protocol.alerts.AlertLevel
+import moe.asahinahotaru.twilight.light.protocol.alerts.AlertPreferences
+import moe.asahinahotaru.twilight.light.protocol.alerts.InboxAlertItem
+import moe.asahinahotaru.twilight.light.protocol.alerts.MessageAlertClassifier
 import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatRoomProtocol
 import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatRoomServerEvent
 import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatRoomSocketClient
@@ -99,6 +106,7 @@ enum class SettingsTab {
     LANGUAGE_SCALE,
     ACCOUNT_SERVER,
     VOICE_AUDIO,
+    NOTIFICATIONS,
 }
 
 data class NakoStreamingState(
@@ -165,6 +173,10 @@ data class TwilightUiState(
     val emojiCatalog: EmojiCatalogIndex = EmojiCatalogIndex.FALLBACK,
     val showMessageSearchDialog: Boolean = false,
     val jumpToMessageId: String? = null,
+    val alertPreferences: AlertPreferences = AlertPreferences(),
+    val inboxAlerts: List<InboxAlertItem> = emptyList(),
+    val activeAlertToast: InboxAlertItem? = null,
+    val showInboxDialog: Boolean = false,
     val draftText: String = "",
     val replyTarget: CachedMessageModel? = null,
     val uploadProgress: Float? = null,
@@ -256,7 +268,25 @@ class TwilightAppStore(
 
     init {
         rootScope.launch {
+            var prevJoined = false
+            var prevMemberCount = 0
             voiceController.state.collect { voiceState ->
+                val prefs = _state.value.alertPreferences
+                val now = Clock.System.now().toEpochMilliseconds()
+                if (prefs.soundEnabled && prefs.voiceSoundsEnabled && !prefs.isDndActive(now)) {
+                    when {
+                        !prevJoined && voiceState.joined -> PlatformSoundEffects.play(SoundCue.VOICE_JOIN, prefs.soundVolume)
+                        prevJoined && !voiceState.joined -> PlatformSoundEffects.play(SoundCue.VOICE_LEAVE, prefs.soundVolume)
+                        prevJoined && voiceState.joined && voiceState.members.size > prevMemberCount -> {
+                            PlatformSoundEffects.play(SoundCue.VOICE_JOIN, prefs.soundVolume * 0.7f)
+                        }
+                        prevJoined && voiceState.joined && voiceState.members.size < prevMemberCount -> {
+                            PlatformSoundEffects.play(SoundCue.VOICE_LEAVE, prefs.soundVolume * 0.7f)
+                        }
+                    }
+                }
+                prevJoined = voiceState.joined
+                prevMemberCount = voiceState.members.size
                 _state.update { it.copy(voice = voiceState) }
             }
         }
@@ -286,6 +316,7 @@ class TwilightAppStore(
         val messageDensity = metaRepository.getMessageDensity()
         val appLanguage = metaRepository.getAppLanguage()
         val uiScale = metaRepository.getUiScaleOverride()
+        val alertPrefs = metaRepository.getAlertPreferences()
 
         _state.update {
             it.copy(
@@ -295,6 +326,7 @@ class TwilightAppStore(
                 messageDensity = messageDensity,
                 appLanguage = appLanguage,
                 uiScaleOverride = uiScale,
+                alertPreferences = alertPrefs,
             )
         }
         val savedAccountKey = metaRepository.getActiveAccountKey(activeServer.id)
@@ -1694,6 +1726,161 @@ class TwilightAppStore(
         _state.update { it.copy(jumpToMessageId = null) }
     }
 
+    fun createRandomPrivateRoom() {
+        val current = _state.value
+        val scope = accountScope ?: return
+        val client = activeHttpClient ?: return
+        scope.launch {
+            try {
+                val roomId = officialRoomsClient.createPrivateRoom(current.activeServer, client)
+                _state.update { it.copy(showJoinRoomDialog = false) }
+                selectRoom(roomId)
+            } catch (e: Exception) {
+                _state.update { it.copy(statusBanner = e.message ?: "Failed to create private room") }
+            }
+        }
+    }
+
+    fun updateAlertPreferences(transform: (AlertPreferences) -> AlertPreferences) {
+        val next = transform(_state.value.alertPreferences)
+        metaRepository.setAlertPreferences(next)
+        _state.update { it.copy(alertPreferences = next) }
+    }
+
+    fun setRoomAlertLevel(channelKey: String, level: AlertLevel?) {
+        updateAlertPreferences { prefs ->
+            val updated = prefs.roomOverrides.toMutableMap()
+            if (level == null) updated.remove(channelKey) else updated[channelKey] = level
+            prefs.copy(roomOverrides = updated)
+        }
+    }
+
+    fun setDndDuration(durationMs: Long) {
+        val until = if (durationMs <= 0L) 0L else Clock.System.now().toEpochMilliseconds() + durationMs
+        updateAlertPreferences { it.copy(dndUntilMs = until) }
+    }
+
+    fun testAlertSound() {
+        val prefs = _state.value.alertPreferences
+        PlatformSoundEffects.play(SoundCue.MENTION, prefs.soundVolume, bypassThrottle = true)
+    }
+
+    fun setShowInboxDialog(show: Boolean) {
+        _state.update { it.copy(showInboxDialog = show) }
+    }
+
+    fun markAllInboxRead() {
+        _state.update { state ->
+            state.copy(inboxAlerts = state.inboxAlerts.map { it.copy(unread = false) })
+        }
+    }
+
+    fun clearInboxAlerts() {
+        _state.update { it.copy(inboxAlerts = emptyList(), activeAlertToast = null) }
+    }
+
+    fun dismissAlertToast() {
+        _state.update { it.copy(activeAlertToast = null) }
+    }
+
+    fun openInboxAlert(item: InboxAlertItem) {
+        _state.update { state ->
+            state.copy(
+                activeAlertToast = null,
+                inboxAlerts = state.inboxAlerts.map {
+                    if (it.id == item.id) it.copy(unread = false) else it
+                },
+            )
+        }
+        when (item.channelKind) {
+            AccountCacheRepository.CHANNEL_ROOM -> {
+                if (_state.value.workspaceSection != WorkspaceSection.PUBLIC_ROOMS || _state.value.activeRoomId != item.channelId) {
+                    selectRoom(item.channelId)
+                }
+            }
+            AccountCacheRepository.CHANNEL_MANAGED_ROOM -> {
+                if (_state.value.workspaceSection != WorkspaceSection.MANAGED_ROOMS || _state.value.activeManagedRoomId != item.channelId) {
+                    selectWorkspaceSection(WorkspaceSection.MANAGED_ROOMS)
+                    selectManagedRoom(item.channelId)
+                }
+            }
+            AccountCacheRepository.CHANNEL_DM -> {
+                if (_state.value.workspaceSection != WorkspaceSection.DIRECT_MESSAGES || _state.value.activeDmId != item.channelId) {
+                    selectWorkspaceSection(WorkspaceSection.DIRECT_MESSAGES)
+                    selectDmConversation(item.channelId)
+                }
+            }
+        }
+        if (item.messageId.isNotBlank()) {
+            requestJumpToMessage(item.messageId)
+        }
+    }
+
+    private fun processIncomingMessageAlert(
+        message: CachedMessageModel,
+        channelKey: String,
+        channelLabel: String,
+        isDirectMessage: Boolean,
+        repeated: Boolean = false,
+    ) {
+        val current = _state.value
+        val currentUserId = if (current.isAuthenticated) current.activeSlot.accountKey else current.currentUser?.id
+        val byTs = current.messages.associateBy { it.createdAtMs }
+        val bySeq = buildMap<Long, CachedMessageModel> {
+            for (m in current.messages) {
+                val seq = m.messageId.substringAfterLast('_').toLongOrNull()
+                if (seq != null && seq > 0L) put(seq, m)
+            }
+        }
+        val replyIsSelf = MessageAlertClassifier.isReplyingToSelf(
+            content = message.content,
+            messagesByTs = byTs,
+            messagesBySeq = bySeq,
+            currentUserId = currentUserId,
+            currentDisplayName = current.activeDisplayName,
+        )
+        val kind = MessageAlertClassifier.classify(
+            content = message.content,
+            senderId = message.senderId,
+            senderName = message.senderName,
+            currentUserId = currentUserId,
+            currentDisplayName = current.activeDisplayName,
+            isDirectMessage = isDirectMessage,
+            repeated = repeated,
+            replyTargetIsSelf = replyIsSelf,
+        ) ?: return
+
+        val now = Clock.System.now().toEpochMilliseconds()
+        val prefs = current.alertPreferences
+        if (!prefs.shouldAlert(kind, channelKey, now)) return
+
+        if (prefs.soundEnabled) {
+            val cue = if (kind == AlertKind.MESSAGE) SoundCue.MESSAGE else SoundCue.MENTION
+            PlatformSoundEffects.play(cue, prefs.soundVolume)
+        }
+
+        if (kind != AlertKind.MESSAGE) {
+            val alert = InboxAlertItem(
+                id = "${message.messageId}:$now",
+                kind = kind,
+                channelKind = message.channelKind,
+                channelId = message.channelId,
+                channelLabel = channelLabel,
+                messageId = message.messageId,
+                senderName = message.senderName,
+                preview = MessageAlertClassifier.plainPreview(message.content),
+                timestampMs = message.createdAtMs,
+                unread = true,
+            )
+            _state.update { state ->
+                state.copy(
+                    inboxAlerts = (listOf(alert) + state.inboxAlerts).take(60),
+                    activeAlertToast = alert,
+                )
+            }
+        }
+    }
+
     fun insertMentionIntoDraft(candidate: MentionCandidate) {
         val token = MentionProtocol.formatCandidate(candidate)
         _state.update { current ->
@@ -2632,6 +2819,13 @@ class TwilightAppStore(
                     }
                     current.copy(messages = (cleaned + confirmed).sortedBy { it.createdAtMs })
                 }
+                processIncomingMessageAlert(
+                    message = confirmed,
+                    channelKey = "pub:$roomId",
+                    channelLabel = "#${_state.value.activeRoom.name}",
+                    isDirectMessage = false,
+                    repeated = event.repeated,
+                )
             }
             is ChatRoomServerEvent.ServerError -> {
                 val hint = if (event.retryAfterSeconds != null) {
@@ -2714,6 +2908,12 @@ class TwilightAppStore(
                     }
                     current.copy(messages = (cleaned + msg).sortedBy { it.createdAtMs })
                 }
+                processIncomingMessageAlert(
+                    message = msg,
+                    channelKey = "mgd:$roomId",
+                    channelLabel = "#${_state.value.activeManagedRoom?.name ?: roomId}",
+                    isDirectMessage = false,
+                )
             }
             is ManagedRoomEvent.HistoryLoaded -> {
                 val converted = event.messages.map { it.toCachedMessage(roomId) }
@@ -2758,9 +2958,32 @@ class TwilightAppStore(
             is UserInboxEvent.ConversationChanged -> {
                 cacheDmConversation(slot, event.conversation, event.revision)
                 upsertDmInState(event.conversation)
-                if (_state.value.workspaceSection == WorkspaceSection.DIRECT_MESSAGES &&
+                val viewingThisDm = _state.value.workspaceSection == WorkspaceSection.DIRECT_MESSAGES &&
                     _state.value.activeDmId == event.id
+                if (!event.silent && !viewingThisDm && event.conversation.unread > 0 &&
+                    event.conversation.lastSenderId != slot.accountKey && !event.conversation.hidden
                 ) {
+                    val peerName = event.conversation.peer.displayName.ifBlank { event.conversation.peer.id }
+                    val synthetic = CachedMessageModel(
+                        messageId = AccountCacheRepository.dmMessageId(event.id, event.conversation.lastSeq),
+                        channelKind = AccountCacheRepository.CHANNEL_DM,
+                        channelId = event.id,
+                        clientMessageId = null,
+                        senderId = event.conversation.peer.id,
+                        senderName = peerName,
+                        senderAvatarUrl = event.conversation.peer.avatarUrl,
+                        content = "New direct message (${event.conversation.unread})",
+                        createdAtMs = event.conversation.updatedAt.takeIf { it > 0L }
+                            ?: Clock.System.now().toEpochMilliseconds(),
+                    )
+                    processIncomingMessageAlert(
+                        message = synthetic,
+                        channelKey = "dm:${event.id}",
+                        channelLabel = "@$peerName",
+                        isDirectMessage = true,
+                    )
+                }
+                if (viewingThisDm) {
                     accountScope?.launch {
                         try {
                             val token = obtainAccessToken(server, slot, client, false)

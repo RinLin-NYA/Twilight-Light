@@ -85,6 +85,7 @@ import twilight_light.shared.generated.resources.managed_room_name_label
 import twilight_light.shared.generated.resources.managed_visibility_desc
 import twilight_light.shared.generated.resources.managed_visibility_title
 import twilight_light.shared.generated.resources.nav_settings
+import twilight_light.shared.generated.resources.room_create_private_action
 import twilight_light.shared.generated.resources.room_dialog_title
 import twilight_light.shared.generated.resources.room_id_label
 import twilight_light.shared.generated.resources.server_auth_issuer_label
@@ -227,6 +228,7 @@ fun AddServerDialog(
 fun JoinRoomDialog(
     onDismiss: () -> Unit,
     onJoin: (String) -> Unit,
+    onCreatePrivateRoom: (() -> Unit)? = null,
 ) {
     var roomId by remember { mutableStateOf("") }
     val valid = remember(roomId) {
@@ -238,13 +240,23 @@ fun JoinRoomDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(Res.string.room_dialog_title)) },
         text = {
-            OutlinedTextField(
-                value = roomId,
-                onValueChange = { roomId = it },
-                label = { Text(stringResource(Res.string.room_id_label)) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = roomId,
+                    onValueChange = { roomId = it },
+                    label = { Text(stringResource(Res.string.room_id_label)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (onCreatePrivateRoom != null) {
+                    OutlinedButton(
+                        onClick = onCreatePrivateRoom,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(Res.string.room_create_private_action))
+                    }
+                }
+            }
         },
         confirmButton = {
             Button(

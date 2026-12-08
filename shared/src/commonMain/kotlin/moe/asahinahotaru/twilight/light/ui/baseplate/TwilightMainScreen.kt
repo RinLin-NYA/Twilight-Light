@@ -51,7 +51,9 @@ import moe.asahinahotaru.twilight.light.domain.state.WorkspaceSection
 import moe.asahinahotaru.twilight.light.ui.components.AccountSwitcherDialog
 import moe.asahinahotaru.twilight.light.ui.components.AddServerDialog
 import moe.asahinahotaru.twilight.light.ui.components.CreateManagedRoomDialog
+import moe.asahinahotaru.twilight.light.ui.components.FloatingAlertToast
 import moe.asahinahotaru.twilight.light.ui.components.FullscreenImagePreviewDialog
+import moe.asahinahotaru.twilight.light.ui.components.InboxDialog
 import moe.asahinahotaru.twilight.light.ui.components.JoinByInviteDialog
 import moe.asahinahotaru.twilight.light.ui.components.JoinRoomDialog
 import moe.asahinahotaru.twilight.light.ui.components.ManagedRoomSettingsDialog
@@ -256,6 +258,7 @@ fun TwilightMainScreen(
                         JoinRoomDialog(
                             onDismiss = { store.setShowJoinRoomDialog(false) },
                             onJoin = { roomId -> store.selectRoom(roomId) },
+                            onCreatePrivateRoom = store::createRandomPrivateRoom,
                         )
                     }
                     if (state.showCreateManagedRoomDialog) {
@@ -321,6 +324,27 @@ fun TwilightMainScreen(
                             messages = state.messages,
                             onJumpToMessage = store::requestJumpToMessage,
                             onDismiss = { store.setShowMessageSearchDialog(false) },
+                        )
+                    }
+                    if (state.showInboxDialog) {
+                        InboxDialog(
+                            items = state.inboxAlerts,
+                            onSelectAlert = store::openInboxAlert,
+                            onMarkAllRead = store::markAllInboxRead,
+                            onClearAll = store::clearInboxAlerts,
+                            onDismiss = { store.setShowInboxDialog(false) },
+                        )
+                    }
+
+                    // Non-blocking floating in-app alert toast (top-right)
+                    state.activeAlertToast?.let { toast ->
+                        FloatingAlertToast(
+                            alert = toast,
+                            onOpen = { store.openInboxAlert(toast) },
+                            onDismiss = store::dismissAlertToast,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 56.dp, end = 16.dp),
                         )
                     }
                 }

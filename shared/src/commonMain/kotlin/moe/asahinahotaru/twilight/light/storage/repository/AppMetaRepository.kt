@@ -15,6 +15,7 @@ import moe.asahinahotaru.twilight.light.auth.model.AccountType
 import moe.asahinahotaru.twilight.light.config.OfficialServerPresets
 import moe.asahinahotaru.twilight.light.config.ServerProfile
 import moe.asahinahotaru.twilight.light.core.network.TwilightJson
+import moe.asahinahotaru.twilight.light.protocol.alerts.AlertPreferences
 import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatRoomProtocol
 import moe.asahinahotaru.twilight.light.storage.DatabaseManager
 import moe.asahinahotaru.twilight.light.storage.meta.Server_profile
@@ -189,6 +190,17 @@ class AppMetaRepository(
         setSetting(KEY_DESKTOP_WINDOW_BOUNDS, TwilightJson.encodeToString(sanitized))
     }
 
+    fun getAlertPreferences(): AlertPreferences {
+        val raw = getSetting(KEY_ALERT_PREFERENCES) ?: return AlertPreferences()
+        return runCatching {
+            TwilightJson.decodeFromString(AlertPreferences.serializer(), raw)
+        }.getOrDefault(AlertPreferences())
+    }
+
+    fun setAlertPreferences(prefs: AlertPreferences) {
+        setSetting(KEY_ALERT_PREFERENCES, TwilightJson.encodeToString(AlertPreferences.serializer(), prefs))
+    }
+
     fun getGuestNickname(serverId: String): String {
         val existing = getSetting("$KEY_GUEST_NICKNAME_PREFIX$serverId")
             ?: getSetting(KEY_GUEST_NICKNAME_GLOBAL)
@@ -240,6 +252,7 @@ class AppMetaRepository(
         private const val KEY_APP_LANGUAGE = "app_language"
         private const val KEY_UI_SCALE_OVERRIDE = "ui_scale_override"
         private const val KEY_DESKTOP_WINDOW_BOUNDS = "desktop_window_bounds"
+        private const val KEY_ALERT_PREFERENCES = "alert_preferences"
         private const val KEY_GUEST_NICKNAME_GLOBAL = "guest_nickname"
         private const val KEY_GUEST_NICKNAME_PREFIX = "guest_nickname:"
         private const val LEGACY_DEFAULT_GUEST_NICKNAME = "TwilightGuest"

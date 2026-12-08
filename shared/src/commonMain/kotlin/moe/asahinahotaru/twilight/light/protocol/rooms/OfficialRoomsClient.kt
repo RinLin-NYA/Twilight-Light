@@ -12,6 +12,8 @@ package moe.asahinahotaru.twilight.light.protocol.rooms
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.request.get
+import io.ktor.client.request.post
+import io.ktor.client.statement.bodyAsText
 import io.ktor.http.isSuccess
 import kotlinx.serialization.Serializable
 import moe.asahinahotaru.twilight.light.config.ServerProfile
@@ -51,7 +53,24 @@ class OfficialRoomsClient {
         return RoomsConfigResponse(official = DEFAULT_OFFICIAL_ROOMS)
     }
 
+    /**
+     * Creates a new ephemeral 64-hex private public-room ID via POST /api/room.
+     */
+    suspend fun createPrivateRoom(
+        serverProfile: ServerProfile,
+        httpClient: HttpClient,
+    ): String {
+        val url = "${serverProfile.chatBaseUrl.trimEnd('/')}/api/room"
+        val response = httpClient.post(url)
+        val text = response.bodyAsText().trim()
+        if (!response.status.isSuccess() || !PRIVATE_ROOM_HEX_REGEX.matches(text)) {
+            throw IllegalStateException("Failed to create private room (HTTP ${response.status.value})")
+        }
+        return text
+    }
+
     companion object {
+        private val PRIVATE_ROOM_HEX_REGEX = Regex("^[0-9a-fA-F]{64}$")
         val DEFAULT_OFFICIAL_ROOMS = listOf(
             OfficialRoomInfo(
                 id = "nightcord-default",

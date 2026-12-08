@@ -68,6 +68,8 @@ import moe.asahinahotaru.twilight.light.core.platform.PlatformInfo
 import moe.asahinahotaru.twilight.light.domain.state.SettingsTab
 import moe.asahinahotaru.twilight.light.domain.state.TwilightAppStore
 import moe.asahinahotaru.twilight.light.domain.state.TwilightUiState
+import moe.asahinahotaru.twilight.light.domain.state.WorkspaceSection
+import moe.asahinahotaru.twilight.light.protocol.alerts.AlertLevel
 import moe.asahinahotaru.twilight.light.storage.repository.AppLanguage
 import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
 import moe.asahinahotaru.twilight.light.ui.kit.handCursor
@@ -97,7 +99,23 @@ import twilight_light.shared.generated.resources.settings_save_oauth
 import twilight_light.shared.generated.resources.settings_tab_account_server
 import twilight_light.shared.generated.resources.settings_tab_appearance
 import twilight_light.shared.generated.resources.settings_tab_language_scale
+import twilight_light.shared.generated.resources.settings_tab_notifications
 import twilight_light.shared.generated.resources.settings_tab_voice_audio
+import twilight_light.shared.generated.resources.alert_default_level_section
+import twilight_light.shared.generated.resources.alert_dnd_1h
+import twilight_light.shared.generated.resources.alert_dnd_8h
+import twilight_light.shared.generated.resources.alert_dnd_active
+import twilight_light.shared.generated.resources.alert_dnd_off
+import twilight_light.shared.generated.resources.alert_dnd_section
+import twilight_light.shared.generated.resources.alert_level_all
+import twilight_light.shared.generated.resources.alert_level_default
+import twilight_light.shared.generated.resources.alert_level_mentions
+import twilight_light.shared.generated.resources.alert_level_muted
+import twilight_light.shared.generated.resources.alert_room_override_section
+import twilight_light.shared.generated.resources.alert_sound_enabled
+import twilight_light.shared.generated.resources.alert_sound_volume
+import twilight_light.shared.generated.resources.alert_test_sound
+import twilight_light.shared.generated.resources.alert_voice_cues_enabled
 import twilight_light.shared.generated.resources.settings_ui_scale_section
 import twilight_light.shared.generated.resources.settings_voice_no_devices
 import twilight_light.shared.generated.resources.theme_ash
@@ -186,6 +204,12 @@ fun SettingsScreen(
                                 label = stringResource(Res.string.settings_tab_voice_audio),
                                 selected = state.settingsTab == SettingsTab.VOICE_AUDIO,
                                 onClick = { store.selectSettingsTab(SettingsTab.VOICE_AUDIO) },
+                            )
+                            SettingsNavEntry(
+                                icon = TwilightIcons.Notifications,
+                                label = stringResource(Res.string.settings_tab_notifications),
+                                selected = state.settingsTab == SettingsTab.NOTIFICATIONS,
+                                onClick = { store.selectSettingsTab(SettingsTab.NOTIFICATIONS) },
                             )
 
                             Spacer(modifier = Modifier.weight(1f))
@@ -295,6 +319,7 @@ fun SettingsScreen(
                                 SettingsTab.LANGUAGE_SCALE -> stringResource(Res.string.settings_tab_language_scale)
                                 SettingsTab.ACCOUNT_SERVER -> stringResource(Res.string.settings_tab_account_server)
                                 SettingsTab.VOICE_AUDIO -> stringResource(Res.string.settings_tab_voice_audio)
+                                SettingsTab.NOTIFICATIONS -> stringResource(Res.string.settings_tab_notifications)
                             }
                             FilterChip(
                                 selected = state.settingsTab == tab,
@@ -879,6 +904,153 @@ private fun SettingsTabContent(
                                 )
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        SettingsTab.NOTIFICATIONS -> {
+            val prefs = state.alertPreferences
+            val now = kotlin.time.Clock.System.now().toEpochMilliseconds()
+            val dndActive = prefs.isDndActive(now)
+            val currentChannelKey = when (state.workspaceSection) {
+                WorkspaceSection.PUBLIC_ROOMS -> "pub:${state.activeRoomId}"
+                WorkspaceSection.MANAGED_ROOMS -> "mgd:${state.activeManagedRoomId}"
+                WorkspaceSection.DIRECT_MESSAGES -> "dm:${state.activeDmId}"
+            }
+
+            Text(
+                text = stringResource(Res.string.settings_tab_notifications),
+                color = colors.textPrimary,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+            )
+
+            // Sound Effects Card
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = colors.sidebarBg,
+                border = BorderStroke(1.dp, colors.divider),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        FilterChip(
+                            selected = prefs.soundEnabled,
+                            onClick = { store.updateAlertPreferences { it.copy(soundEnabled = !it.soundEnabled) } },
+                            label = { Text(stringResource(Res.string.alert_sound_enabled)) },
+                        )
+                        FilterChip(
+                            selected = prefs.voiceSoundsEnabled,
+                            onClick = {
+                                store.updateAlertPreferences { it.copy(voiceSoundsEnabled = !it.voiceSoundsEnabled) }
+                            },
+                            label = { Text(stringResource(Res.string.alert_voice_cues_enabled)) },
+                        )
+                        OutlinedButton(onClick = store::testAlertSound) {
+                            Text(stringResource(Res.string.alert_test_sound))
+                        }
+                    }
+                    Text(
+                        text = stringResource(Res.string.alert_sound_volume, (prefs.soundVolume * 100f).roundToInt()),
+                        color = colors.textSecondary,
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                    SettingsVolumeSlider(
+                        value = prefs.soundVolume,
+                        valueRange = 0f..1f,
+                        onValueChange = { v -> store.updateAlertPreferences { it.copy(soundVolume = v) } },
+                    )
+                }
+            }
+
+            // Do Not Disturb
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = if (dndActive) {
+                        "${stringResource(Res.string.alert_dnd_section)} · ${stringResource(Res.string.alert_dnd_active)}"
+                    } else {
+                        stringResource(Res.string.alert_dnd_section)
+                    },
+                    color = if (dndActive) colors.danger else colors.textSecondary,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = !dndActive,
+                        onClick = { store.setDndDuration(0L) },
+                        label = { Text(stringResource(Res.string.alert_dnd_off)) },
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = { store.setDndDuration(3_600_000L) },
+                        label = { Text(stringResource(Res.string.alert_dnd_1h)) },
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = { store.setDndDuration(28_800_000L) },
+                        label = { Text(stringResource(Res.string.alert_dnd_8h)) },
+                    )
+                }
+            }
+
+            HorizontalDivider(color = colors.divider)
+
+            // Default alert level
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = stringResource(Res.string.alert_default_level_section),
+                    color = colors.textSecondary,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(
+                        AlertLevel.ALL to stringResource(Res.string.alert_level_all),
+                        AlertLevel.MENTIONS_ONLY to stringResource(Res.string.alert_level_mentions),
+                        AlertLevel.MUTED to stringResource(Res.string.alert_level_muted),
+                    ).forEach { (level, label) ->
+                        FilterChip(
+                            selected = prefs.defaultLevel == level,
+                            onClick = { store.updateAlertPreferences { it.copy(defaultLevel = level) } },
+                            label = { Text(label) },
+                        )
+                    }
+                }
+            }
+
+            // Per-channel override for currently active channel
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = stringResource(Res.string.alert_room_override_section),
+                    color = colors.textSecondary,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                val overrideLevel = prefs.roomOverrides[currentChannelKey]
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = overrideLevel == null,
+                        onClick = { store.setRoomAlertLevel(currentChannelKey, null) },
+                        label = { Text(stringResource(Res.string.alert_level_default)) },
+                    )
+                    listOf(
+                        AlertLevel.ALL to stringResource(Res.string.alert_level_all),
+                        AlertLevel.MENTIONS_ONLY to stringResource(Res.string.alert_level_mentions),
+                        AlertLevel.MUTED to stringResource(Res.string.alert_level_muted),
+                    ).forEach { (level, label) ->
+                        FilterChip(
+                            selected = overrideLevel == level,
+                            onClick = { store.setRoomAlertLevel(currentChannelKey, level) },
+                            label = { Text(label) },
+                        )
                     }
                 }
             }

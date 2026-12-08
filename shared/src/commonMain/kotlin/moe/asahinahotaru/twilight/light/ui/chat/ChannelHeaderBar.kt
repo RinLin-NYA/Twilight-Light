@@ -57,6 +57,7 @@ import twilight_light.shared.generated.resources.dm_allow_incoming
 import twilight_light.shared.generated.resources.dm_hide_conversation
 import twilight_light.shared.generated.resources.dm_refuse_incoming
 import twilight_light.shared.generated.resources.dm_unhide_conversation
+import twilight_light.shared.generated.resources.inbox_title
 import twilight_light.shared.generated.resources.managed_room_leave
 import twilight_light.shared.generated.resources.managed_room_settings_title
 import twilight_light.shared.generated.resources.nav_dm_tab
@@ -299,6 +300,16 @@ fun ChannelHeaderBar(
                 }
             }
         }
+
+        // Mentions & Replies Inbox bell button
+        val unreadInboxCount = state.inboxAlerts.count { it.unread }
+        HeaderIconButton(
+            icon = TwilightIcons.Notifications,
+            contentDescription = stringResource(Res.string.inbox_title),
+            active = state.showInboxDialog,
+            badgeCount = unreadInboxCount.takeIf { it > 0 },
+            onClick = { store.setShowInboxDialog(true) },
+        )
 
         // In-room message search button (Ctrl/Cmd+F)
         HeaderIconButton(

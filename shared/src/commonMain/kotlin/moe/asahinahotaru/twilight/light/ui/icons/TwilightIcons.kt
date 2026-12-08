@@ -343,6 +343,22 @@ object TwilightIcons {
         }
     }
 
+    val Notifications: ImageVector by lazy {
+        strokeIcon("Notifications") {
+            moveTo(6f, 15.5f)
+            lineTo(6f, 10.5f)
+            arcTo(6f, 6f, 0f, false, true, 18f, 10.5f)
+            lineTo(18f, 15.5f)
+            lineTo(19.5f, 17.5f)
+            lineTo(4.5f, 17.5f)
+            close()
+            moveTo(10f, 17.5f)
+            arcTo(2f, 2f, 0f, false, false, 14f, 17.5f)
+            moveTo(12f, 3.2f)
+            lineTo(12f, 4.5f)
+        }
+    }
+
     private fun strokeIcon(
         name: String,
         strokeWidth: Float = 1.9f,

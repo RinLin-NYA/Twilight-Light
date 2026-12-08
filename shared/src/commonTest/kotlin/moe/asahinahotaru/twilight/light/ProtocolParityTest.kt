@@ -10,7 +10,14 @@
 package moe.asahinahotaru.twilight.light
 
 import moe.asahinahotaru.twilight.light.config.OfficialServerPresets
+import moe.asahinahotaru.twilight.light.core.media.SoundCue
+import moe.asahinahotaru.twilight.light.core.media.SoundPcmSynthesizer
 import moe.asahinahotaru.twilight.light.core.network.TwilightJson
+import moe.asahinahotaru.twilight.light.protocol.alerts.AlertKind
+import moe.asahinahotaru.twilight.light.protocol.alerts.AlertLevel
+import moe.asahinahotaru.twilight.light.protocol.alerts.AlertPreferences
+import moe.asahinahotaru.twilight.light.protocol.alerts.MessageAlertClassifier
+import moe.asahinahotaru.twilight.light.protocol.alerts.MessageFoldPolicy
 import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatRoomProtocol
 import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatRoomServerEvent
 import moe.asahinahotaru.twilight.light.protocol.chatroom.RoomVisibilityFrame
@@ -186,5 +193,85 @@ class ProtocolParityTest {
 
         val kanadeOnly = MessageSearchEngine.search(list, query = "melody", senderFilter = "kanade")
         assertEquals(listOf("m3", "m1"), kanadeOnly.map { it.messageId })
+    }
+
+    @Test
+    fun alertClassifierPreferencesFoldPolicyAndSoundSynthesizerWork() {
+        assertNull(
+            MessageAlertClassifier.classify(
+                content = "hi @Kanade",
+                senderId = "u_self",
+                senderName = "Kanade",
+                currentUserId = "u_self",
+                currentDisplayName = "Kanade",
+                isDirectMessage = false,
+            ),
+        )
+        assertNull(
+            MessageAlertClassifier.classify(
+                content = "spam @Kanade",
+                senderId = "u_other",
+                senderName = "Other",
+                currentUserId = "u_self",
+                currentDisplayName = "Kanade",
+                isDirectMessage = false,
+                repeated = true,
+            ),
+        )
+        assertEquals(
+            AlertKind.MENTION,
+            MessageAlertClassifier.classify(
+                content = "hey @Kanade check this",
+                senderId = "u_other",
+                senderName = "Mafuyu",
+                currentUserId = "u_self",
+                currentDisplayName = "Kanade",
+                isDirectMessage = false,
+            ),
+        )
+        assertEquals(
+            AlertKind.MESSAGE,
+            MessageAlertClassifier.classify(
+                content = "code `@Kanade` ignored",
+                senderId = "u_other",
+                senderName = "Mafuyu",
+                currentUserId = "u_self",
+                currentDisplayName = "Kanade",
+                isDirectMessage = false,
+            ),
+        )
+        assertEquals(
+            AlertKind.REPLY,
+            MessageAlertClassifier.classify(
+                content = "sounds good",
+                senderId = "u_other",
+                senderName = "Ena",
+                currentUserId = "u_self",
+                currentDisplayName = "Kanade",
+                isDirectMessage = false,
+                replyTargetIsSelf = true,
+            ),
+        )
+
+        val prefs = AlertPreferences(
+            defaultLevel = AlertLevel.MENTIONS_ONLY,
+            roomOverrides = mapOf("pub:muted" to AlertLevel.MUTED, "pub:all" to AlertLevel.ALL),
+            dndUntilMs = 2000L,
+        )
+        assertTrue(!prefs.shouldAlert(AlertKind.MENTION, "pub:all", nowMs = 1500L))
+        assertTrue(prefs.shouldAlert(AlertKind.MESSAGE, "pub:all", nowMs = 2500L))
+        assertTrue(!prefs.shouldAlert(AlertKind.MENTION, "pub:muted", nowMs = 2500L))
+        assertTrue(!prefs.shouldAlert(AlertKind.MESSAGE, "pub:default", nowMs = 2500L))
+        assertTrue(prefs.shouldAlert(AlertKind.REPLY, "pub:default", nowMs = 2500L))
+
+        assertTrue(!MessageFoldPolicy.shouldFold("short message"))
+        assertTrue(MessageFoldPolicy.shouldFold((1..10).joinToString("\n") { "line $it" }))
+        assertTrue(MessageFoldPolicy.shouldFold("a".repeat(400)))
+
+        for (cue in SoundCue.entries) {
+            val samples = SoundPcmSynthesizer.synthesize(cue, volume = 0.7f)
+            assertTrue(samples.isNotEmpty(), "Expected PCM samples for $cue")
+        }
+        assertEquals(0, SoundPcmSynthesizer.synthesize(SoundCue.MENTION, volume = 0f).size)
     }
 }

@@ -62,12 +62,16 @@ import moe.asahinahotaru.twilight.light.renderer.ast.MessageSegment
 import moe.asahinahotaru.twilight.light.renderer.parser.SekaiMessageParser
 import moe.asahinahotaru.twilight.light.renderer.parser.SekaiResourceResolver
 import moe.asahinahotaru.twilight.light.storage.repository.CachedMessageModel
+import moe.asahinahotaru.twilight.light.ui.kit.copyTextToPlatformClipboard
 import moe.asahinahotaru.twilight.light.ui.kit.handCursor
 import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightColors
 import org.jetbrains.compose.resources.stringResource
 import twilight_light.shared.generated.resources.Res
+import twilight_light.shared.generated.resources.action_copy
 import twilight_light.shared.generated.resources.chat_reply_unknown
 import twilight_light.shared.generated.resources.chat_spoiler_tap
+import twilight_light.shared.generated.resources.message_fold_collapse
+import twilight_light.shared.generated.resources.message_fold_expand
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -521,6 +525,7 @@ private fun RenderBlockSegment(
             }
         }
         is MessageSegment.CodeBlock -> {
+            var isCollapsed by remember(segment) { mutableStateOf(segment.collapsed) }
             Column(
                 modifier = Modifier
                     .widthIn(max = 560.dp)
@@ -533,19 +538,53 @@ private fun RenderBlockSegment(
             ) {
                 val header = listOfNotNull(segment.fileName, segment.language.takeIf { it != "plain" })
                     .joinToString(" · ")
-                if (header.isNotBlank()) {
+                    .ifBlank { "code" }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text(
                         text = header,
                         color = colors.textMuted,
                         style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (segment.collapsed || segment.code.count { it == '\n' } >= 4) {
+                            Text(
+                                text = if (isCollapsed) {
+                                    stringResource(Res.string.message_fold_expand)
+                                } else {
+                                    stringResource(Res.string.message_fold_collapse)
+                                },
+                                color = colors.accent,
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier
+                                    .handCursor()
+                                    .clickable { isCollapsed = !isCollapsed },
+                            )
+                        }
+                        Text(
+                            text = stringResource(Res.string.action_copy),
+                            color = colors.textSecondary,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier
+                                .handCursor()
+                                .clickable { copyTextToPlatformClipboard(segment.code) },
+                        )
+                    }
+                }
+                if (!isCollapsed) {
+                    Text(
+                        text = segment.code,
+                        color = colors.textPrimary,
+                        fontFamily = FontFamily.Monospace,
+                        style = MaterialTheme.typography.bodySmall,
                     )
                 }
-                Text(
-                    text = segment.code,
-                    color = colors.textPrimary,
-                    fontFamily = FontFamily.Monospace,
-                    style = MaterialTheme.typography.bodySmall,
-                )
             }
         }
         is MessageSegment.Blockquote -> {

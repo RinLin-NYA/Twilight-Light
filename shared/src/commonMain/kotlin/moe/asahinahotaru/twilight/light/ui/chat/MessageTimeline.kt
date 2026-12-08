@@ -84,6 +84,7 @@ import moe.asahinahotaru.twilight.light.config.ServerProfile
 import moe.asahinahotaru.twilight.light.domain.state.TwilightAppStore
 import moe.asahinahotaru.twilight.light.domain.state.TwilightUiState
 import moe.asahinahotaru.twilight.light.domain.state.WorkspaceSection
+import moe.asahinahotaru.twilight.light.protocol.alerts.MessageFoldPolicy
 import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatUserProfile
 import moe.asahinahotaru.twilight.light.protocol.chatroom.MentionCandidate
 import moe.asahinahotaru.twilight.light.protocol.chatroom.MentionKind
@@ -114,6 +115,8 @@ import twilight_light.shared.generated.resources.chat_empty_timeline
 import twilight_light.shared.generated.resources.chat_load_older
 import twilight_light.shared.generated.resources.chat_loading_older
 import twilight_light.shared.generated.resources.chat_reply
+import twilight_light.shared.generated.resources.message_fold_collapse
+import twilight_light.shared.generated.resources.message_fold_expand
 import twilight_light.shared.generated.resources.dm_select_hint
 import twilight_light.shared.generated.resources.managed_select_hint
 import twilight_light.shared.generated.resources.nako_ai_badge
@@ -698,8 +701,18 @@ private fun DiscordMessageRow(
                     }
                 }
 
+                val shouldFold = remember(message.messageId, identity.displayContent) {
+                    MessageFoldPolicy.shouldFold(identity.displayContent)
+                }
+                var expandedLong by remember(message.messageId) { mutableStateOf(false) }
+                val effectiveContent = if (shouldFold && !expandedLong) {
+                    identity.displayContent.lineSequence().take(5).joinToString("\n").take(260) + "…"
+                } else {
+                    identity.displayContent
+                }
+
                 RichMessageView(
-                    rawContent = identity.displayContent,
+                    rawContent = effectiveContent,
                     serverProfile = serverProfile,
                     lookupReplyMessage = lookupReply,
                     lookupReplyBySeq = lookupReplyBySeq,
@@ -713,6 +726,24 @@ private fun DiscordMessageRow(
                     },
                     onImageClick = onImageClick,
                 )
+
+                if (shouldFold) {
+                    Text(
+                        text = if (expandedLong) {
+                            stringResource(Res.string.message_fold_collapse)
+                        } else {
+                            stringResource(Res.string.message_fold_expand)
+                        },
+                        color = colors.accent,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .handCursor()
+                            .clickable { expandedLong = !expandedLong }
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                    )
+                }
             }
         }
 
