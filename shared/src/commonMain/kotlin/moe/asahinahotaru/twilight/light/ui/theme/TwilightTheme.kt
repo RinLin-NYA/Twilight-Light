@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
@@ -192,10 +193,10 @@ private fun applyAmoledSurfaces(scheme: ColorScheme): ColorScheme = scheme.copy(
     surface = Color.Black,
     surfaceDim = Color.Black,
     surfaceContainerLowest = Color.Black,
-    surfaceContainerLow = Color(0xFF0A0A0D),
-    surfaceContainer = Color(0xFF101015),
-    surfaceContainerHigh = Color(0xFF17181F),
-    surfaceContainerHighest = Color(0xFF22232D),
+    surfaceContainerLow = blendToward(Color(0xFF121217), scheme.surfaceContainerLow, 0.28f),
+    surfaceContainer = blendToward(Color(0xFF191A22), scheme.surfaceContainer, 0.30f),
+    surfaceContainerHigh = blendToward(Color(0xFF22232D), scheme.surfaceContainerHigh, 0.32f),
+    surfaceContainerHighest = blendToward(Color(0xFF2C2D3A), scheme.surfaceContainerHighest, 0.34f),
 )
 
 private fun blendToward(base: Color, target: Color, fraction: Float): Color {
@@ -210,86 +211,83 @@ private fun blendToward(base: Color, target: Color, fraction: Float): Color {
 }
 
 /**
- * Semantic Material 3 surface-ladder tokens derived directly from the active [ColorScheme].
+ * Minimal domain-specific semantic colors that fall outside Material 3's standard [ColorScheme].
+ * All surface, container, accent, error, outline, and text colors must come from
+ * `MaterialTheme.colorScheme`.
  */
 @Immutable
-data class TwilightColorTokens(
+data class TwilightExtendedColors(
     val isDark: Boolean,
-    val isAmoled: Boolean,
-    val frameBg: Color,
-    val railBg: Color,
-    val sidebarBg: Color,
-    val chatBg: Color,
-    val elevatedBg: Color,
-    val highestBg: Color,
-    val hoverBg: Color,
-    val selectedBg: Color,
-    val onSelected: Color,
-    val primaryContainer: Color,
-    val onPrimaryContainer: Color,
-    val tertiaryContainer: Color,
-    val onTertiaryContainer: Color,
-    val divider: Color,
-    val accent: Color,
-    val onAccent: Color,
-    val accentMuted: Color,
-    val textPrimary: Color,
-    val textSecondary: Color,
-    val textMuted: Color,
-    val mentionBg: Color,
-    val mentionBar: Color,
     val online: Color,
     val idle: Color,
-    val dnd: Color,
-    val danger: Color,
+    val mentionContainer: Color,
+    val mentionIndicator: Color,
 )
 
-fun tokensFromColorScheme(
-    scheme: ColorScheme,
-    isDark: Boolean,
-    isAmoled: Boolean = false,
-): TwilightColorTokens = TwilightColorTokens(
+fun extendedColorsFor(isDark: Boolean): TwilightExtendedColors = TwilightExtendedColors(
     isDark = isDark,
-    isAmoled = isAmoled,
-    frameBg = if (isAmoled && isDark) Color.Black else scheme.surfaceContainerLowest,
-    railBg = if (isAmoled && isDark) Color.Black else scheme.surfaceContainerLowest,
-    sidebarBg = scheme.surfaceContainerLow,
-    chatBg = if (isAmoled && isDark) Color.Black else scheme.surface,
-    elevatedBg = scheme.surfaceContainerHigh,
-    highestBg = scheme.surfaceContainerHighest,
-    hoverBg = scheme.onSurface.copy(alpha = if (isDark) 0.08f else 0.06f),
-    selectedBg = scheme.secondaryContainer,
-    onSelected = scheme.onSecondaryContainer,
-    primaryContainer = scheme.primaryContainer,
-    onPrimaryContainer = scheme.onPrimaryContainer,
-    tertiaryContainer = scheme.tertiaryContainer,
-    onTertiaryContainer = scheme.onTertiaryContainer,
-    divider = scheme.outlineVariant,
-    accent = scheme.primary,
-    onAccent = scheme.onPrimary,
-    accentMuted = scheme.primaryContainer,
-    textPrimary = scheme.onSurface,
-    textSecondary = scheme.onSurfaceVariant,
-    textMuted = scheme.outline,
-    mentionBg = if (isDark) Color(0x28F59E0B) else Color(0x22D97706),
-    mentionBar = if (isDark) Color(0xFFF59E0B) else Color(0xFFD97706),
     online = if (isDark) Color(0xFF34C770) else Color(0xFF1F9A52),
     idle = if (isDark) Color(0xFFF0B232) else Color(0xFFD99316),
-    dnd = scheme.error,
-    danger = scheme.error,
+    mentionContainer = if (isDark) Color(0x28F59E0B) else Color(0x22D97706),
+    mentionIndicator = if (isDark) Color(0xFFF59E0B) else Color(0xFFD97706),
 )
 
-fun previewTokensFor(
+val LocalTwilightExtendedColors = staticCompositionLocalOf { extendedColorsFor(isDark = true) }
+
+/**
+ * Computes an accessible foreground color (light or dark) over an arbitrary swatch [background].
+ */
+fun contrastForegroundFor(background: Color): Color {
+    val luminance = 0.2126f * background.red + 0.7152f * background.green + 0.0722f * background.blue
+    return if (luminance > 0.52f) Color(0xFF16161C) else Color(0xFFF8F8FC)
+}
+
+/**
+ * Android 16 Material 3 Expressive settings canvas color:
+ * soft `surfaceContainer` in light mode so white `surfaceContainerLowest` cards stand out cleanly,
+ * and `surface` in dark/AMOLED mode so `surfaceContainer` cards lift cleanly without borders.
+ */
+@Composable
+fun settingsCanvasColor(): Color =
+    if (LocalTwilightExtendedColors.current.isDark) {
+        MaterialTheme.colorScheme.surface
+    } else {
+        MaterialTheme.colorScheme.surfaceContainer
+    }
+
+/**
+ * Android 16 Material 3 Expressive settings card surface color paired with [settingsCanvasColor].
+ */
+@Composable
+fun settingsCardColor(): Color =
+    if (LocalTwilightExtendedColors.current.isDark) {
+        MaterialTheme.colorScheme.surfaceContainer
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerLowest
+    }
+
+/**
+ * Nested control surface inside a [settingsCardColor] container.
+ */
+@Composable
+fun settingsNestedControlColor(): Color =
+    if (LocalTwilightExtendedColors.current.isDark) {
+        MaterialTheme.colorScheme.surfaceContainerHigh
+    } else {
+        MaterialTheme.colorScheme.surfaceContainer
+    }
+
+fun previewColorSchemeFor(
     preset: ThemePreset,
     darkTheme: Boolean = true,
     paletteStyle: ThemePaletteStyle = ThemePaletteStyle.TONAL_SPOT,
     customSeedArgb: Long = DEFAULT_CUSTOM_SEED_ARGB,
     amoledPureBlack: Boolean = false,
     dynamicSeedColor: Color? = null,
-): TwilightColorTokens {
+): ColorScheme {
     val effectiveDark = if (preset == ThemePreset.LIGHT) false else darkTheme
     val effectiveAmoled = effectiveDark && (amoledPureBlack || preset == ThemePreset.PURE_BLACK)
-    val scheme = generateTwilightColorScheme(
+    return generateTwilightColorScheme(
         preset = preset,
         darkTheme = effectiveDark,
         paletteStyle = paletteStyle,
@@ -297,23 +295,15 @@ fun previewTokensFor(
         amoledPureBlack = effectiveAmoled,
         dynamicSeedColor = dynamicSeedColor,
     )
-    return tokensFromColorScheme(scheme = scheme, isDark = effectiveDark, isAmoled = effectiveAmoled)
 }
-
-private val DefaultFallbackTokens: TwilightColorTokens = previewTokensFor(
-    preset = ThemePreset.TWILIGHT_DARK,
-    darkTheme = true,
-)
-
-val LocalTwilightColors = staticCompositionLocalOf { DefaultFallbackTokens }
 
 val LocalReduceMotion = staticCompositionLocalOf { false }
 
 val TwilightShapes = Shapes(
     extraSmall = RoundedCornerShape(8.dp),
     small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(18.dp),
-    large = RoundedCornerShape(24.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(20.dp),
     extraLarge = RoundedCornerShape(28.dp),
 )
 
@@ -406,15 +396,11 @@ fun TwilightTheme(
         )
     }
 
-    val tokens = tokensFromColorScheme(
-        scheme = animatedScheme,
-        isDark = effectiveDark,
-        isAmoled = effectiveAmoled,
-    )
+    val extendedColors = remember(effectiveDark) { extendedColorsFor(isDark = effectiveDark) }
     val motionScheme = if (reduceMotion) InstantMotionScheme else MotionScheme.expressive()
 
     CompositionLocalProvider(
-        LocalTwilightColors provides tokens,
+        LocalTwilightExtendedColors provides extendedColors,
         LocalReduceMotion provides reduceMotion,
     ) {
         MaterialExpressiveTheme(

@@ -142,3 +142,11 @@ sqldelight {
 dependencies {
     androidRuntimeClasspath(libs.compose.uiTooling)
 }
+
+compose {
+    dependencyCompatibility {
+        // Coil 3.6.3 compiles against Skiko 0.150.1 while Compose Multiplatform 1.13.0 bundles 0.156.1;
+        // Gradle aligns runtime Skiko to 0.156.1 and Coil only uses stable Skiko APIs.
+        exclude("io.coil-kt.coil3")
+    }
+}

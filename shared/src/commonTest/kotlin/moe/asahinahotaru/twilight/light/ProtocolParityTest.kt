@@ -63,7 +63,7 @@ import moe.asahinahotaru.twilight.light.ui.theme.ThemePaletteStyle
 import moe.asahinahotaru.twilight.light.ui.theme.ThemePreset
 import moe.asahinahotaru.twilight.light.ui.theme.formatHexColor
 import moe.asahinahotaru.twilight.light.ui.theme.parseHexColorArgb
-import moe.asahinahotaru.twilight.light.ui.theme.previewTokensFor
+import moe.asahinahotaru.twilight.light.ui.theme.previewColorSchemeFor
 import moe.asahinahotaru.twilight.light.ui.theme.resolveDarkTheme
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -393,19 +393,21 @@ class ProtocolParityTest {
             ThemePreset.MONET_DYNAMIC,
             ThemePreset.CUSTOM_SEED,
         )) {
-            assertTrue(previewTokensFor(preset, darkTheme = true).isDark)
-            assertFalse(previewTokensFor(preset, darkTheme = false).isDark)
+            val darkScheme = previewColorSchemeFor(preset, darkTheme = true)
+            val lightScheme = previewColorSchemeFor(preset, darkTheme = false)
+            assertTrue(darkScheme.surface.red < 0.35f && darkScheme.onSurface.red > 0.65f)
+            assertTrue(lightScheme.surface.red > 0.75f && lightScheme.onSurface.red < 0.35f)
         }
 
-        val amoledTokens = previewTokensFor(
+        val amoledScheme = previewColorSchemeFor(
             preset = ThemePreset.NIGHTCORD_INDIGO,
             darkTheme = true,
             paletteStyle = ThemePaletteStyle.EXPRESSIVE,
             amoledPureBlack = true,
         )
-        assertTrue(amoledTokens.isAmoled)
-        assertEquals(Color.Black, amoledTokens.chatBg)
-        assertEquals(Color.Black, amoledTokens.frameBg)
+        assertEquals(Color.Black, amoledScheme.surface)
+        assertEquals(Color.Black, amoledScheme.surfaceContainerLowest)
+        assertTrue(amoledScheme.surfaceContainer != Color.Black)
 
         val customSeed = parseHexColorArgb("#289d8f")
         assertEquals(0xFF289D8FL, customSeed)
@@ -414,26 +416,26 @@ class ProtocolParityTest {
 
         // Monet dynamic seed respects MaterialKolor palette styles
         val monetSeed = Color(0xFF5D7A48)
-        val monetTonal = previewTokensFor(
+        val monetTonal = previewColorSchemeFor(
             preset = ThemePreset.MONET_DYNAMIC,
             darkTheme = false,
             paletteStyle = ThemePaletteStyle.TONAL_SPOT,
             dynamicSeedColor = monetSeed,
         )
-        val monetExpressive = previewTokensFor(
+        val monetExpressive = previewColorSchemeFor(
             preset = ThemePreset.MONET_DYNAMIC,
             darkTheme = false,
             paletteStyle = ThemePaletteStyle.EXPRESSIVE,
             dynamicSeedColor = monetSeed,
         )
-        val monetMono = previewTokensFor(
+        val monetMono = previewColorSchemeFor(
             preset = ThemePreset.MONET_DYNAMIC,
             darkTheme = false,
             paletteStyle = ThemePaletteStyle.MONOCHROME,
             dynamicSeedColor = monetSeed,
         )
-        assertTrue(monetTonal.accent != monetMono.accent)
-        assertTrue(monetExpressive.selectedBg != monetMono.selectedBg)
+        assertTrue(monetTonal.primary != monetMono.primary)
+        assertTrue(monetExpressive.secondaryContainer != monetMono.secondaryContainer)
 
         // CjkAutoSpacer preserves SEKAI tags, URLs, and code spans
         assertEquals("你好 Nightcord 世界", CjkAutoSpacer.format("你好Nightcord世界"))
