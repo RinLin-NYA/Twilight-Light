@@ -9,7 +9,10 @@
  */
 package moe.asahinahotaru.twilight.light.ui.settings
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,9 +27,11 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -41,15 +46,66 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
 import moe.asahinahotaru.twilight.light.ui.kit.handCursor
 import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightColors
 
+/**
+ * Position of an item inside a Material Design 3 Expressive segmented card group.
+ */
+enum class ExpressivePosition {
+    SINGLE,
+    TOP,
+    MIDDLE,
+    BOTTOM,
+}
+
+fun expressivePositionFor(index: Int, count: Int): ExpressivePosition = when {
+    count <= 1 -> ExpressivePosition.SINGLE
+    index == 0 -> ExpressivePosition.TOP
+    index >= count - 1 -> ExpressivePosition.BOTTOM
+    else -> ExpressivePosition.MIDDLE
+}
+
 @Composable
-fun SettingsSectionCard(
+fun expressiveAnimatedShape(
+    position: ExpressivePosition,
+    selected: Boolean = false,
+    outerRadius: Dp = 22.dp,
+    innerRadius: Dp = 4.dp,
+): RoundedCornerShape {
+    val spec = spring<Dp>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)
+    val topTarget = if (selected || position == ExpressivePosition.SINGLE || position == ExpressivePosition.TOP) {
+        outerRadius
+    } else {
+        innerRadius
+    }
+    val bottomTarget = if (selected || position == ExpressivePosition.SINGLE || position == ExpressivePosition.BOTTOM) {
+        outerRadius
+    } else {
+        innerRadius
+    }
+    val top by animateDpAsState(targetValue = topTarget, animationSpec = spec)
+    val bottom by animateDpAsState(targetValue = bottomTarget, animationSpec = spec)
+    return RoundedCornerShape(
+        topStart = top,
+        topEnd = top,
+        bottomStart = bottom,
+        bottomEnd = bottom,
+    )
+}
+
+/**
+ * Material Design 3 Expressive settings group: accent-colored external section title
+ * above tightly spaced (2dp) segmented surface cards.
+ */
+@Composable
+fun ExpressiveSettingsGroup(
     title: String? = null,
     subtitle: String? = null,
     trailing: (@Composable RowScope.() -> Unit)? = null,
@@ -57,112 +113,424 @@ fun SettingsSectionCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = LocalTwilightColors.current
-    Surface(
+    Column(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        color = colors.sidebarBg,
-        border = BorderStroke(1.dp, colors.divider),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        if (!title.isNullOrBlank() || trailing != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 14.dp, end = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    if (!title.isNullOrBlank()) {
+                        Text(
+                            text = title,
+                            color = colors.accent,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    if (!subtitle.isNullOrBlank()) {
+                        Text(
+                            text = subtitle,
+                            color = colors.textMuted,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+                if (trailing != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        content = trailing,
+                    )
+                }
+            }
+        }
+        content()
+    }
+}
+
+internal fun expressiveCardColor(colors: moe.asahinahotaru.twilight.light.ui.theme.TwilightColorTokens): Color =
+    if (colors.isDark) colors.sidebarBg else colors.elevatedBg
+
+internal fun expressiveControlColor(colors: moe.asahinahotaru.twilight.light.ui.theme.TwilightColorTokens): Color =
+    if (colors.isDark) colors.elevatedBg else colors.sidebarBg
+
+/**
+ * Single segmented card inside an [ExpressiveSettingsGroup].
+ */
+@Composable
+fun ExpressiveSettingsItem(
+    position: ExpressivePosition = ExpressivePosition.SINGLE,
+    selected: Boolean = false,
+    enabled: Boolean = true,
+    onClick: (() -> Unit)? = null,
+    containerColor: Color = expressiveCardColor(LocalTwilightColors.current),
+    selectedContainerColor: Color = LocalTwilightColors.current.selectedBg,
+    horizontalPadding: Dp = 16.dp,
+    verticalPadding: Dp = 14.dp,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val colors = LocalTwilightColors.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isHovered by interactionSource.collectIsHoveredAsState()
+    val shape = expressiveAnimatedShape(position = position, selected = selected)
+    val bgTarget = when {
+        selected -> selectedContainerColor
+        onClick != null && enabled && isHovered -> expressiveControlColor(colors)
+        else -> containerColor
+    }
+    val animatedBg by animateColorAsState(targetValue = bgTarget)
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .then(
+                if (onClick != null && enabled) {
+                    Modifier
+                        .hoverable(interactionSource)
+                        .handCursor()
+                        .clickable(onClick = onClick)
+                } else {
+                    Modifier
+                },
+            ),
+        shape = shape,
+        color = animatedBg,
+        tonalElevation = 0.dp,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            if (!title.isNullOrBlank() || trailing != null) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        if (!title.isNullOrBlank()) {
-                            Text(
-                                text = title,
-                                color = colors.textPrimary,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
-                        if (!subtitle.isNullOrBlank()) {
-                            Text(
-                                text = subtitle,
-                                color = colors.textMuted,
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                    }
-                    if (trailing != null) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            content = trailing,
-                        )
-                    }
-                }
-            }
-            content()
-        }
-    }
-}
-
-@Composable
-fun SettingsSwitchRow(
-    title: String,
-    description: String? = null,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    enabled: Boolean = true,
-) {
-    val colors = LocalTwilightColors.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .then(if (enabled) Modifier.handCursor().clickable { onCheckedChange(!checked) } else Modifier)
-            .padding(vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = title,
-                color = if (enabled) colors.textPrimary else colors.textMuted,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
-            )
-            if (!description.isNullOrBlank()) {
-                Text(
-                    text = description,
-                    color = colors.textMuted,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-        }
-        Switch(
-            checked = checked,
-            onCheckedChange = if (enabled) onCheckedChange else null,
-            enabled = enabled,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = colors.onAccent,
-                checkedTrackColor = colors.accent,
-                uncheckedThumbColor = colors.textSecondary,
-                uncheckedTrackColor = colors.elevatedBg,
-                uncheckedBorderColor = colors.divider,
-            ),
+                .padding(horizontal = horizontalPadding, vertical = verticalPadding),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            content = content,
         )
     }
 }
 
+/**
+ * Material Design 3 Expressive settings category row shared by both Desktop navigation pane
+ * and Mobile top-level settings menu.
+ */
+@Composable
+fun ExpressiveCategoryRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    position: ExpressivePosition,
+    selected: Boolean,
+    showChevron: Boolean,
+    iconBadgeColor: Color,
+    iconTint: Color,
+    onClick: () -> Unit,
+) {
+    val colors = LocalTwilightColors.current
+    val badgeBg by animateColorAsState(
+        targetValue = if (selected) colors.accent else iconBadgeColor,
+    )
+    val resolvedIconTint by animateColorAsState(
+        targetValue = if (selected) colors.onAccent else iconTint,
+    )
+
+    ExpressiveSettingsItem(
+        position = position,
+        selected = selected,
+        onClick = onClick,
+        containerColor = expressiveCardColor(colors),
+        selectedContainerColor = colors.selectedBg,
+        horizontalPadding = 14.dp,
+        verticalPadding = 12.dp,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(badgeBg),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = resolvedIconTint,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = title,
+                    color = colors.textPrimary,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = subtitle,
+                    color = if (selected) colors.textPrimary.copy(alpha = 0.78f) else colors.textSecondary,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (showChevron) {
+                Icon(
+                    imageVector = TwilightIcons.ChevronRight,
+                    contentDescription = null,
+                    tint = colors.textMuted,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Material Design 3 Expressive segmented toggle card with check thumb icon.
+ */
+@Composable
+fun ExpressiveSwitchItem(
+    title: String,
+    description: String? = null,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    position: ExpressivePosition = ExpressivePosition.SINGLE,
+    enabled: Boolean = true,
+) {
+    val colors = LocalTwilightColors.current
+    ExpressiveSettingsItem(
+        position = position,
+        enabled = enabled,
+        onClick = { onCheckedChange(!checked) },
+        verticalPadding = 12.dp,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 36.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = title,
+                    color = if (enabled) colors.textPrimary else colors.textMuted,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Medium,
+                )
+                if (!description.isNullOrBlank()) {
+                    Text(
+                        text = description,
+                        color = colors.textSecondary,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+            Switch(
+                checked = checked,
+                onCheckedChange = if (enabled) onCheckedChange else null,
+                enabled = enabled,
+                thumbContent = if (checked) {
+                    {
+                        Icon(
+                            imageVector = TwilightIcons.Check,
+                            contentDescription = null,
+                            tint = colors.accent,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
+                } else {
+                    null
+                },
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = colors.onAccent,
+                    checkedTrackColor = colors.accent,
+                    uncheckedThumbColor = colors.textSecondary,
+                    uncheckedTrackColor = colors.elevatedBg,
+                    uncheckedBorderColor = colors.divider,
+                ),
+            )
+        }
+    }
+}
+
+/**
+ * Material Design 3 Expressive selectable option item with animated pill morphing and check badge.
+ */
+@Composable
+fun ExpressiveRadioItem(
+    title: String,
+    description: String? = null,
+    selected: Boolean,
+    position: ExpressivePosition = ExpressivePosition.SINGLE,
+    onClick: () -> Unit,
+) {
+    val colors = LocalTwilightColors.current
+    ExpressiveSettingsItem(
+        position = position,
+        selected = selected,
+        onClick = onClick,
+        selectedContainerColor = colors.selectedBg,
+        verticalPadding = 13.dp,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = title,
+                    color = colors.textPrimary,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                )
+                if (!description.isNullOrBlank()) {
+                    Text(
+                        text = description,
+                        color = colors.textSecondary,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .clip(CircleShape)
+                    .background(if (selected) colors.accent else Color.Transparent)
+                    .border(
+                        width = if (selected) 0.dp else 2.dp,
+                        color = if (selected) Color.Transparent else colors.textMuted.copy(alpha = 0.65f),
+                        shape = CircleShape,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (selected) {
+                    Icon(
+                        imageVector = TwilightIcons.Check,
+                        contentDescription = null,
+                        tint = colors.onAccent,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Material Design 3 Expressive Connected Segmented Button Group (2..3 equal-width options).
+ * Outer ends are fully pill-rounded (20dp), inner seams are crisp (4dp), and the active
+ * segment morphs to a full pill with accent fill and check icon.
+ */
+@Composable
+fun <T> ExpressiveConnectedButtonGroup(
+    options: List<Pair<T, String>>,
+    selected: T?,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalTwilightColors.current
+    val spec = spring<Dp>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)
+
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        options.forEachIndexed { index, (value, label) ->
+            val isSelected = value == selected
+            val interactionSource = remember { MutableInteractionSource() }
+            val isHovered by interactionSource.collectIsHoveredAsState()
+
+            val startRadius by animateDpAsState(
+                targetValue = if (isSelected || index == 0) 20.dp else 4.dp,
+                animationSpec = spec,
+            )
+            val endRadius by animateDpAsState(
+                targetValue = if (isSelected || index == options.lastIndex) 20.dp else 4.dp,
+                animationSpec = spec,
+            )
+            val shape = RoundedCornerShape(
+                topStart = startRadius,
+                bottomStart = startRadius,
+                topEnd = endRadius,
+                bottomEnd = endRadius,
+            )
+            val bgColor by animateColorAsState(
+                targetValue = when {
+                    isSelected -> colors.accent
+                    isHovered -> colors.highestBg
+                    else -> expressiveControlColor(colors)
+                },
+            )
+            val fgColor by animateColorAsState(
+                targetValue = if (isSelected) colors.onAccent else colors.textPrimary,
+            )
+
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .defaultMinSize(minHeight = 40.dp)
+                    .clip(shape)
+                    .background(bgColor)
+                    .hoverable(interactionSource)
+                    .handCursor()
+                    .clickable { onSelect(value) }
+                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+            ) {
+                if (isSelected) {
+                    Icon(
+                        imageVector = TwilightIcons.Check,
+                        contentDescription = null,
+                        tint = fgColor,
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
+                Text(
+                    text = label,
+                    color = fgColor,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Material Design 3 Expressive pill wrap group for 4+ options (scales, timestamps, DND presets).
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun <T> SettingsSegmentedRow(
+fun <T> ExpressivePillWrapGroup(
     options: List<Pair<T, String>>,
     selected: T?,
     onSelect: (T) -> Unit,
@@ -178,36 +546,79 @@ fun <T> SettingsSegmentedRow(
             val isSelected = value == selected
             val interactionSource = remember { MutableInteractionSource() }
             val isHovered by interactionSource.collectIsHoveredAsState()
-            Box(
+            val bgColor by animateColorAsState(
+                targetValue = when {
+                    isSelected -> colors.accent
+                    isHovered -> colors.highestBg
+                    else -> expressiveControlColor(colors)
+                },
+            )
+            val fgColor by animateColorAsState(
+                targetValue = if (isSelected) colors.onAccent else colors.textPrimary,
+            )
+            Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(
-                        when {
-                            isSelected -> colors.selectedBg
-                            isHovered -> colors.hoverBg
-                            else -> colors.elevatedBg
-                        },
-                    )
-                    .border(
-                        width = if (isSelected) 1.5.dp else 1.dp,
-                        color = if (isSelected) colors.accent else colors.divider,
-                        shape = RoundedCornerShape(8.dp),
-                    )
+                    .defaultMinSize(minHeight = 36.dp)
+                    .clip(CircleShape)
+                    .background(bgColor)
                     .hoverable(interactionSource)
                     .handCursor()
                     .clickable { onSelect(value) }
-                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
+                if (isSelected) {
+                    Icon(
+                        imageVector = TwilightIcons.Check,
+                        contentDescription = null,
+                        tint = fgColor,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
                 Text(
                     text = label,
-                    color = if (isSelected) colors.textPrimary else colors.textSecondary,
+                    color = fgColor,
                     style = MaterialTheme.typography.labelLarge,
-                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
         }
+    }
+}
+
+@Composable
+fun ExpressiveCircleIconButton(
+    icon: ImageVector,
+    contentDescription: String?,
+    onClick: () -> Unit,
+    containerColor: Color = expressiveCardColor(LocalTwilightColors.current),
+    contentColor: Color = LocalTwilightColors.current.textPrimary,
+    size: Dp = 40.dp,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalTwilightColors.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isHovered by interactionSource.collectIsHoveredAsState()
+    val bg by animateColorAsState(if (isHovered) colors.highestBg else containerColor)
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(bg)
+            .hoverable(interactionSource)
+            .handCursor()
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = contentColor,
+            modifier = Modifier.size(19.dp),
+        )
     }
 }
 
@@ -221,13 +632,12 @@ fun SettingsPreviewSoundPill(
     val isHovered by interactionSource.collectIsHoveredAsState()
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(if (isHovered) colors.hoverBg else colors.elevatedBg)
-            .border(1.dp, colors.divider, RoundedCornerShape(8.dp))
+            .clip(CircleShape)
+            .background(if (isHovered) colors.highestBg else expressiveControlColor(colors))
             .hoverable(interactionSource)
             .handCursor()
             .clickable(onClick = onClick)
-            .padding(horizontal = 9.dp, vertical = 5.dp),
+            .padding(horizontal = 11.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
@@ -240,7 +650,7 @@ fun SettingsPreviewSoundPill(
         Text(
             text = label,
             color = colors.textPrimary,
-            style = MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.Medium,
         )
     }
@@ -254,23 +664,34 @@ fun SettingsMiniTogglePill(
     accentColor: Color = LocalTwilightColors.current.accent,
 ) {
     val colors = LocalTwilightColors.current
-    Box(
+    val bg by animateColorAsState(
+        targetValue = if (checked) accentColor.copy(alpha = 0.2f) else expressiveControlColor(colors),
+    )
+    val fg by animateColorAsState(
+        targetValue = if (checked) accentColor else colors.textSecondary,
+    )
+    Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(7.dp))
-            .background(if (checked) accentColor.copy(alpha = 0.18f) else colors.elevatedBg)
-            .border(
-                width = 1.dp,
-                color = if (checked) accentColor.copy(alpha = 0.55f) else colors.divider,
-                shape = RoundedCornerShape(7.dp),
-            )
+            .clip(CircleShape)
+            .background(bg)
             .handCursor()
             .clickable(onClick = onToggle)
-            .padding(horizontal = 9.dp, vertical = 5.dp),
+            .padding(horizontal = 11.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
+        if (checked) {
+            Icon(
+                imageVector = TwilightIcons.Check,
+                contentDescription = null,
+                tint = fg,
+                modifier = Modifier.size(13.dp),
+            )
+        }
         Text(
             text = label,
-            color = if (checked) accentColor else colors.textMuted,
-            style = MaterialTheme.typography.labelSmall,
+            color = fg,
+            style = MaterialTheme.typography.labelMedium,
             fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Normal,
         )
     }

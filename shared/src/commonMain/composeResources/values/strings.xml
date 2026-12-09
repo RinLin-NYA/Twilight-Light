@@ -381,4 +381,18 @@
     <string name="account_switcher_subtitle">Switch accounts on %1$s or edit your guest display name.</string>
     <string name="account_guest_edit_nick">Edit Nickname</string>
     <string name="visibility_consent_subtitle">This room requires you to confirm how you appear in the member list before continuing.</string>
+    <string name="action_back">Back</string>
+    <string name="theme_mode_section_title">Color Mode</string>
+    <string name="theme_mode_system">Follow System</string>
+    <string name="theme_mode_light">Light</string>
+    <string name="theme_mode_dark">Dark</string>
+    <string name="theme_palette_section_title">Color Palette</string>
+    <string name="theme_twilight">Twilight</string>
+    <string name="theme_pure_contrast">Pure</string>
+    <string name="settings_group_personal">Account &amp; Experience</string>
+    <string name="settings_group_system">Alerts, Audio &amp; Storage</string>
+    <string name="settings_summary_cached_messages">%1$d cached messages</string>
+    <string name="settings_summary_voice_muted">Output muted</string>
+    <string name="settings_summary_voice_volume">Output %1$d%</string>
+    <string name="settings_summary_dnd_active">Do Not Disturb active</string>
 </resources>

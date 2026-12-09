@@ -333,7 +333,7 @@ fun AccountAndVoiceDock(
                         icon = TwilightIcons.Settings,
                         contentDescription = stringResource(Res.string.nav_settings),
                         tint = colors.textSecondary,
-                        onClick = { store.openSettings(SettingsTab.MY_ACCOUNT) },
+                        onClick = { store.openSettings() },
                     )
                 }
             }

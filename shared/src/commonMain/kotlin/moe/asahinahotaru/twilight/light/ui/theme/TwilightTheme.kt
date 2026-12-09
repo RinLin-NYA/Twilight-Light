@@ -23,6 +23,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
+enum class ThemeMode {
+    SYSTEM,
+    LIGHT,
+    DARK,
+}
+
 enum class ThemePreset {
     TWILIGHT_DARK,
     ASH,
@@ -30,6 +36,12 @@ enum class ThemePreset {
     PURE_BLACK,
     LIGHT,
     MONET_DYNAMIC,
+}
+
+fun resolveDarkTheme(mode: ThemeMode, systemDark: Boolean): Boolean = when (mode) {
+    ThemeMode.SYSTEM -> systemDark
+    ThemeMode.LIGHT -> false
+    ThemeMode.DARK -> true
 }
 
 enum class MessageDensity {
@@ -195,13 +207,88 @@ private val LightTokens = TwilightColorTokens(
     danger = Color(0xFFD93036),
 )
 
-fun previewTokensFor(preset: ThemePreset, systemDark: Boolean = true): TwilightColorTokens = when (preset) {
-    ThemePreset.TWILIGHT_DARK -> TwilightDarkTokens
-    ThemePreset.ASH -> AshTokens
-    ThemePreset.ONYX -> OnyxTokens
-    ThemePreset.PURE_BLACK -> PureBlackTokens
+private val AshLightTokens = TwilightColorTokens(
+    isDark = false,
+    frameBg = Color(0xFFE6E8EC),
+    railBg = Color(0xFFE6E8EC),
+    sidebarBg = Color(0xFFF2F3F5),
+    chatBg = Color(0xFFFAFAFC),
+    elevatedBg = Color(0xFFFFFFFF),
+    highestBg = Color(0xFFE9EBEE),
+    hoverBg = Color(0x0E1E1F22),
+    selectedBg = Color(0x1F5865F2),
+    divider = Color(0xFFD6D9DF),
+    accent = Color(0xFF5865F2),
+    onAccent = Color(0xFFFFFFFF),
+    accentMuted = Color(0x1F5865F2),
+    textPrimary = Color(0xFF1E1F22),
+    textSecondary = Color(0xFF4E5058),
+    textMuted = Color(0xFF7A7E87),
+    mentionBg = Color(0x22D97706),
+    mentionBar = Color(0xFFD97706),
+    online = Color(0xFF23A55A),
+    idle = Color(0xFFD99316),
+    dnd = Color(0xFFDA373C),
+    danger = Color(0xFFD93036),
+)
+
+private val OnyxLightTokens = TwilightColorTokens(
+    isDark = false,
+    frameBg = Color(0xFFDFE2EA),
+    railBg = Color(0xFFDFE2EA),
+    sidebarBg = Color(0xFFECEEF4),
+    chatBg = Color(0xFFF7F8FB),
+    elevatedBg = Color(0xFFFFFFFF),
+    highestBg = Color(0xFFE2E5EE),
+    hoverBg = Color(0x0F141720),
+    selectedBg = Color(0x1E6557E5),
+    divider = Color(0xFFCFD4E0),
+    accent = Color(0xFF6557E5),
+    onAccent = Color(0xFFFFFFFF),
+    accentMuted = Color(0x1E6557E5),
+    textPrimary = Color(0xFF141720),
+    textSecondary = Color(0xFF454B5E),
+    textMuted = Color(0xFF70778C),
+    mentionBg = Color(0x22D97706),
+    mentionBar = Color(0xFFD97706),
+    online = Color(0xFF23A55A),
+    idle = Color(0xFFD99316),
+    dnd = Color(0xFFDA373C),
+    danger = Color(0xFFD93036),
+)
+
+private val PureLightTokens = TwilightColorTokens(
+    isDark = false,
+    frameBg = Color(0xFFF0F1F5),
+    railBg = Color(0xFFF0F1F5),
+    sidebarBg = Color(0xFFF8F9FB),
+    chatBg = Color(0xFFFFFFFF),
+    elevatedBg = Color(0xFFFFFFFF),
+    highestBg = Color(0xFFECEDF2),
+    hoverBg = Color(0x0F0F1117),
+    selectedBg = Color(0x1E6B5CE7),
+    divider = Color(0xFFDCDEE6),
+    accent = Color(0xFF6B5CE7),
+    onAccent = Color(0xFFFFFFFF),
+    accentMuted = Color(0x1E6B5CE7),
+    textPrimary = Color(0xFF0F1117),
+    textSecondary = Color(0xFF424754),
+    textMuted = Color(0xFF6D7382),
+    mentionBg = Color(0x22D97706),
+    mentionBar = Color(0xFFD97706),
+    online = Color(0xFF1F9A52),
+    idle = Color(0xFFD99316),
+    dnd = Color(0xFFDA373C),
+    danger = Color(0xFFD93036),
+)
+
+fun previewTokensFor(preset: ThemePreset, darkTheme: Boolean = true): TwilightColorTokens = when (preset) {
+    ThemePreset.TWILIGHT_DARK -> if (darkTheme) TwilightDarkTokens else LightTokens
+    ThemePreset.ASH -> if (darkTheme) AshTokens else AshLightTokens
+    ThemePreset.ONYX -> if (darkTheme) OnyxTokens else OnyxLightTokens
+    ThemePreset.PURE_BLACK -> if (darkTheme) PureBlackTokens else PureLightTokens
     ThemePreset.LIGHT -> LightTokens
-    ThemePreset.MONET_DYNAMIC -> if (systemDark) TwilightDarkTokens else LightTokens
+    ThemePreset.MONET_DYNAMIC -> if (darkTheme) TwilightDarkTokens else LightTokens
 }
 
 private fun monetTokensFrom(scheme: ColorScheme, isDark: Boolean): TwilightColorTokens =
@@ -284,29 +371,31 @@ private fun animateToken(target: Color): Color {
 @Composable
 fun TwilightTheme(
     preset: ThemePreset = ThemePreset.TWILIGHT_DARK,
+    themeMode: ThemeMode = ThemeMode.SYSTEM,
     content: @Composable () -> Unit,
 ) {
     val systemDark = isSystemInDarkTheme()
+    val effectiveDark = if (preset == ThemePreset.LIGHT) {
+        false
+    } else {
+        resolveDarkTheme(themeMode, systemDark)
+    }
     val dynamicScheme = if (preset == ThemePreset.MONET_DYNAMIC) {
-        platformDynamicColorScheme(darkTheme = systemDark)
+        platformDynamicColorScheme(darkTheme = effectiveDark)
     } else {
         null
     }
 
     val targetTokens = when (preset) {
-        ThemePreset.TWILIGHT_DARK -> TwilightDarkTokens
-        ThemePreset.ASH -> AshTokens
-        ThemePreset.ONYX -> OnyxTokens
-        ThemePreset.PURE_BLACK -> PureBlackTokens
-        ThemePreset.LIGHT -> LightTokens
         ThemePreset.MONET_DYNAMIC -> if (dynamicScheme != null) {
-            monetTokensFrom(dynamicScheme, systemDark)
-        } else if (systemDark) {
-            TwilightDarkTokens
+            monetTokensFrom(dynamicScheme, effectiveDark)
         } else {
-            LightTokens
+            previewTokensFor(ThemePreset.TWILIGHT_DARK, darkTheme = effectiveDark)
         }
+        else -> previewTokensFor(preset, darkTheme = effectiveDark)
     }
+
+    ConfigureSystemBars(isDark = targetTokens.isDark)
 
     val animatedTokens = targetTokens.copy(
         frameBg = animateToken(targetTokens.frameBg),

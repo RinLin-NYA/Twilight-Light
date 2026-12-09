@@ -613,13 +613,14 @@ private fun DirectMessagesSidebarContent(
                 )
                 val searchState = rememberTextFieldState(initialText = state.socialSearchQuery)
                 LaunchedEffect(state.socialSearchQuery) {
-                    if (state.socialSearchQuery != searchState.text.toString()) {
-                        searchState.setTextAndPlaceCursorAtEnd(state.socialSearchQuery)
+                    val authoritative = store.state.value.socialSearchQuery
+                    if (authoritative != searchState.text.toString()) {
+                        searchState.setTextAndPlaceCursorAtEnd(authoritative)
                     }
                 }
                 LaunchedEffect(searchState) {
                     snapshotFlow { searchState.text.toString() }.collect { q ->
-                        if (q != state.socialSearchQuery) store.updateSocialSearchQuery(q)
+                        if (q != store.state.value.socialSearchQuery) store.updateSocialSearchQuery(q)
                     }
                 }
                 Box(modifier = Modifier.weight(1f)) {

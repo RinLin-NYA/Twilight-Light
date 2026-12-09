@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -115,6 +116,7 @@ fun DesktopBaseplate(
         modifier = Modifier
             .fillMaxSize()
             .background(colors.frameBg)
+            .safeDrawingPadding()
             .padding(top = 8.dp, bottom = 8.dp, end = 8.dp),
     ) {
         Row(modifier = Modifier.fillMaxSize()) {

@@ -21,6 +21,7 @@ import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatRoomProtocol
 import moe.asahinahotaru.twilight.light.storage.DatabaseManager
 import moe.asahinahotaru.twilight.light.storage.meta.Server_profile
 import moe.asahinahotaru.twilight.light.ui.theme.MessageDensity
+import moe.asahinahotaru.twilight.light.ui.theme.ThemeMode
 import moe.asahinahotaru.twilight.light.ui.theme.ThemePreset
 
 enum class AppLanguage(val tag: String?) {
@@ -142,9 +143,25 @@ class AppMetaRepository(
 
     fun setActiveServerId(serverId: String) = setSetting(KEY_ACTIVE_SERVER, serverId)
 
+    fun getThemeMode(): ThemeMode {
+        val raw = getSetting(KEY_THEME_MODE)
+        if (raw != null) {
+            return runCatching { ThemeMode.valueOf(raw) }.getOrDefault(ThemeMode.SYSTEM)
+        }
+        // Smart migration for installs created before ThemeMode existed
+        return when (getSetting(KEY_THEME_PRESET)) {
+            null, ThemePreset.MONET_DYNAMIC.name -> ThemeMode.SYSTEM
+            ThemePreset.LIGHT.name -> ThemeMode.LIGHT
+            else -> ThemeMode.DARK
+        }
+    }
+
+    fun setThemeMode(mode: ThemeMode) = setSetting(KEY_THEME_MODE, mode.name)
+
     fun getThemePreset(): ThemePreset {
         val raw = getSetting(KEY_THEME_PRESET) ?: return ThemePreset.TWILIGHT_DARK
         if (raw == "DISCORD_DARK") return ThemePreset.ASH
+        if (raw == ThemePreset.LIGHT.name) return ThemePreset.TWILIGHT_DARK
         return runCatching { ThemePreset.valueOf(raw) }.getOrDefault(ThemePreset.TWILIGHT_DARK)
     }
 
@@ -262,6 +279,7 @@ class AppMetaRepository(
     companion object {
         private const val KEY_ACTIVE_SERVER = "active_server_id"
         private const val KEY_ACTIVE_ACCOUNT_PREFIX = "active_account:"
+        private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_THEME_PRESET = "theme_preset"
         private const val KEY_MESSAGE_DENSITY = "message_density"
         private const val KEY_APP_LANGUAGE = "app_language"

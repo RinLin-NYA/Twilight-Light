@@ -40,8 +40,15 @@ import moe.asahinahotaru.twilight.light.renderer.ast.MessageSegment
 import moe.asahinahotaru.twilight.light.renderer.parser.SekaiMessageParser
 import moe.asahinahotaru.twilight.light.storage.repository.CachedMessageModel
 import moe.asahinahotaru.twilight.light.ui.components.MessageSearchEngine
+import moe.asahinahotaru.twilight.light.ui.settings.ExpressivePosition
+import moe.asahinahotaru.twilight.light.ui.settings.expressivePositionFor
+import moe.asahinahotaru.twilight.light.ui.theme.ThemeMode
+import moe.asahinahotaru.twilight.light.ui.theme.ThemePreset
+import moe.asahinahotaru.twilight.light.ui.theme.previewTokensFor
+import moe.asahinahotaru.twilight.light.ui.theme.resolveDarkTheme
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -348,5 +355,29 @@ class ProtocolParityTest {
         )
         val encoded = TwilightJson.encodeToString(ChatDisplayPreferences.serializer(), display)
         assertEquals(display, TwilightJson.decodeFromString(ChatDisplayPreferences.serializer(), encoded))
+    }
+
+    @Test
+    fun themeModeFollowSystemAndExpressivePositions() {
+        assertTrue(resolveDarkTheme(ThemeMode.SYSTEM, systemDark = true))
+        assertFalse(resolveDarkTheme(ThemeMode.SYSTEM, systemDark = false))
+        assertFalse(resolveDarkTheme(ThemeMode.LIGHT, systemDark = true))
+        assertTrue(resolveDarkTheme(ThemeMode.DARK, systemDark = false))
+
+        for (preset in listOf(
+            ThemePreset.TWILIGHT_DARK,
+            ThemePreset.ASH,
+            ThemePreset.ONYX,
+            ThemePreset.PURE_BLACK,
+            ThemePreset.MONET_DYNAMIC,
+        )) {
+            assertTrue(previewTokensFor(preset, darkTheme = true).isDark)
+            assertFalse(previewTokensFor(preset, darkTheme = false).isDark)
+        }
+
+        assertEquals(ExpressivePosition.SINGLE, expressivePositionFor(0, 1))
+        assertEquals(ExpressivePosition.TOP, expressivePositionFor(0, 3))
+        assertEquals(ExpressivePosition.MIDDLE, expressivePositionFor(1, 3))
+        assertEquals(ExpressivePosition.BOTTOM, expressivePositionFor(2, 3))
     }
 }

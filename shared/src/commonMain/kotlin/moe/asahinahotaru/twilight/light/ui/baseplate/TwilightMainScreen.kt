@@ -20,7 +20,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -41,6 +41,8 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -85,6 +87,14 @@ fun TwilightMainScreen(
         store.start()
     }
     val state by store.state.collectAsState()
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    LaunchedEffect(state.showSettingsDialog) {
+        if (state.showSettingsDialog) {
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
+        }
+    }
     val scrollRegistry = remember { TimelineScrollRegistry() }
     val baseDensity = LocalDensity.current
     val effectiveDensity = remember(baseDensity, state.uiScaleOverride, platformInfo.isMobile) {
@@ -103,13 +113,15 @@ fun TwilightMainScreen(
 
     ProvideAppLocale(language = state.appLanguage) {
         CompositionLocalProvider(LocalDensity provides effectiveDensity) {
-            TwilightTheme(preset = state.themePreset) {
+            TwilightTheme(
+                preset = state.themePreset,
+                themeMode = state.themeMode,
+            ) {
                 val colors = LocalTwilightColors.current
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(colors.frameBg)
-                        .safeDrawingPadding()
                         .onPreviewKeyEvent { keyEvent ->
                             if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                             when {
@@ -344,6 +356,7 @@ fun TwilightMainScreen(
                             onDismiss = store::dismissAlertToast,
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
+                                .statusBarsPadding()
                                 .padding(top = 56.dp, end = 16.dp),
                         )
                     }

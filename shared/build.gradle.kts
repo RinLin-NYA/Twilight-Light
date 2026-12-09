@@ -92,6 +92,7 @@ kotlin {
             implementation(libs.coil.network.ktor3)
         }
         androidMain.dependencies {
+            implementation(libs.androidx.activity.compose)
             implementation(libs.compose.uiToolingPreview)
             implementation(libs.compose.uiTooling)
             implementation(libs.androidx.browser)

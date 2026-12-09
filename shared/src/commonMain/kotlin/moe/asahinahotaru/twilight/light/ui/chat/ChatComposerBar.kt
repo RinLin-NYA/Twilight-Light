@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -118,14 +120,15 @@ fun ChatComposerBar(
 
     val textFieldState = rememberTextFieldState(initialText = state.draftText)
     LaunchedEffect(state.draftText) {
-        if (state.draftText != textFieldState.text.toString()) {
-            textFieldState.setTextAndPlaceCursorAtEnd(state.draftText)
+        val authoritativeDraft = store.state.value.draftText
+        if (authoritativeDraft != textFieldState.text.toString()) {
+            textFieldState.setTextAndPlaceCursorAtEnd(authoritativeDraft)
         }
     }
     LaunchedEffect(textFieldState) {
-        snapshotFlow { textFieldState.text.toString() }.collect { currentText ->
-            if (currentText != state.draftText) {
-                store.updateDraft(currentText)
+        snapshotFlow { textFieldState.text.toString() }.collect { editorText ->
+            if (editorText != store.state.value.draftText) {
+                store.updateDraft(editorText)
             }
         }
     }
@@ -169,8 +172,10 @@ fun ChatComposerBar(
     }
 
     fun acceptMentionCandidate(candidate: MentionCandidate) {
-        val query = activeMentionQuery ?: return
-        val (updatedText, nextCursor) = MentionProtocol.applyCandidate(currentText, query, candidate)
+        val text = textFieldState.text.toString()
+        val cursor = textFieldState.selection.start.coerceIn(0, text.length)
+        val query = MentionProtocol.findActiveQuery(text, cursor) ?: activeMentionQuery ?: return
+        val (updatedText, nextCursor) = MentionProtocol.applyCandidate(text, query, candidate)
         textFieldState.edit {
             replace(0, length, updatedText)
             selection = TextRange(nextCursor.coerceIn(0, updatedText.length))
@@ -190,10 +195,12 @@ fun ChatComposerBar(
         mutableIntStateOf(0)
     }
     fun acceptEmojiCandidate(entry: EmojiEntry) {
-        val trigger = activeEmojiTrigger ?: return
-        val start = trigger.first
+        val text = textFieldState.text.toString()
+        val cursor = textFieldState.selection.start.coerceIn(0, text.length)
+        val trigger = findInlineTrigger(text, cursor, ':') ?: activeEmojiTrigger ?: return
+        val start = trigger.first.coerceIn(0, cursor)
         val insertion = ":${entry.shortcode}: "
-        val updated = currentText.substring(0, start) + insertion + currentText.substring(cursorPos)
+        val updated = text.substring(0, start) + insertion + text.substring(cursor)
         val nextCursor = start + insertion.length
         textFieldState.edit {
             replace(0, length, updated)
@@ -221,10 +228,12 @@ fun ChatComposerBar(
         mutableIntStateOf(0)
     }
     fun acceptStickerCandidate(entry: StickerEntry) {
-        val trigger = activeStickerTrigger ?: return
-        val start = trigger.first
+        val text = textFieldState.text.toString()
+        val cursor = textFieldState.selection.start.coerceIn(0, text.length)
+        val trigger = findInlineTrigger(text, cursor, '[') ?: activeStickerTrigger ?: return
+        val start = trigger.first.coerceIn(0, cursor)
         val insertion = "[${entry.code}] "
-        val updated = currentText.substring(0, start) + insertion + currentText.substring(cursorPos)
+        val updated = text.substring(0, start) + insertion + text.substring(cursor)
         val nextCursor = start + insertion.length
         textFieldState.edit {
             replace(0, length, updated)
@@ -236,11 +245,12 @@ fun ChatComposerBar(
     var showFormatToolbar by remember { mutableStateOf(false) }
 
     fun wrapSelection(prefix: String, suffix: String = prefix) {
+        val text = textFieldState.text.toString()
         val sel = textFieldState.selection
-        val start = minOf(sel.start, sel.end).coerceIn(0, currentText.length)
-        val end = maxOf(sel.start, sel.end).coerceIn(start, currentText.length)
-        val selected = currentText.substring(start, end)
-        val updated = currentText.substring(0, start) + prefix + selected + suffix + currentText.substring(end)
+        val start = minOf(sel.start, sel.end).coerceIn(0, text.length)
+        val end = maxOf(sel.start, sel.end).coerceIn(start, text.length)
+        val selected = text.substring(start, end)
+        val updated = text.substring(0, start) + prefix + selected + suffix + text.substring(end)
         val nextCursor = if (selected.isEmpty()) start + prefix.length else start + prefix.length + selected.length + suffix.length
         textFieldState.edit {
             replace(0, length, updated)
@@ -250,9 +260,11 @@ fun ChatComposerBar(
     }
 
     fun prefixCurrentLine(prefix: String) {
-        val lineStart = currentText.lastIndexOf('\n', (cursorPos - 1).coerceAtLeast(0)).let { if (it < 0) 0 else it + 1 }
-        val updated = currentText.substring(0, lineStart) + prefix + currentText.substring(lineStart)
-        val nextCursor = cursorPos + prefix.length
+        val text = textFieldState.text.toString()
+        val cursor = textFieldState.selection.start.coerceIn(0, text.length)
+        val lineStart = text.lastIndexOf('\n', (cursor - 1).coerceAtLeast(0)).let { if (it < 0) 0 else it + 1 }
+        val updated = text.substring(0, lineStart) + prefix + text.substring(lineStart)
+        val nextCursor = cursor + prefix.length
         textFieldState.edit {
             replace(0, length, updated)
             selection = TextRange(nextCursor.coerceIn(0, updated.length))
@@ -287,6 +299,8 @@ fun ChatComposerBar(
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .navigationBarsPadding()
+            .imePadding()
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -638,8 +652,10 @@ fun ChatComposerBar(
                     contentDescription = stringResource(Res.string.action_mention),
                     active = activeMentionQuery != null,
                     onClick = {
-                        val before = currentText.substring(0, cursorPos)
-                        val after = currentText.substring(cursorPos)
+                        val text = textFieldState.text.toString()
+                        val cursor = textFieldState.selection.start.coerceIn(0, text.length)
+                        val before = text.substring(0, cursor)
+                        val after = text.substring(cursor)
                         val prefix = if (before.isNotEmpty() && !before.last().isWhitespace()) " @" else "@"
                         val updated = "$before$prefix$after"
                         val nextCursor = before.length + prefix.length

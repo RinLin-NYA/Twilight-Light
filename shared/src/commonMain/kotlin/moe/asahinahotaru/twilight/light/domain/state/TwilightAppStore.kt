@@ -101,6 +101,7 @@ import moe.asahinahotaru.twilight.light.storage.repository.CachedMessageModel
 import moe.asahinahotaru.twilight.light.storage.repository.CachedRoomModel
 import moe.asahinahotaru.twilight.light.storage.repository.DeliveryState
 import moe.asahinahotaru.twilight.light.ui.theme.MessageDensity
+import moe.asahinahotaru.twilight.light.ui.theme.ThemeMode
 import moe.asahinahotaru.twilight.light.ui.theme.ThemePreset
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -142,6 +143,7 @@ data class TwilightUiState(
     val accountsForServer: List<AccountSlotRecord> = emptyList(),
     val authBusy: Boolean = false,
     val workspaceSection: WorkspaceSection = WorkspaceSection.PUBLIC_ROOMS,
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val themePreset: ThemePreset = ThemePreset.TWILIGHT_DARK,
     val messageDensity: MessageDensity = MessageDensity.COZY,
     val appLanguage: AppLanguage = AppLanguage.SYSTEM,
@@ -204,6 +206,7 @@ data class TwilightUiState(
     val serverTestResult: ServerConnectivityResult? = null,
     val showSettingsDialog: Boolean = false,
     val settingsTab: SettingsTab = SettingsTab.MY_ACCOUNT,
+    val settingsMobileInDetail: Boolean = false,
     val showJoinRoomDialog: Boolean = false,
     val joinRoomInitialTab: Int = 0,
     val showAccountSwitcherDialog: Boolean = false,
@@ -331,6 +334,7 @@ class TwilightAppStore(
         val servers = metaRepository.ensureDefaultServerSeeded(now)
         val savedServerId = metaRepository.getActiveServerId()
         val activeServer = servers.firstOrNull { it.id == savedServerId } ?: servers.first()
+        val themeMode = metaRepository.getThemeMode()
         val theme = metaRepository.getThemePreset()
         val messageDensity = metaRepository.getMessageDensity()
         val appLanguage = metaRepository.getAppLanguage()
@@ -342,6 +346,7 @@ class TwilightAppStore(
             it.copy(
                 servers = servers,
                 activeServer = activeServer,
+                themeMode = themeMode,
                 themePreset = theme,
                 messageDensity = messageDensity,
                 appLanguage = appLanguage,
@@ -492,9 +497,15 @@ class TwilightAppStore(
         }
     }
 
+    fun setThemeMode(mode: ThemeMode) {
+        metaRepository.setThemeMode(mode)
+        _state.update { it.copy(themeMode = mode) }
+    }
+
     fun setThemePreset(preset: ThemePreset) {
-        metaRepository.setThemePreset(preset)
-        _state.update { it.copy(themePreset = preset) }
+        val normalized = if (preset == ThemePreset.LIGHT) ThemePreset.TWILIGHT_DARK else preset
+        metaRepository.setThemePreset(normalized)
+        _state.update { it.copy(themePreset = normalized) }
     }
 
     fun setMessageDensity(density: MessageDensity) {
@@ -502,13 +513,19 @@ class TwilightAppStore(
         _state.update { it.copy(messageDensity = density) }
     }
 
-    fun openSettings(tab: SettingsTab = SettingsTab.MY_ACCOUNT) {
-        if (tab == SettingsTab.VOICE_AUDIO) {
+    fun openSettings(tab: SettingsTab? = null) {
+        val targetTab = tab ?: SettingsTab.MY_ACCOUNT
+        refreshStorageStats()
+        if (targetTab == SettingsTab.VOICE_AUDIO) {
             voiceController.refreshAudioDevices()
-        } else if (tab == SettingsTab.STORAGE_ABOUT) {
-            refreshStorageStats()
         }
-        _state.update { it.copy(showSettingsDialog = true, settingsTab = tab) }
+        _state.update {
+            it.copy(
+                showSettingsDialog = true,
+                settingsTab = targetTab,
+                settingsMobileInDetail = tab != null,
+            )
+        }
     }
 
     fun selectSettingsTab(tab: SettingsTab) {
@@ -517,7 +534,11 @@ class TwilightAppStore(
         } else if (tab == SettingsTab.STORAGE_ABOUT) {
             refreshStorageStats()
         }
-        _state.update { it.copy(settingsTab = tab) }
+        _state.update { it.copy(settingsTab = tab, settingsMobileInDetail = true) }
+    }
+
+    fun exitSettingsMobileDetail() {
+        _state.update { it.copy(settingsMobileInDetail = false) }
     }
 
     fun updateChatDisplayPreferences(transform: (ChatDisplayPreferences) -> ChatDisplayPreferences) {
@@ -2666,7 +2687,12 @@ class TwilightAppStore(
     fun setShowAddServerDialog(show: Boolean) {
         if (show) openAddServerDialog() else dismissServerDialog()
     }
-    fun setShowSettingsDialog(show: Boolean) = _state.update { it.copy(showSettingsDialog = show) }
+    fun setShowSettingsDialog(show: Boolean) = _state.update {
+        it.copy(
+            showSettingsDialog = show,
+            settingsMobileInDetail = if (show) it.settingsMobileInDetail else false,
+        )
+    }
     fun setShowJoinRoomDialog(show: Boolean) {
         _state.update {
             it.copy(

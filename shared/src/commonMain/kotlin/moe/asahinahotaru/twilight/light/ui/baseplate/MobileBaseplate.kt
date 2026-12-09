@@ -21,8 +21,10 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -32,6 +34,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -44,6 +48,7 @@ import moe.asahinahotaru.twilight.light.ui.sidebar.AccountAndVoiceDock
 import moe.asahinahotaru.twilight.light.ui.sidebar.ChannelSidebar
 import moe.asahinahotaru.twilight.light.ui.sidebar.ServerRail
 import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightColors
+import moe.asahinahotaru.twilight.light.ui.theme.PlatformBackHandler
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -62,6 +67,8 @@ fun MobileBaseplate(
 ) {
     val colors = LocalTwilightColors.current
     val density = LocalDensity.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
     val canOpenMembers = state.workspaceSection != WorkspaceSection.DIRECT_MESSAGES
     val bottomDockPadding = if (state.voice.joined) 176.dp else 96.dp
@@ -81,11 +88,15 @@ fun MobileBaseplate(
         val springSpec = spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
 
         fun openLeft() {
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
             scope.launch { offsetX.animateTo(leftWidthPx, springSpec) }
         }
 
         fun openRight() {
             if (!canOpenMembers) return
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
             scope.launch { offsetX.animateTo(-rightWidthPx, springSpec) }
         }
 
@@ -99,6 +110,11 @@ fun MobileBaseplate(
             currentOffset < 0f -> (-currentOffset / rightWidthPx).coerceIn(0f, 1f) * 0.45f
             else -> 0f
         }
+
+        PlatformBackHandler(
+            enabled = !state.showSettingsDialog && abs(currentOffset) > 10f,
+            onBack = ::closeToCenter,
+        )
 
         Box(
             modifier = Modifier
@@ -132,6 +148,8 @@ fun MobileBaseplate(
                         .align(Alignment.CenterStart)
                         .width(leftWidthDp)
                         .fillMaxHeight()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
                         .padding(vertical = 4.dp),
                 ) {
                     Row(modifier = Modifier.fillMaxSize()) {
@@ -182,6 +200,8 @@ fun MobileBaseplate(
                         .align(Alignment.CenterEnd)
                         .width(rightWidthDp)
                         .fillMaxHeight()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
                         .padding(vertical = 4.dp, horizontal = 4.dp),
                 )
             }

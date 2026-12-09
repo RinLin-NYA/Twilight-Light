@@ -381,4 +381,18 @@
     <string name="account_switcher_subtitle">切换 %1$s 上的账号，或直接修改当前访客昵称。</string>
     <string name="account_guest_edit_nick">修改昵称</string>
     <string name="visibility_consent_subtitle">此房间要求你在继续前确认自己在本房间成员列表中的显示状态。</string>
+    <string name="action_back">返回</string>
+    <string name="theme_mode_section_title">明暗模式</string>
+    <string name="theme_mode_system">跟随系统</string>
+    <string name="theme_mode_light">浅色</string>
+    <string name="theme_mode_dark">深色</string>
+    <string name="theme_palette_section_title">配色方案</string>
+    <string name="theme_twilight">暮光</string>
+    <string name="theme_pure_contrast">纯净高对比</string>
+    <string name="settings_group_personal">账号与体验</string>
+    <string name="settings_group_system">通知、音频与存储</string>
+    <string name="settings_summary_cached_messages">已缓存 %1$d 条消息</string>
+    <string name="settings_summary_voice_muted">输出已静音</string>
+    <string name="settings_summary_voice_volume">输出音量 %1$d%</string>
+    <string name="settings_summary_dnd_active">免打扰已开启</string>
 </resources>

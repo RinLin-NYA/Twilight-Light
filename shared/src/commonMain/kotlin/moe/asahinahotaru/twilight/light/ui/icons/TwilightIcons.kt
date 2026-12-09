@@ -394,6 +394,16 @@ object TwilightIcons {
         }
     }
 
+    val ArrowBack: ImageVector by lazy {
+        strokeIcon("ArrowBack") {
+            moveTo(19f, 12f)
+            lineTo(5.5f, 12f)
+            moveTo(11.5f, 6f)
+            lineTo(5.5f, 12f)
+            lineTo(11.5f, 18f)
+        }
+    }
+
     private fun strokeIcon(
         name: String,
         strokeWidth: Float = 1.9f,
