@@ -39,6 +39,7 @@ import twilight_light.shared.generated.resources.settings_audio_processing_secti
 import twilight_light.shared.generated.resources.settings_embedded_audio_volume
 import twilight_light.shared.generated.resources.settings_voice_aec
 import twilight_light.shared.generated.resources.settings_voice_agc
+import twilight_light.shared.generated.resources.settings_voice_devices_section
 import twilight_light.shared.generated.resources.settings_voice_no_devices
 import twilight_light.shared.generated.resources.settings_voice_ns
 import twilight_light.shared.generated.resources.voice_input_device_section
@@ -101,53 +102,45 @@ internal fun VoiceAudioSettingsContent(
         }
     }
 
+    // Audio Input & Output Device Dropdowns
+    val defaultDeviceLabel = stringResource(Res.string.voice_system_default_device)
     if (voice.inputDevices.isNotEmpty() || voice.outputDevices.isNotEmpty()) {
-        val inputCount = 1 + voice.inputDevices.size
+        val inputOptions: List<Pair<String?, String>> = buildList {
+            add(null to defaultDeviceLabel)
+            voice.inputDevices.forEach { dev -> add(dev.id to dev.label) }
+        }
+        val outputOptions: List<Pair<String?, String>> = buildList {
+            add(null to defaultDeviceLabel)
+            voice.outputDevices.forEach { dev -> add(dev.id to dev.label) }
+        }
+        val hasOutput = voice.outputDevices.isNotEmpty()
         ExpressiveSettingsGroup(
-            title = stringResource(Res.string.voice_input_device_section),
+            title = stringResource(Res.string.settings_voice_devices_section),
             trailing = {
                 TextButton(onClick = store::refreshVoiceDevices) {
                     Text(stringResource(Res.string.voice_refresh_devices))
                 }
             },
         ) {
-            ExpressiveRadioItem(
-                title = stringResource(Res.string.voice_system_default_device),
-                selected = voice.selectedInputDeviceId == null,
-                position = expressivePositionFor(0, inputCount),
-                onClick = { store.selectVoiceInputDevice(null) },
+            ExpressiveDropdownItem(
+                title = stringResource(Res.string.voice_input_device_section),
+                options = inputOptions,
+                selected = voice.selectedInputDeviceId,
+                onSelect = store::selectVoiceInputDevice,
+                position = if (hasOutput) ExpressivePosition.TOP else ExpressivePosition.SINGLE,
             )
-            voice.inputDevices.forEachIndexed { idx, dev ->
-                ExpressiveRadioItem(
-                    title = dev.label,
-                    selected = voice.selectedInputDeviceId == dev.id,
-                    position = expressivePositionFor(idx + 1, inputCount),
-                    onClick = { store.selectVoiceInputDevice(dev.id) },
+            if (hasOutput) {
+                ExpressiveDropdownItem(
+                    title = stringResource(Res.string.voice_output_device_section),
+                    options = outputOptions,
+                    selected = voice.selectedOutputDeviceId,
+                    onSelect = store::selectVoiceOutputDevice,
+                    position = ExpressivePosition.BOTTOM,
                 )
-            }
-        }
-
-        if (voice.outputDevices.isNotEmpty()) {
-            val outputCount = 1 + voice.outputDevices.size
-            ExpressiveSettingsGroup(title = stringResource(Res.string.voice_output_device_section)) {
-                ExpressiveRadioItem(
-                    title = stringResource(Res.string.voice_system_default_device),
-                    selected = voice.selectedOutputDeviceId == null,
-                    position = expressivePositionFor(0, outputCount),
-                    onClick = { store.selectVoiceOutputDevice(null) },
-                )
-                voice.outputDevices.forEachIndexed { idx, dev ->
-                    ExpressiveRadioItem(
-                        title = dev.label,
-                        selected = voice.selectedOutputDeviceId == dev.id,
-                        position = expressivePositionFor(idx + 1, outputCount),
-                        onClick = { store.selectVoiceOutputDevice(dev.id) },
-                    )
-                }
             }
         }
     } else {
-        ExpressiveSettingsGroup(title = stringResource(Res.string.voice_input_device_section)) {
+        ExpressiveSettingsGroup(title = stringResource(Res.string.settings_voice_devices_section)) {
             ExpressiveSettingsItem(position = ExpressivePosition.SINGLE) {
                 Text(
                     text = stringResource(Res.string.settings_voice_no_devices),

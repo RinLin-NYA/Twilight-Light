@@ -129,8 +129,10 @@ enum class SettingsTab {
     CHAT_INPUT,
     NOTIFICATIONS_PRESENCE,
     VOICE_AUDIO,
-    CONNECTION_STORAGE,
-    ADVANCED_ABOUT,
+    NETWORK_CONNECTION,
+    STORAGE_DATA,
+    ADVANCED,
+    ABOUT,
 }
 
 data class ChannelNavEntry(
@@ -668,7 +670,7 @@ class TwilightAppStore(
     fun selectSettingsTab(tab: SettingsTab) {
         if (tab == SettingsTab.VOICE_AUDIO) {
             voiceController.refreshAudioDevices()
-        } else if (tab == SettingsTab.CONNECTION_STORAGE) {
+        } else if (tab == SettingsTab.STORAGE_DATA) {
             refreshStorageStats()
         }
         _state.update { it.copy(settingsTab = tab, settingsMobileInDetail = true) }
@@ -3231,6 +3233,7 @@ class TwilightAppStore(
 
     fun toggleMembersPane() = _state.update { it.copy(showMembersPane = !it.showMembersPane) }
     fun toggleStickerPicker() = _state.update { it.copy(showStickerPicker = !it.showStickerPicker) }
+    fun setShowStickerPicker(show: Boolean) = _state.update { it.copy(showStickerPicker = show) }
     fun setShowAddServerDialog(show: Boolean) {
         if (show) openAddServerDialog() else dismissServerDialog()
     }

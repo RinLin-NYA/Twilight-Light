@@ -60,6 +60,7 @@ import moe.asahinahotaru.twilight.light.ui.theme.ThemePaletteStyle
 import moe.asahinahotaru.twilight.light.ui.theme.ThemePreset
 import moe.asahinahotaru.twilight.light.ui.theme.formatHexColor
 import moe.asahinahotaru.twilight.light.ui.theme.parseHexColorArgb
+import moe.asahinahotaru.twilight.light.ui.theme.platformDynamicSeedColor
 import moe.asahinahotaru.twilight.light.ui.theme.previewTokensFor
 import moe.asahinahotaru.twilight.light.ui.theme.resolveDarkTheme
 import org.jetbrains.compose.resources.stringResource
@@ -117,17 +118,17 @@ internal fun AppearanceSettingsContent(
 
     // 1. Color Mode, Palettes, Custom Seed, Palette Style & AMOLED
     ExpressiveSettingsGroup(title = stringResource(Res.string.theme_mode_section_title)) {
-        ExpressiveSettingsItem(position = ExpressivePosition.TOP) {
-            ExpressiveConnectedButtonGroup(
-                options = listOf(
-                    ThemeMode.SYSTEM to stringResource(Res.string.theme_mode_system),
-                    ThemeMode.LIGHT to stringResource(Res.string.theme_mode_light),
-                    ThemeMode.DARK to stringResource(Res.string.theme_mode_dark),
-                ),
-                selected = state.themeMode,
-                onSelect = store::setThemeMode,
-            )
-        }
+        ExpressiveDropdownItem(
+            title = stringResource(Res.string.theme_mode_section_title),
+            options = listOf(
+                ThemeMode.SYSTEM to stringResource(Res.string.theme_mode_system),
+                ThemeMode.LIGHT to stringResource(Res.string.theme_mode_light),
+                ThemeMode.DARK to stringResource(Res.string.theme_mode_dark),
+            ),
+            selected = state.themeMode,
+            onSelect = store::setThemeMode,
+            position = ExpressivePosition.TOP,
+        )
 
         ExpressiveSettingsItem(position = ExpressivePosition.MIDDLE) {
             Text(
@@ -149,6 +150,7 @@ internal fun AppearanceSettingsContent(
                     ThemePreset.MONET_DYNAMIC to stringResource(Res.string.theme_monet_dynamic),
                     ThemePreset.CUSTOM_SEED to stringResource(Res.string.theme_custom_seed),
                 )
+                val monetSeed = platformDynamicSeedColor()
                 for ((preset, label) in presets) {
                     val preview = previewTokensFor(
                         preset = preset,
@@ -156,6 +158,7 @@ internal fun AppearanceSettingsContent(
                         paletteStyle = state.themePaletteStyle,
                         customSeedArgb = state.customSeedColorArgb,
                         amoledPureBlack = state.amoledPureBlack,
+                        dynamicSeedColor = monetSeed,
                     )
                     val selected = state.themePreset == preset ||
                         (preset == ThemePreset.TWILIGHT_DARK && (state.themePreset == ThemePreset.LIGHT || state.themePreset == ThemePreset.PURE_BLACK))
@@ -311,25 +314,19 @@ internal fun AppearanceSettingsContent(
             }
         }
 
-        ExpressiveSettingsItem(position = ExpressivePosition.MIDDLE) {
-            Text(
-                text = stringResource(Res.string.theme_palette_style_title),
-                color = colors.textSecondary,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Medium,
-            )
-            ExpressivePillWrapGroup(
-                options = listOf(
-                    ThemePaletteStyle.TONAL_SPOT to stringResource(Res.string.palette_style_tonal),
-                    ThemePaletteStyle.VIBRANT to stringResource(Res.string.palette_style_vibrant),
-                    ThemePaletteStyle.EXPRESSIVE to stringResource(Res.string.palette_style_expressive),
-                    ThemePaletteStyle.NEUTRAL to stringResource(Res.string.palette_style_neutral),
-                    ThemePaletteStyle.MONOCHROME to stringResource(Res.string.palette_style_monochrome),
-                ),
-                selected = state.themePaletteStyle,
-                onSelect = store::setThemePaletteStyle,
-            )
-        }
+        ExpressiveDropdownItem(
+            title = stringResource(Res.string.theme_palette_style_title),
+            options = listOf(
+                ThemePaletteStyle.TONAL_SPOT to stringResource(Res.string.palette_style_tonal),
+                ThemePaletteStyle.VIBRANT to stringResource(Res.string.palette_style_vibrant),
+                ThemePaletteStyle.EXPRESSIVE to stringResource(Res.string.palette_style_expressive),
+                ThemePaletteStyle.NEUTRAL to stringResource(Res.string.palette_style_neutral),
+                ThemePaletteStyle.MONOCHROME to stringResource(Res.string.palette_style_monochrome),
+            ),
+            selected = state.themePaletteStyle,
+            onSelect = store::setThemePaletteStyle,
+            position = ExpressivePosition.MIDDLE,
+        )
 
         ExpressiveSwitchItem(
             title = stringResource(Res.string.theme_amoled_title),
@@ -342,32 +339,26 @@ internal fun AppearanceSettingsContent(
 
     // 2. Display Density, Member List Style, Text Scale, UI Scale & Motion
     ExpressiveSettingsGroup(title = stringResource(Res.string.settings_density_section)) {
-        ExpressiveSettingsItem(position = ExpressivePosition.TOP) {
-            ExpressiveConnectedButtonGroup(
-                options = listOf(
-                    MessageDensity.COZY to stringResource(Res.string.density_cozy),
-                    MessageDensity.COMPACT to stringResource(Res.string.density_compact),
-                ),
-                selected = state.messageDensity,
-                onSelect = store::setMessageDensity,
-            )
-        }
-        ExpressiveSettingsItem(position = ExpressivePosition.MIDDLE) {
-            Text(
-                text = stringResource(Res.string.settings_member_list_style_title),
-                color = colors.textSecondary,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Medium,
-            )
-            ExpressiveConnectedButtonGroup(
-                options = listOf(
-                    MemberListStyle.EXPRESSIVE_CARDS to stringResource(Res.string.member_list_style_cards),
-                    MemberListStyle.CLASSIC_COMPACT to stringResource(Res.string.member_list_style_classic),
-                ),
-                selected = state.memberListStyle,
-                onSelect = store::setMemberListStyle,
-            )
-        }
+        ExpressiveDropdownItem(
+            title = stringResource(Res.string.settings_density_section),
+            options = listOf(
+                MessageDensity.COZY to stringResource(Res.string.density_cozy),
+                MessageDensity.COMPACT to stringResource(Res.string.density_compact),
+            ),
+            selected = state.messageDensity,
+            onSelect = store::setMessageDensity,
+            position = ExpressivePosition.TOP,
+        )
+        ExpressiveDropdownItem(
+            title = stringResource(Res.string.settings_member_list_style_title),
+            options = listOf(
+                MemberListStyle.EXPRESSIVE_CARDS to stringResource(Res.string.member_list_style_cards),
+                MemberListStyle.CLASSIC_COMPACT to stringResource(Res.string.member_list_style_classic),
+            ),
+            selected = state.memberListStyle,
+            onSelect = store::setMemberListStyle,
+            position = ExpressivePosition.MIDDLE,
+        )
         ExpressiveSliderItem(
             title = stringResource(Res.string.settings_font_scale_title, (state.fontScale * 100f).roundToInt()),
             valueLabel = "${(state.fontScale * 100f).roundToInt()}%",
@@ -376,31 +367,25 @@ internal fun AppearanceSettingsContent(
             onValueChange = { store.setFontScale((it * 20f).roundToInt() / 20f) },
             position = ExpressivePosition.MIDDLE,
         )
-        ExpressiveSettingsItem(position = ExpressivePosition.MIDDLE) {
-            Text(
-                text = stringResource(Res.string.settings_ui_scale_section),
-                color = colors.textSecondary,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Medium,
-            )
-            val scalePresets: List<Pair<Float?, String>> = listOf(
-                null to stringResource(Res.string.ui_scale_auto),
-                1.0f to "1.0x",
-                1.25f to "1.25x",
-                1.5f to "1.5x",
-                1.75f to "1.75x",
-                2.0f to "2.0x",
-            )
-            val matchedScale = scalePresets.firstOrNull { (v, _) ->
-                if (v == null) state.uiScaleOverride == null
-                else state.uiScaleOverride != null && abs(state.uiScaleOverride - v) < 0.02f
-            }?.first
-            ExpressivePillWrapGroup(
-                options = scalePresets,
-                selected = matchedScale,
-                onSelect = store::setUiScaleOverride,
-            )
-        }
+        val scalePresets: List<Pair<Float?, String>> = listOf(
+            null to stringResource(Res.string.ui_scale_auto),
+            1.0f to "1.0x",
+            1.25f to "1.25x",
+            1.5f to "1.5x",
+            1.75f to "1.75x",
+            2.0f to "2.0x",
+        )
+        val matchedScale = scalePresets.firstOrNull { (v, _) ->
+            if (v == null) state.uiScaleOverride == null
+            else state.uiScaleOverride != null && abs(state.uiScaleOverride - v) < 0.02f
+        }?.first
+        ExpressiveDropdownItem(
+            title = stringResource(Res.string.settings_ui_scale_section),
+            options = scalePresets,
+            selected = matchedScale,
+            onSelect = store::setUiScaleOverride,
+            position = ExpressivePosition.MIDDLE,
+        )
         ExpressiveSwitchItem(
             title = stringResource(Res.string.settings_reduce_motion_title),
             description = stringResource(Res.string.settings_reduce_motion_desc),
@@ -412,16 +397,16 @@ internal fun AppearanceSettingsContent(
 
     // 3. Language
     ExpressiveSettingsGroup(title = stringResource(Res.string.settings_language_section)) {
-        ExpressiveSettingsItem(position = ExpressivePosition.SINGLE) {
-            ExpressiveConnectedButtonGroup(
-                options = listOf(
-                    AppLanguage.SYSTEM to stringResource(Res.string.language_system),
-                    AppLanguage.ENGLISH to stringResource(Res.string.language_english),
-                    AppLanguage.ZH_CN to stringResource(Res.string.language_zh_cn),
-                ),
-                selected = state.appLanguage,
-                onSelect = store::setAppLanguage,
-            )
-        }
+        ExpressiveDropdownItem(
+            title = stringResource(Res.string.settings_language_section),
+            options = listOf(
+                AppLanguage.SYSTEM to stringResource(Res.string.language_system),
+                AppLanguage.ENGLISH to stringResource(Res.string.language_english),
+                AppLanguage.ZH_CN to stringResource(Res.string.language_zh_cn),
+            ),
+            selected = state.appLanguage,
+            onSelect = store::setAppLanguage,
+            position = ExpressivePosition.SINGLE,
+        )
     }
 }

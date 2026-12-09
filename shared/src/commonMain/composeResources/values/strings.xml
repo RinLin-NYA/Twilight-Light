@@ -491,4 +491,24 @@
     <string name="settings_desktop_minimize_tray">Minimize to System Tray on Close</string>
     <string name="settings_desktop_minimize_tray_desc">Keep Twilight Light running in the system tray when closing the window (when supported by desktop).</string>
     <string name="chat_action_copy_channel_id">Copy Channel ID</string>
+    <string name="settings_desc_my_account">Manage account login, guest nickname, and room visibility</string>
+    <string name="settings_desc_appearance_display">Customize theme palette, dark mode, font scale, and layout</string>
+    <string name="settings_desc_chat_input">Configure message layout, shortcuts, gestures, and Nako AI</string>
+    <string name="settings_desc_notifications_presence">Set up message alerts, notification sounds, and Do Not Disturb</string>
+    <string name="settings_desc_voice_audio">Adjust voice devices, volume levels, and audio processing</string>
+    <string name="settings_desc_connection_storage">Manage server instances, proxy, local cache, and history export</string>
+    <string name="settings_desc_advanced_about">Developer tools, runtime logs, preference reset, and app info</string>
+    <string name="settings_tab_network_connection">Network &amp; Connection</string>
+    <string name="settings_tab_storage">Storage</string>
+    <string name="settings_tab_advanced">Advanced</string>
+    <string name="settings_tab_about">About</string>
+    <string name="settings_desc_network_connection">Manage server instances and custom network proxy</string>
+    <string name="settings_desc_storage">Configure local message cache limits, cleanup, and history export</string>
+    <string name="settings_desc_advanced">Window chrome, developer diagnostics, logs, and preference reset</string>
+    <string name="settings_desc_about">App version, platform details, and open-source licenses</string>
+    <string name="settings_group_experience">Appearance &amp; Chat</string>
+    <string name="settings_group_alerts_voice">Notifications &amp; Voice</string>
+    <string name="settings_group_network_system">Network, Storage &amp; System</string>
+    <string name="settings_proxy_type">Proxy Protocol</string>
+    <string name="settings_voice_devices_section">Audio Devices</string>
 </resources>

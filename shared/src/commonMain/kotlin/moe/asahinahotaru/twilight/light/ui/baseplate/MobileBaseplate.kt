@@ -18,11 +18,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -75,7 +78,6 @@ fun MobileBaseplate(
     val keyboardController = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
     val canOpenMembers = state.workspaceSection != WorkspaceSection.DIRECT_MESSAGES
-    val bottomDockPadding = if (state.voice.joined) 176.dp else 96.dp
 
     BoxWithConstraints(
         modifier = Modifier
@@ -149,24 +151,29 @@ fun MobileBaseplate(
                     )
                 },
         ) {
-            // Left Drawer Pane (ServerRail + ChannelSidebar + AccountAndVoiceDock)
+            // Left Drawer Pane: ServerRail + ChannelSidebar above a dedicated bottom AccountAndVoiceDock region
             if (currentOffset > 1f) {
-                Box(
+                Column(
                     modifier = Modifier
                         .align(Alignment.CenterStart)
                         .width(leftWidthDp)
                         .fillMaxHeight()
                         .statusBarsPadding()
                         .navigationBarsPadding()
-                        .padding(vertical = 4.dp),
+                        .padding(top = 4.dp, bottom = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Row(modifier = Modifier.fillMaxSize()) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                    ) {
                         ServerRail(
                             servers = state.servers,
                             activeServerId = state.activeServer.id,
                             isDmSelected = state.workspaceSection == WorkspaceSection.DIRECT_MESSAGES,
                             dmUnreadCount = state.dmConversations.filterNot { it.hidden }.sumOf { it.unread },
-                            bottomDockPadding = bottomDockPadding,
+                            bottomDockPadding = 8.dp,
                             onSelectDms = { store.selectWorkspaceSection(WorkspaceSection.DIRECT_MESSAGES) },
                             onSelectServer = store::selectServer,
                             onEditServer = { server ->
@@ -181,7 +188,7 @@ fun MobileBaseplate(
                         ChannelSidebar(
                             state = state,
                             store = store,
-                            bottomDockPadding = bottomDockPadding,
+                            bottomDockPadding = 12.dp,
                             onCloseMobileDrawer = ::closeToCenter,
                             modifier = Modifier.weight(1f),
                         )
@@ -189,7 +196,7 @@ fun MobileBaseplate(
                     AccountAndVoiceDock(
                         state = state,
                         store = store,
-                        modifier = Modifier.align(Alignment.BottomCenter),
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
             }

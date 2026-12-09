@@ -11,8 +11,11 @@ package moe.asahinahotaru.twilight.light.ui.chat
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -23,14 +26,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -40,7 +43,10 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -55,10 +61,11 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
@@ -68,16 +75,24 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import coil3.compose.AsyncImage
 import moe.asahinahotaru.twilight.light.domain.state.TwilightAppStore
 import moe.asahinahotaru.twilight.light.domain.state.TwilightUiState
@@ -109,9 +124,10 @@ import twilight_light.shared.generated.resources.composer_placeholder_room
 import kotlin.math.roundToInt
 
 /**
- * Modern Discord-style unified rounded capsule chat composer with live syntax highlighting
- * for `@mentions` and `/commands`, seamless top reply/roleplay strips, circular `+` attachment
- * button, vector action icons, and unobtrusive character counter above 180 chars.
+ * Material 3 Expressive floating pill chat composer with integrated reply/roleplay/format
+ * banners, floating emoji & sticker popup above the input bar, live syntax highlighting for
+ * `@mentions`, `/commands`, and `<$SEKAI:...>`, borderless action icons, and spring-animated
+ * circular send button.
  */
 @Composable
 fun ChatComposerBar(
@@ -123,6 +139,7 @@ fun ChatComposerBar(
     val colors = LocalTwilightColors.current
     val reduceMotion = LocalReduceMotion.current
     val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val hasActiveChannel = when (state.workspaceSection) {
         WorkspaceSection.PUBLIC_ROOMS -> true
@@ -131,15 +148,6 @@ fun ChatComposerBar(
     }
     if (!hasActiveChannel) return
 
-    // Learn OS keyboard height on mobile so switching to the sticker/emoji sheet feels seamless
-    val imeBottomPx = WindowInsets.ime.getBottom(density)
-    var rememberedImeHeightDp by remember { mutableStateOf(280.dp) }
-    LaunchedEffect(imeBottomPx) {
-        val imeDp = with(density) { imeBottomPx.toDp() }
-        if (imeDp >= 180.dp) {
-            rememberedImeHeightDp = imeDp.coerceIn(240.dp, 360.dp)
-        }
-    }
     LaunchedEffect(state.showStickerPicker, isTouchPlatform) {
         if (isTouchPlatform && state.showStickerPicker) {
             keyboardController?.hide()
@@ -326,35 +334,24 @@ fun ChatComposerBar(
         ComposerHighlightTransformation(colors.accent)
     }
 
+    val hasComposerHeader = state.replyTarget != null || showFormatToolbar || state.isInRoleplayRoom
+    val composerShape = RoundedCornerShape(if (hasComposerHeader) 18.dp else 26.dp)
+    var composerCardHeightPx by remember { mutableIntStateOf(0) }
+    val popupGapPx = with(density) { 10.dp.roundToPx() }
+
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    0f to Color.Transparent,
-                    0.26f to colors.chatBg.copy(alpha = 0.88f),
-                    1f to colors.chatBg,
-                ),
-            )
             .navigationBarsPadding()
-            .then(if (isTouchPlatform && state.showStickerPicker) Modifier else Modifier.imePadding())
-            .padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 10.dp)
-            .animateContentSize(animationSpec = if (reduceMotion) snap() else tween(180)),
+            .imePadding()
+            .padding(
+                start = if (isTouchPlatform) 14.dp else 12.dp,
+                end = if (isTouchPlatform) 14.dp else 12.dp,
+                top = 4.dp,
+                bottom = 10.dp,
+            ),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (!isTouchPlatform) {
-            AnimatedVisibility(visible = state.showStickerPicker) {
-                StickerPickerPanel(
-                    stickers = state.stickers,
-                    loading = state.stickersLoading,
-                    onSelect = store::insertStickerIntoDraft,
-                    emojiCatalog = state.emojiCatalog,
-                    onSelectEmoji = store::insertEmojiIntoDraft,
-                    isTouchPlatform = false,
-                )
-            }
-        }
-
         if (activeMentionQuery != null && mentionCandidates.isNotEmpty()) {
             MentionAutocompletePopup(
                 candidates = mentionCandidates,
@@ -375,382 +372,513 @@ fun ChatComposerBar(
             )
         }
 
-        AnimatedVisibility(visible = showFormatToolbar) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(colors.sidebarBg)
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                FormatToolbarChip(label = "B", bold = true) { wrapSelection("**") }
-                FormatToolbarChip(label = "I", italic = true) { wrapSelection("*") }
-                FormatToolbarChip(label = "S", strike = true) { wrapSelection("~~") }
-                FormatToolbarChip(label = "||") { wrapSelection("||") }
-                FormatToolbarChip(label = "</>", mono = true) { wrapSelection("`") }
-                FormatToolbarChip(label = "> Quote") { prefixCurrentLine("> ") }
-            }
-        }
-
-        // Attached Reply preview bar
-        state.replyTarget?.let { target ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(colors.sidebarBg)
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Icon(
-                    imageVector = TwilightIcons.Reply,
-                    contentDescription = null,
-                    tint = colors.accent,
-                    modifier = Modifier.size(15.dp),
-                )
-                Text(
-                    text = "${stringResource(Res.string.chat_replying_to, target.senderName)}: ${target.content.take(48)}",
-                    color = colors.textSecondary,
-                    style = MaterialTheme.typography.labelSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                Icon(
-                    imageVector = TwilightIcons.Close,
-                    contentDescription = null,
-                    tint = colors.textMuted,
-                    modifier = Modifier
-                        .size(16.dp)
-                        .handCursor()
-                        .clickable { store.setReplyTarget(null) },
-                )
-            }
-        }
-
-        if (state.isInRoleplayRoom) {
-            RoleplayIdentityBar(
-                serverProfile = state.activeServer,
-                selfDisplayName = state.activeDisplayName,
-                selfAvatarUrl = state.currentUser?.avatarUrl ?: state.activeAccountRecord?.avatarUrl,
-                activeRole = state.roleplayActiveRole,
-                onOpenSelector = { store.setShowRoleplayDialog(true) },
-                onClearRole = { store.selectRoleplayRole(null) },
-            )
-        }
-
-        // Main unified rounded capsule (morphs smoothly when reply/format strips attach)
-        val hasAttachedBanner = state.replyTarget != null || showFormatToolbar || state.isInRoleplayRoom
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(if (hasAttachedBanner) 20.dp else 26.dp),
-            color = colors.elevatedBg,
-            shadowElevation = 4.dp,
-            border = BorderStroke(
-                width = 1.dp,
-                color = if (tooLong) colors.danger.copy(alpha = 0.75f) else colors.divider.copy(alpha = 0.55f),
-            ),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 46.dp, max = 160.dp)
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                // Left circular + attachment upload button (enabled only in public rooms)
-                val uploadSupported = state.workspaceSection == WorkspaceSection.PUBLIC_ROOMS
-                val uploadProgress = state.uploadProgress
-                val uploadEnabled = uploadSupported && uploadProgress == null
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(colors.highestBg.copy(alpha = if (uploadSupported) 0.7f else 0.3f))
-                        .then(if (uploadEnabled) Modifier.handCursor() else Modifier)
-                        .clickable(enabled = uploadEnabled) { store.pickAndUploadFile() },
-                    contentAlignment = Alignment.Center,
+        Box(modifier = Modifier.fillMaxWidth()) {
+            // Floating Sticker & Emoji picker popup hovering directly above the composer bar
+            if (state.showStickerPicker) {
+                Popup(
+                    alignment = if (isTouchPlatform) Alignment.BottomCenter else Alignment.BottomEnd,
+                    offset = IntOffset(0, -(composerCardHeightPx + popupGapPx)),
+                    onDismissRequest = { store.setShowStickerPicker(false) },
+                    properties = PopupProperties(focusable = true),
                 ) {
-                    if (uploadProgress != null) {
-                        CircularProgressIndicator(
-                            progress = { uploadProgress.coerceIn(0f, 1f) },
-                            modifier = Modifier.size(22.dp),
-                            strokeWidth = 2.5.dp,
-                            color = colors.accent,
-                        )
-                        Text(
-                            text = "${(uploadProgress * 100f).roundToInt()}",
-                            color = colors.textPrimary,
-                            style = MaterialTheme.typography.labelSmall,
-                        )
-                    } else {
-                        Icon(
-                            imageVector = TwilightIcons.Add,
-                            contentDescription = stringResource(Res.string.chat_upload),
-                            tint = colors.textSecondary.copy(alpha = if (uploadSupported) 1f else 0.35f),
-                            modifier = Modifier.size(19.dp),
+                    Box(
+                        modifier = if (isTouchPlatform) {
+                            Modifier.padding(horizontal = 12.dp)
+                        } else {
+                            Modifier
+                        },
+                    ) {
+                        StickerPickerPanel(
+                            stickers = state.stickers,
+                            loading = state.stickersLoading,
+                            onSelect = store::insertStickerIntoDraft,
+                            emojiCatalog = state.emojiCatalog,
+                            onSelectEmoji = store::insertEmojiIntoDraft,
+                            isTouchPlatform = isTouchPlatform,
+                            onDismiss = { store.setShowStickerPicker(false) },
                         )
                     }
                 }
+            }
 
-                val isComposerLocked = (state.workspaceSection == WorkspaceSection.MANAGED_ROOMS &&
-                    state.activeManagedRoom?.status == "archived") ||
-                    (state.workspaceSection == WorkspaceSection.DIRECT_MESSAGES &&
-                        state.activeDmConversation?.let { dm ->
-                            dm.state == "rejected" ||
-                                dm.refuseIncoming ||
-                                (dm.state == "pending" && dm.initiator != state.activeSlot.accountKey)
-                        } == true)
-
-                // Frameless multiline BasicTextField with live @mention & /command highlighting
-                Box(
+            // Unified borderless, shadow-free Material 3 Expressive composer surface
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onSizeChanged { composerCardHeightPx = it.height },
+                shape = composerShape,
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                shadowElevation = 0.dp,
+            ) {
+                Column(
                     modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 4.dp, vertical = 4.dp),
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    if (currentText.isEmpty()) {
-                        Text(
-                            text = placeholderText,
-                            color = colors.textMuted,
-                            style = MaterialTheme.typography.bodyMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    BasicTextField(
-                        state = textFieldState,
-                        enabled = !isComposerLocked,
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(
-                            color = if (isComposerLocked) colors.textMuted else colors.textPrimary,
+                        .fillMaxWidth()
+                        .animateContentSize(
+                            animationSpec = if (reduceMotion) snap() else spring(stiffness = Spring.StiffnessMediumLow),
                         ),
-                        cursorBrush = SolidColor(colors.accent),
-                        outputTransformation = highlightTransformation,
-                        lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = 5),
+                ) {
+                    // Integrated Reply header inside the composer surface
+                    state.replyTarget?.let { target ->
+                        val replyPrefix = stringResource(Res.string.chat_replying_to, target.senderName)
+                        val replyExcerpt = target.content.take(48)
+                        val replyAnnotated: AnnotatedString = remember(replyPrefix, replyExcerpt, colors.textPrimary, colors.textSecondary) {
+                            buildAnnotatedString {
+                                withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = colors.textPrimary)) {
+                                    append(replyPrefix)
+                                }
+                                if (replyExcerpt.isNotBlank()) {
+                                    withStyle(SpanStyle(color = colors.textSecondary)) {
+                                        append(": ")
+                                        append(replyExcerpt)
+                                    }
+                                }
+                            }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 14.dp, end = 10.dp, top = 8.dp, bottom = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = TwilightIcons.Reply,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Text(
+                                text = replyAnnotated,
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            IconButton(
+                                onClick = { store.setReplyTarget(null) },
+                                modifier = Modifier.size(26.dp).handCursor(),
+                            ) {
+                                Icon(
+                                    imageVector = TwilightIcons.Close,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    // Integrated Roleplay identity strip
+                    if (state.isInRoleplayRoom) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 2.dp),
+                        ) {
+                            RoleplayIdentityBar(
+                                serverProfile = state.activeServer,
+                                selfDisplayName = state.activeDisplayName,
+                                selfAvatarUrl = state.currentUser?.avatarUrl ?: state.activeAccountRecord?.avatarUrl,
+                                activeRole = state.roleplayActiveRole,
+                                onOpenSelector = { store.setShowRoleplayDialog(true) },
+                                onClearRole = { store.selectRoleplayRole(null) },
+                            )
+                        }
+                    }
+
+                    // Integrated Markdown formatting strip
+                    AnimatedVisibility(visible = showFormatToolbar) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            FormatToolbarChip(label = "B", bold = true) { wrapSelection("**") }
+                            FormatToolbarChip(label = "I", italic = true) { wrapSelection("*") }
+                            FormatToolbarChip(label = "S", strike = true) { wrapSelection("~~") }
+                            FormatToolbarChip(label = "||") { wrapSelection("||") }
+                            FormatToolbarChip(label = "</>", mono = true) { wrapSelection("`") }
+                            FormatToolbarChip(label = "> Quote") { prefixCurrentLine("> ") }
+                        }
+                    }
+
+                    // Main input row
+                    val isComposerLocked = (state.workspaceSection == WorkspaceSection.MANAGED_ROOMS &&
+                        state.activeManagedRoom?.status == "archived") ||
+                        (state.workspaceSection == WorkspaceSection.DIRECT_MESSAGES &&
+                            state.activeDmConversation?.let { dm ->
+                                dm.state == "rejected" ||
+                                    dm.refuseIncoming ||
+                                    (dm.state == "pending" && dm.initiator != state.activeSlot.accountKey)
+                            } == true)
+
+                    val uploadSupported = state.workspaceSection == WorkspaceSection.PUBLIC_ROOMS
+                    val uploadProgress = state.uploadProgress
+                    val uploadEnabled = uploadSupported && uploadProgress == null && !isComposerLocked
+                    val actionButtonSize = if (isTouchPlatform) 34.dp else 36.dp
+                    val sendButtonSize = if (isTouchPlatform) 34.dp else 36.dp
+
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .onPreviewKeyEvent { keyEvent ->
-                                if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-
-                                // Mention / Emoji / Sticker popup keyboard navigation
-                                if (activeMentionQuery != null && mentionCandidates.isNotEmpty()) {
-                                    when (keyEvent.key) {
-                                        Key.DirectionDown -> {
-                                            selectedMentionIndex = (selectedMentionIndex + 1) % mentionCandidates.size
-                                            return@onPreviewKeyEvent true
-                                        }
-                                        Key.DirectionUp -> {
-                                            selectedMentionIndex =
-                                                (selectedMentionIndex - 1 + mentionCandidates.size) % mentionCandidates.size
-                                            return@onPreviewKeyEvent true
-                                        }
-                                        Key.Tab, Key.Enter -> {
-                                            val target = mentionCandidates[
-                                                selectedMentionIndex.coerceIn(0, mentionCandidates.lastIndex),
-                                            ]
-                                            acceptMentionCandidate(target)
-                                            return@onPreviewKeyEvent true
-                                        }
-                                        Key.Escape -> {
-                                            val escaped = "$currentText "
-                                            textFieldState.setTextAndPlaceCursorAtEnd(escaped)
-                                            store.updateDraft(escaped)
-                                            return@onPreviewKeyEvent true
-                                        }
+                            .heightIn(min = if (isTouchPlatform) 52.dp else 48.dp, max = 164.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = if (isTouchPlatform) 52.dp else 48.dp)
+                                .padding(
+                                    horizontal = if (isTouchPlatform) 8.dp else 6.dp,
+                                    vertical = if (isTouchPlatform) 6.dp else 4.dp,
+                                ),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(if (isTouchPlatform) 4.dp else 2.dp),
+                        ) {
+                            // Borderless + attachment upload button (Lampcord MD3E style)
+                            IconButton(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    store.pickAndUploadFile()
+                                },
+                                enabled = uploadEnabled,
+                                modifier = Modifier
+                                    .size(actionButtonSize)
+                                    .then(if (uploadEnabled) Modifier.handCursor() else Modifier),
+                                colors = IconButtonDefaults.iconButtonColors(
+                                    containerColor = Color.Transparent,
+                                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                                ),
+                            ) {
+                                if (uploadProgress != null) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        CircularProgressIndicator(
+                                            progress = { uploadProgress.coerceIn(0f, 1f) },
+                                            modifier = Modifier.size(22.dp),
+                                            strokeWidth = 2.5.dp,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                        Text(
+                                            text = "${(uploadProgress * 100f).roundToInt()}",
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            style = MaterialTheme.typography.labelSmall,
+                                        )
                                     }
-                                } else if (emojiCandidates.isNotEmpty()) {
-                                    when (keyEvent.key) {
-                                        Key.DirectionDown -> {
-                                            selectedEmojiIndex = (selectedEmojiIndex + 1) % emojiCandidates.size
-                                            return@onPreviewKeyEvent true
-                                        }
-                                        Key.DirectionUp -> {
-                                            selectedEmojiIndex =
-                                                (selectedEmojiIndex - 1 + emojiCandidates.size) % emojiCandidates.size
-                                            return@onPreviewKeyEvent true
-                                        }
-                                        Key.Tab, Key.Enter -> {
-                                            acceptEmojiCandidate(emojiCandidates[selectedEmojiIndex.coerceIn(0, emojiCandidates.lastIndex)])
-                                            return@onPreviewKeyEvent true
-                                        }
-                                        Key.Escape -> {
-                                            val escaped = "$currentText "
-                                            textFieldState.setTextAndPlaceCursorAtEnd(escaped)
-                                            store.updateDraft(escaped)
-                                            return@onPreviewKeyEvent true
-                                        }
-                                    }
-                                } else if (stickerCandidates.isNotEmpty()) {
-                                    when (keyEvent.key) {
-                                        Key.DirectionDown -> {
-                                            selectedStickerIndex = (selectedStickerIndex + 1) % stickerCandidates.size
-                                            return@onPreviewKeyEvent true
-                                        }
-                                        Key.DirectionUp -> {
-                                            selectedStickerIndex =
-                                                (selectedStickerIndex - 1 + stickerCandidates.size) % stickerCandidates.size
-                                            return@onPreviewKeyEvent true
-                                        }
-                                        Key.Tab, Key.Enter -> {
-                                            acceptStickerCandidate(stickerCandidates[selectedStickerIndex.coerceIn(0, stickerCandidates.lastIndex)])
-                                            return@onPreviewKeyEvent true
-                                        }
-                                        Key.Escape -> {
-                                            val escaped = "$currentText "
-                                            textFieldState.setTextAndPlaceCursorAtEnd(escaped)
-                                            store.updateDraft(escaped)
-                                            return@onPreviewKeyEvent true
-                                        }
-                                    }
-                                }
-
-                                // Markdown formatting shortcuts (Ctrl/Cmd + B / I / Shift+X / E)
-                                val mod = keyEvent.isCtrlPressed || keyEvent.isMetaPressed
-                                if (mod && !isComposerLocked) {
-                                    when {
-                                        keyEvent.key == Key.B -> {
-                                            wrapSelection("**")
-                                            return@onPreviewKeyEvent true
-                                        }
-                                        keyEvent.key == Key.I -> {
-                                            wrapSelection("*")
-                                            return@onPreviewKeyEvent true
-                                        }
-                                        keyEvent.key == Key.X && keyEvent.isShiftPressed -> {
-                                            wrapSelection("~~")
-                                            return@onPreviewKeyEvent true
-                                        }
-                                        keyEvent.key == Key.E -> {
-                                            wrapSelection("`")
-                                            return@onPreviewKeyEvent true
-                                        }
-                                    }
-                                }
-
-                                // Ctrl/Cmd+V pastes clipboard image/file directly as Storage v2 attachment
-                                if (keyEvent.key == Key.V && (keyEvent.isCtrlPressed || keyEvent.isMetaPressed)) {
-                                    return@onPreviewKeyEvent if (store.hasClipboardMedia()) {
-                                        store.pasteClipboardMedia()
-                                        true
-                                    } else {
-                                        false
-                                    }
-                                }
-                                // Send shortcut preference (Enter vs Ctrl/Cmd+Enter)
-                                val sendShortcut = state.chatDisplayPreferences.sendShortcut
-                                val triggerSend = when (sendShortcut) {
-                                    SendShortcutMode.ENTER_TO_SEND ->
-                                        keyEvent.key == Key.Enter && !keyEvent.isShiftPressed
-                                    SendShortcutMode.CTRL_ENTER_TO_SEND ->
-                                        keyEvent.key == Key.Enter && (keyEvent.isCtrlPressed || keyEvent.isMetaPressed)
-                                }
-                                if (triggerSend) {
-                                    if (canSend) {
-                                        store.sendCurrentDraft()
-                                    }
-                                    true
                                 } else {
-                                    false
+                                    Icon(
+                                        imageVector = TwilightIcons.Add,
+                                        contentDescription = stringResource(Res.string.chat_upload),
+                                        modifier = Modifier.size(21.dp),
+                                    )
                                 }
-                            },
-                    )
-                }
+                            }
 
-                // Subtle character counter (only shown when approaching the 256 UTF-16 cap)
-                if (showCounter) {
-                    Text(
-                        text = "${MAX_CHAT_MESSAGE_UTF16 - effectiveLen}",
-                        color = if (tooLong) colors.danger else colors.idle,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 2.dp),
-                    )
-                }
+                            // Frameless multiline BasicTextField with live @mention & /command highlighting
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(
+                                        start = if (isTouchPlatform) 2.dp else 6.dp,
+                                        end = 2.dp,
+                                        top = 6.dp,
+                                        bottom = 6.dp,
+                                    ),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                if (currentText.isEmpty()) {
+                                    Text(
+                                        text = placeholderText,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                BasicTextField(
+                                    state = textFieldState,
+                                    enabled = !isComposerLocked,
+                                    textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                        color = if (isComposerLocked) {
+                                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                    ),
+                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                    outputTransformation = highlightTransformation,
+                                    lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = 5),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .onPreviewKeyEvent { keyEvent ->
+                                            if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
 
-                // Formatting toolbar toggle button
-                Box(
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(CircleShape)
-                        .background(if (showFormatToolbar) colors.accentMuted else Color.Transparent)
-                        .handCursor()
-                        .clickable { showFormatToolbar = !showFormatToolbar },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "Aa",
-                        color = if (showFormatToolbar) colors.accent else colors.textSecondary,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
+                                            // Mention / Emoji / Sticker popup keyboard navigation
+                                            if (activeMentionQuery != null && mentionCandidates.isNotEmpty()) {
+                                                when (keyEvent.key) {
+                                                    Key.DirectionDown -> {
+                                                        selectedMentionIndex = (selectedMentionIndex + 1) % mentionCandidates.size
+                                                        return@onPreviewKeyEvent true
+                                                    }
+                                                    Key.DirectionUp -> {
+                                                        selectedMentionIndex =
+                                                            (selectedMentionIndex - 1 + mentionCandidates.size) % mentionCandidates.size
+                                                        return@onPreviewKeyEvent true
+                                                    }
+                                                    Key.Tab, Key.Enter -> {
+                                                        val target = mentionCandidates[
+                                                            selectedMentionIndex.coerceIn(0, mentionCandidates.lastIndex),
+                                                        ]
+                                                        acceptMentionCandidate(target)
+                                                        return@onPreviewKeyEvent true
+                                                    }
+                                                    Key.Escape -> {
+                                                        val escaped = "$currentText "
+                                                        textFieldState.setTextAndPlaceCursorAtEnd(escaped)
+                                                        store.updateDraft(escaped)
+                                                        return@onPreviewKeyEvent true
+                                                    }
+                                                }
+                                            } else if (emojiCandidates.isNotEmpty()) {
+                                                when (keyEvent.key) {
+                                                    Key.DirectionDown -> {
+                                                        selectedEmojiIndex = (selectedEmojiIndex + 1) % emojiCandidates.size
+                                                        return@onPreviewKeyEvent true
+                                                    }
+                                                    Key.DirectionUp -> {
+                                                        selectedEmojiIndex =
+                                                            (selectedEmojiIndex - 1 + emojiCandidates.size) % emojiCandidates.size
+                                                        return@onPreviewKeyEvent true
+                                                    }
+                                                    Key.Tab, Key.Enter -> {
+                                                        acceptEmojiCandidate(emojiCandidates[selectedEmojiIndex.coerceIn(0, emojiCandidates.lastIndex)])
+                                                        return@onPreviewKeyEvent true
+                                                    }
+                                                    Key.Escape -> {
+                                                        val escaped = "$currentText "
+                                                        textFieldState.setTextAndPlaceCursorAtEnd(escaped)
+                                                        store.updateDraft(escaped)
+                                                        return@onPreviewKeyEvent true
+                                                    }
+                                                }
+                                            } else if (stickerCandidates.isNotEmpty()) {
+                                                when (keyEvent.key) {
+                                                    Key.DirectionDown -> {
+                                                        selectedStickerIndex = (selectedStickerIndex + 1) % stickerCandidates.size
+                                                        return@onPreviewKeyEvent true
+                                                    }
+                                                    Key.DirectionUp -> {
+                                                        selectedStickerIndex =
+                                                            (selectedStickerIndex - 1 + stickerCandidates.size) % stickerCandidates.size
+                                                        return@onPreviewKeyEvent true
+                                                    }
+                                                    Key.Tab, Key.Enter -> {
+                                                        acceptStickerCandidate(stickerCandidates[selectedStickerIndex.coerceIn(0, stickerCandidates.lastIndex)])
+                                                        return@onPreviewKeyEvent true
+                                                    }
+                                                    Key.Escape -> {
+                                                        val escaped = "$currentText "
+                                                        textFieldState.setTextAndPlaceCursorAtEnd(escaped)
+                                                        store.updateDraft(escaped)
+                                                        return@onPreviewKeyEvent true
+                                                    }
+                                                }
+                                            }
 
-                // Mention '@' trigger button
-                ComposerIconButton(
-                    icon = TwilightIcons.AlternateEmail,
-                    contentDescription = stringResource(Res.string.action_mention),
-                    active = activeMentionQuery != null,
-                    onClick = {
-                        val text = textFieldState.text.toString()
-                        val cursor = textFieldState.selection.start.coerceIn(0, text.length)
-                        val before = text.substring(0, cursor)
-                        val after = text.substring(cursor)
-                        val prefix = if (before.isNotEmpty() && !before.last().isWhitespace()) " @" else "@"
-                        val updated = "$before$prefix$after"
-                        val nextCursor = before.length + prefix.length
-                        textFieldState.edit {
-                            replace(0, length, updated)
-                            selection = TextRange(nextCursor.coerceIn(0, updated.length))
+                                            // Escape closes sticker popup or cancels active reply
+                                            if (keyEvent.key == Key.Escape) {
+                                                if (state.showStickerPicker) {
+                                                    store.setShowStickerPicker(false)
+                                                    return@onPreviewKeyEvent true
+                                                }
+                                                if (state.replyTarget != null) {
+                                                    store.setReplyTarget(null)
+                                                    return@onPreviewKeyEvent true
+                                                }
+                                            }
+
+                                            // Markdown formatting shortcuts (Ctrl/Cmd + B / I / Shift+X / E)
+                                            val mod = keyEvent.isCtrlPressed || keyEvent.isMetaPressed
+                                            if (mod && !isComposerLocked) {
+                                                when {
+                                                    keyEvent.key == Key.B -> {
+                                                        wrapSelection("**")
+                                                        return@onPreviewKeyEvent true
+                                                    }
+                                                    keyEvent.key == Key.I -> {
+                                                        wrapSelection("*")
+                                                        return@onPreviewKeyEvent true
+                                                    }
+                                                    keyEvent.key == Key.X && keyEvent.isShiftPressed -> {
+                                                        wrapSelection("~~")
+                                                        return@onPreviewKeyEvent true
+                                                    }
+                                                    keyEvent.key == Key.E -> {
+                                                        wrapSelection("`")
+                                                        return@onPreviewKeyEvent true
+                                                    }
+                                                }
+                                            }
+
+                                            // Ctrl/Cmd+V pastes clipboard image/file directly as Storage v2 attachment
+                                            if (keyEvent.key == Key.V && (keyEvent.isCtrlPressed || keyEvent.isMetaPressed)) {
+                                                return@onPreviewKeyEvent if (store.hasClipboardMedia()) {
+                                                    store.pasteClipboardMedia()
+                                                    true
+                                                } else {
+                                                    false
+                                                }
+                                            }
+                                            // Send shortcut preference (Enter vs Ctrl/Cmd+Enter)
+                                            val sendShortcut = state.chatDisplayPreferences.sendShortcut
+                                            val triggerSend = when (sendShortcut) {
+                                                SendShortcutMode.ENTER_TO_SEND ->
+                                                    keyEvent.key == Key.Enter && !keyEvent.isShiftPressed
+                                                SendShortcutMode.CTRL_ENTER_TO_SEND ->
+                                                    keyEvent.key == Key.Enter && (keyEvent.isCtrlPressed || keyEvent.isMetaPressed)
+                                            }
+                                            if (triggerSend) {
+                                                if (canSend) {
+                                                    store.sendCurrentDraft()
+                                                }
+                                                true
+                                            } else {
+                                                false
+                                            }
+                                        },
+                                )
+                            }
+
+                            // Formatting toolbar toggle button
+                            Box(
+                                modifier = Modifier
+                                    .size(actionButtonSize)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (showFormatToolbar) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+                                    )
+                                    .handCursor()
+                                    .clickable { showFormatToolbar = !showFormatToolbar },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "Aa",
+                                    color = if (showFormatToolbar) {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+
+                            // Mention '@' trigger button
+                            ComposerIconButton(
+                                icon = TwilightIcons.AlternateEmail,
+                                contentDescription = stringResource(Res.string.action_mention),
+                                active = activeMentionQuery != null,
+                                buttonSize = actionButtonSize,
+                                onClick = {
+                                    val text = textFieldState.text.toString()
+                                    val cursor = textFieldState.selection.start.coerceIn(0, text.length)
+                                    val before = text.substring(0, cursor)
+                                    val after = text.substring(cursor)
+                                    val prefix = if (before.isNotEmpty() && !before.last().isWhitespace()) " @" else "@"
+                                    val updated = "$before$prefix$after"
+                                    val nextCursor = before.length + prefix.length
+                                    textFieldState.edit {
+                                        replace(0, length, updated)
+                                        selection = TextRange(nextCursor.coerceIn(0, updated.length))
+                                    }
+                                    store.updateDraft(updated)
+                                },
+                            )
+
+                            // Floating Sticker & Emoji popup toggle button
+                            ComposerIconButton(
+                                icon = TwilightIcons.Sticker,
+                                contentDescription = stringResource(Res.string.chat_stickers),
+                                active = state.showStickerPicker,
+                                buttonSize = actionButtonSize,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    store.toggleStickerPicker()
+                                },
+                            )
+
+                            // Expressive FilledIconButton send action (bounces in on mobile when non-empty)
+                            val showSendSlot = !isTouchPlatform || state.draftText.isNotBlank()
+                            val sendSlotWidth by animateDpAsState(
+                                targetValue = if (showSendSlot) sendButtonSize else 0.dp,
+                                animationSpec = if (reduceMotion) {
+                                    snap()
+                                } else {
+                                    spring(dampingRatio = 0.50f, stiffness = 420f)
+                                },
+                            )
+                            val sendScale by animateFloatAsState(
+                                targetValue = if (showSendSlot) 1f else 0f,
+                                animationSpec = if (reduceMotion) {
+                                    snap()
+                                } else {
+                                    spring(dampingRatio = 0.50f, stiffness = 420f)
+                                },
+                            )
+                            if (sendSlotWidth > 1.dp) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(sendSlotWidth)
+                                        .height(sendButtonSize),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    FilledIconButton(
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            store.sendCurrentDraft()
+                                        },
+                                        enabled = canSend && !isComposerLocked,
+                                        shape = CircleShape,
+                                        colors = IconButtonDefaults.filledIconButtonColors(
+                                            containerColor = MaterialTheme.colorScheme.primary,
+                                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                                            disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                                        ),
+                                        modifier = Modifier
+                                            .size(sendButtonSize)
+                                            .then(if (canSend && !isComposerLocked) Modifier.handCursor() else Modifier)
+                                            .graphicsLayer {
+                                                scaleX = sendScale
+                                                scaleY = sendScale
+                                                alpha = sendScale.coerceIn(0f, 1f)
+                                            },
+                                    ) {
+                                        Icon(
+                                            imageVector = TwilightIcons.Send,
+                                            contentDescription = stringResource(Res.string.chat_send),
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
+                            }
                         }
-                        store.updateDraft(updated)
-                    },
-                )
 
-                // Sticker picker toggle button
-                ComposerIconButton(
-                    icon = TwilightIcons.Sticker,
-                    contentDescription = stringResource(Res.string.chat_stickers),
-                    active = state.showStickerPicker,
-                    onClick = store::toggleStickerPicker,
-                )
-
-                // Circular Send button
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(if (canSend) colors.accent else colors.highestBg.copy(alpha = 0.6f))
-                        .then(if (canSend) Modifier.handCursor() else Modifier)
-                        .clickable(enabled = canSend) { store.sendCurrentDraft() },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = TwilightIcons.Send,
-                        contentDescription = stringResource(Res.string.chat_send),
-                        tint = if (canSend) colors.onAccent else colors.textMuted,
-                        modifier = Modifier.size(17.dp),
-                    )
+                        // Unobtrusive top-right remaining character counter (shown >= 180 UTF-16 chars)
+                        if (showCounter) {
+                            Text(
+                                text = "${MAX_CHAT_MESSAGE_UTF16 - effectiveLen}",
+                                color = if (tooLong) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(end = 14.dp, top = 3.dp),
+                            )
+                        }
+                    }
                 }
-            }
-        }
-
-        // Mobile IME-height-matched draggable expression/sticker sheet below the capsule
-        if (isTouchPlatform) {
-            AnimatedVisibility(visible = state.showStickerPicker) {
-                StickerPickerPanel(
-                    stickers = state.stickers,
-                    loading = state.stickersLoading,
-                    onSelect = store::insertStickerIntoDraft,
-                    emojiCatalog = state.emojiCatalog,
-                    onSelectEmoji = store::insertEmojiIntoDraft,
-                    isTouchPlatform = true,
-                    imeHeightDp = rememberedImeHeightDp,
-                    onDismiss = store::toggleStickerPicker,
-                )
             }
         }
     }
@@ -761,6 +889,7 @@ private fun ComposerIconButton(
     icon: ImageVector,
     contentDescription: String?,
     active: Boolean,
+    buttonSize: androidx.compose.ui.unit.Dp = 34.dp,
     onClick: () -> Unit,
 ) {
     val colors = LocalTwilightColors.current
@@ -769,11 +898,11 @@ private fun ComposerIconButton(
 
     Box(
         modifier = Modifier
-            .size(32.dp)
+            .size(buttonSize)
             .clip(CircleShape)
             .background(
                 when {
-                    active -> colors.accentMuted
+                    active -> MaterialTheme.colorScheme.secondaryContainer
                     isHovered -> colors.hoverBg
                     else -> Color.Transparent
                 },
@@ -786,8 +915,12 @@ private fun ComposerIconButton(
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
-            tint = if (active) colors.accent else if (isHovered) colors.textPrimary else colors.textSecondary,
-            modifier = Modifier.size(19.dp),
+            tint = when {
+                active -> MaterialTheme.colorScheme.onSecondaryContainer
+                isHovered -> MaterialTheme.colorScheme.onSurface
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            modifier = Modifier.size(20.dp),
         )
     }
 }
@@ -843,11 +976,11 @@ private fun FormatToolbarChip(
         fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default,
         textDecoration = if (strike) TextDecoration.LineThrough else TextDecoration.None,
         modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(colors.elevatedBg)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .handCursor()
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+            .padding(horizontal = 10.dp, vertical = 4.dp),
     )
 }
 

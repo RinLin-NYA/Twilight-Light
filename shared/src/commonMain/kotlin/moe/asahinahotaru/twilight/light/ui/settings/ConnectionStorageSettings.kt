@@ -66,6 +66,7 @@ import twilight_light.shared.generated.resources.settings_proxy_enable_desc
 import twilight_light.shared.generated.resources.settings_proxy_host
 import twilight_light.shared.generated.resources.settings_proxy_port
 import twilight_light.shared.generated.resources.settings_proxy_section
+import twilight_light.shared.generated.resources.settings_proxy_type
 import twilight_light.shared.generated.resources.settings_server_active_badge
 import twilight_light.shared.generated.resources.settings_server_switch
 import twilight_light.shared.generated.resources.settings_servers_section
@@ -76,19 +77,15 @@ import twilight_light.shared.generated.resources.storage_clear_image_cache
 import twilight_light.shared.generated.resources.storage_db_file_label
 import twilight_light.shared.generated.resources.storage_local_cache_section
 
-@OptIn(ExperimentalLayoutApi::class)
+/**
+ * Network & Connection settings: Server instance management and custom HTTP/SOCKS5 proxy.
+ */
 @Composable
-internal fun ConnectionStorageSettingsContent(
+internal fun NetworkConnectionSettingsContent(
     state: TwilightUiState,
     store: TwilightAppStore,
 ) {
     val colors = LocalTwilightColors.current
-    val platformContext = LocalPlatformContext.current
-    var imageCacheCleared by remember { mutableStateOf(false) }
-
-    LaunchedEffect(state.activeSlot) {
-        store.refreshStorageStats()
-    }
 
     // 1. Unified Server Instances Manager
     val totalServerRows = state.servers.size + 1
@@ -161,7 +158,97 @@ internal fun ConnectionStorageSettingsContent(
         )
     }
 
-    // 2. Local SQLite Cache & Retention Policy
+    // 2. Network Proxy (HTTP / SOCKS5)
+    var proxyEnabled by remember(state.networkProxyConfig) { mutableStateOf(state.networkProxyConfig.enabled) }
+    var proxyType by remember(state.networkProxyConfig) { mutableStateOf(state.networkProxyConfig.type) }
+    var proxyHost by remember(state.networkProxyConfig) { mutableStateOf(state.networkProxyConfig.host) }
+    var proxyPort by remember(state.networkProxyConfig) { mutableStateOf(state.networkProxyConfig.port.toString()) }
+    val parsedPort = proxyPort.trim().toIntOrNull()
+    val candidateProxy = NetworkProxyConfig(
+        enabled = proxyEnabled,
+        type = proxyType,
+        host = proxyHost.trim(),
+        port = parsedPort ?: 7890,
+    )
+    val canApplyProxy = !proxyEnabled || (proxyHost.trim().isNotEmpty() && parsedPort != null && parsedPort in 1..65535)
+
+    ExpressiveSettingsGroup(title = stringResource(Res.string.settings_proxy_section)) {
+        ExpressiveSwitchItem(
+            title = stringResource(Res.string.settings_proxy_enable),
+            description = stringResource(Res.string.settings_proxy_enable_desc),
+            checked = proxyEnabled,
+            onCheckedChange = { enabled ->
+                proxyEnabled = enabled
+                if (!enabled && state.networkProxyConfig.enabled) {
+                    store.saveNetworkProxyConfig(candidateProxy.copy(enabled = false), reconnectNow = true)
+                }
+            },
+            position = if (proxyEnabled) ExpressivePosition.TOP else ExpressivePosition.SINGLE,
+        )
+        if (proxyEnabled) {
+            ExpressiveDropdownItem(
+                title = stringResource(Res.string.settings_proxy_type),
+                options = listOf(
+                    NetworkProxyType.HTTP to "HTTP",
+                    NetworkProxyType.SOCKS5 to "SOCKS5",
+                ),
+                selected = proxyType,
+                onSelect = { proxyType = it },
+                position = ExpressivePosition.MIDDLE,
+            )
+            ExpressiveSettingsItem(position = ExpressivePosition.BOTTOM) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedTextField(
+                        value = proxyHost,
+                        onValueChange = { proxyHost = it },
+                        label = { Text(stringResource(Res.string.settings_proxy_host)) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = proxyPort,
+                        onValueChange = { input -> proxyPort = input.filter { it.isDigit() }.take(5) },
+                        label = { Text(stringResource(Res.string.settings_proxy_port)) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.width(104.dp),
+                    )
+                }
+                Button(
+                    enabled = canApplyProxy,
+                    onClick = { store.saveNetworkProxyConfig(candidateProxy, reconnectNow = true) },
+                    shape = CircleShape,
+                ) {
+                    Text(stringResource(Res.string.settings_proxy_apply_reconnect))
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Storage & Data settings: Local SQLite cache inspection/cleanup, retention policy, and history export.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun StorageSettingsContent(
+    state: TwilightUiState,
+    store: TwilightAppStore,
+) {
+    val colors = LocalTwilightColors.current
+    val platformContext = LocalPlatformContext.current
+    var imageCacheCleared by remember { mutableStateOf(false) }
+
+    LaunchedEffect(state.activeSlot) {
+        store.refreshStorageStats()
+    }
+
+    // 1. Local SQLite Cache & Retention Policy
     ExpressiveSettingsGroup(title = stringResource(Res.string.storage_local_cache_section)) {
         ExpressiveSettingsItem(position = ExpressivePosition.TOP) {
             Row(
@@ -201,25 +288,19 @@ internal fun ConnectionStorageSettingsContent(
                 )
             }
         }
-        ExpressiveSettingsItem(position = ExpressivePosition.MIDDLE) {
-            Text(
-                text = stringResource(Res.string.settings_cache_limit_title),
-                color = colors.textSecondary,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Medium,
-            )
-            ExpressivePillWrapGroup(
-                options = listOf(
-                    500 to "500",
-                    1000 to "1000",
-                    2000 to "2000",
-                    5000 to "5000",
-                    0 to stringResource(Res.string.settings_cache_limit_unlimited),
-                ),
-                selected = state.channelCacheLimit,
-                onSelect = store::setChannelCacheLimit,
-            )
-        }
+        ExpressiveDropdownItem(
+            title = stringResource(Res.string.settings_cache_limit_title),
+            options = listOf(
+                500 to "500",
+                1000 to "1000",
+                2000 to "2000",
+                5000 to "5000",
+                0 to stringResource(Res.string.settings_cache_limit_unlimited),
+            ),
+            selected = state.channelCacheLimit,
+            onSelect = store::setChannelCacheLimit,
+            position = ExpressivePosition.MIDDLE,
+        )
         ExpressiveSettingsItem(position = ExpressivePosition.BOTTOM) {
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -259,79 +340,7 @@ internal fun ConnectionStorageSettingsContent(
         }
     }
 
-    // 3. Network Proxy (HTTP / SOCKS5)
-    var proxyEnabled by remember(state.networkProxyConfig) { mutableStateOf(state.networkProxyConfig.enabled) }
-    var proxyType by remember(state.networkProxyConfig) { mutableStateOf(state.networkProxyConfig.type) }
-    var proxyHost by remember(state.networkProxyConfig) { mutableStateOf(state.networkProxyConfig.host) }
-    var proxyPort by remember(state.networkProxyConfig) { mutableStateOf(state.networkProxyConfig.port.toString()) }
-    val parsedPort = proxyPort.trim().toIntOrNull()
-    val candidateProxy = NetworkProxyConfig(
-        enabled = proxyEnabled,
-        type = proxyType,
-        host = proxyHost.trim(),
-        port = parsedPort ?: 7890,
-    )
-    val canApplyProxy = !proxyEnabled || (proxyHost.trim().isNotEmpty() && parsedPort != null && parsedPort in 1..65535)
-
-    ExpressiveSettingsGroup(title = stringResource(Res.string.settings_proxy_section)) {
-        ExpressiveSwitchItem(
-            title = stringResource(Res.string.settings_proxy_enable),
-            description = stringResource(Res.string.settings_proxy_enable_desc),
-            checked = proxyEnabled,
-            onCheckedChange = { enabled ->
-                proxyEnabled = enabled
-                if (!enabled && state.networkProxyConfig.enabled) {
-                    store.saveNetworkProxyConfig(candidateProxy.copy(enabled = false), reconnectNow = true)
-                }
-            },
-            position = if (proxyEnabled) ExpressivePosition.TOP else ExpressivePosition.SINGLE,
-        )
-        if (proxyEnabled) {
-            ExpressiveSettingsItem(position = ExpressivePosition.MIDDLE) {
-                ExpressiveConnectedButtonGroup(
-                    options = listOf(
-                        NetworkProxyType.HTTP to "HTTP",
-                        NetworkProxyType.SOCKS5 to "SOCKS5",
-                    ),
-                    selected = proxyType,
-                    onSelect = { proxyType = it },
-                )
-            }
-            ExpressiveSettingsItem(position = ExpressivePosition.BOTTOM) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    OutlinedTextField(
-                        value = proxyHost,
-                        onValueChange = { proxyHost = it },
-                        label = { Text(stringResource(Res.string.settings_proxy_host)) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.weight(1f),
-                    )
-                    OutlinedTextField(
-                        value = proxyPort,
-                        onValueChange = { input -> proxyPort = input.filter { it.isDigit() }.take(5) },
-                        label = { Text(stringResource(Res.string.settings_proxy_port)) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.width(104.dp),
-                    )
-                }
-                Button(
-                    enabled = canApplyProxy,
-                    onClick = { store.saveNetworkProxyConfig(candidateProxy, reconnectNow = true) },
-                    shape = CircleShape,
-                ) {
-                    Text(stringResource(Res.string.settings_proxy_apply_reconnect))
-                }
-            }
-        }
-    }
-
-    // 4. Current Channel Chat History Export (Markdown / JSON)
+    // 2. Current Channel Chat History Export (Markdown / JSON)
     ExpressiveSettingsGroup(
         title = stringResource(Res.string.settings_export_section),
         subtitle = stringResource(Res.string.settings_export_desc),

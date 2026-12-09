@@ -18,7 +18,6 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -30,7 +29,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -45,7 +43,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -75,8 +72,8 @@ import twilight_light.shared.generated.resources.voice_recover_button
 import kotlin.math.roundToInt
 
 /**
- * Floating bottom dock anchored at the bottom of the left sidebar (spanning server rail + channel list),
- * combining the collapsible Discord-style Voice Connection Panel directly above the Account Panel.
+ * Dedicated bottom dock placed in its own region directly below the server rail and channel list,
+ * combining the collapsible borderless Voice Connection Panel above the Account Control Card.
  */
 @Composable
 fun AccountAndVoiceDock(
@@ -90,51 +87,33 @@ fun AccountAndVoiceDock(
     val showVoicePanel = voice.joined
 
     val accountTopRadius by animateDpAsState(
-        targetValue = if (showVoicePanel) 6.dp else 22.dp,
+        targetValue = if (showVoicePanel) 6.dp else 20.dp,
         animationSpec = if (reduceMotion) snap() else tween(180),
     )
 
-    Box(modifier = modifier.fillMaxWidth()) {
-        // Soft vertical gradient backdrop so scrolling channels fade cleanly behind the dock
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .height(if (showVoicePanel) 172.dp else 96.dp)
-                .background(
-                    Brush.verticalGradient(
-                        0f to Color.Transparent,
-                        0.45f to colors.frameBg.copy(alpha = 0.85f),
-                        1f to colors.frameBg,
-                    ),
-                ),
-        )
-
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        // Attached Voice Connection Card (appears seamlessly above AccountPanel when joined)
+        AnimatedVisibility(
+            visible = showVoicePanel,
+            enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(),
+            exit = shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut(),
         ) {
-            // Attached Voice Connection Card (appears seamlessly above AccountPanel when joined)
-            AnimatedVisibility(
-                visible = showVoicePanel,
-                enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(),
-                exit = shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut(),
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(
+                    topStart = 20.dp,
+                    topEnd = 20.dp,
+                    bottomStart = 6.dp,
+                    bottomEnd = 6.dp,
+                ),
+                color = colors.highestBg,
+                shadowElevation = 0.dp,
             ) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(
-                        topStart = 22.dp,
-                        topEnd = 22.dp,
-                        bottomStart = 6.dp,
-                        bottomEnd = 6.dp,
-                    ),
-                    color = colors.highestBg,
-                    border = BorderStroke(1.dp, colors.divider.copy(alpha = 0.65f)),
-                    shadowElevation = 4.dp,
-                ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -226,18 +205,17 @@ fun AccountAndVoiceDock(
                 }
             }
 
-            // Persistent Floating Account Control Card
+            // Borderless, shadow-free Account Control Card in dedicated bottom region
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(
                     topStart = accountTopRadius,
                     topEnd = accountTopRadius,
-                    bottomStart = 22.dp,
-                    bottomEnd = 22.dp,
+                    bottomStart = 20.dp,
+                    bottomEnd = 20.dp,
                 ),
                 color = colors.elevatedBg,
-                border = BorderStroke(1.dp, colors.divider.copy(alpha = 0.65f)),
-                shadowElevation = 6.dp,
+                shadowElevation = 0.dp,
             ) {
                 Row(
                     modifier = Modifier
@@ -365,7 +343,6 @@ fun AccountAndVoiceDock(
             }
         }
     }
-}
 
 @Composable
 private fun DockIconButton(

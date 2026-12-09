@@ -37,8 +37,11 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -312,7 +315,7 @@ fun ExpressiveCategoryRow(
                     text = subtitle,
                     color = if (selected) colors.onSelected.copy(alpha = 0.8f) else colors.textSecondary,
                     style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -946,6 +949,143 @@ fun ExpressiveActionRow(
                 tint = colors.textMuted,
                 modifier = Modifier.size(18.dp),
             )
+        }
+    }
+}
+
+/**
+ * Material Design 3 Expressive setting row with title + optional description on the left
+ * and a clean tonal dropdown selector pill + popup menu on the right.
+ */
+@Composable
+fun <T> ExpressiveDropdownItem(
+    title: String,
+    options: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    description: String? = null,
+    selectedDisplayOverride: String? = null,
+    accentPill: Boolean = false,
+    position: ExpressivePosition = ExpressivePosition.SINGLE,
+    enabled: Boolean = true,
+) {
+    val colors = LocalTwilightColors.current
+    val reduceMotion = LocalReduceMotion.current
+    var expanded by remember { mutableStateOf(false) }
+    val selectedLabel = selectedDisplayOverride
+        ?: options.firstOrNull { it.first == selected }?.second
+        ?: options.firstOrNull()?.second.orEmpty()
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = if (reduceMotion) snap() else tween(160),
+    )
+
+    ExpressiveSettingsItem(
+        position = position,
+        enabled = enabled,
+        onClick = { if (enabled && options.isNotEmpty()) expanded = true },
+        verticalPadding = 14.dp,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = title,
+                    color = if (enabled) colors.textPrimary else colors.textMuted,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Medium,
+                )
+                if (!description.isNullOrBlank()) {
+                    Text(
+                        text = description,
+                        color = colors.textSecondary,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+
+            Box {
+                val valueColor = when {
+                    !enabled -> colors.textMuted
+                    accentPill -> colors.danger
+                    expanded -> colors.accent
+                    else -> colors.textSecondary
+                }
+                Row(
+                    modifier = Modifier
+                        .widthIn(max = 188.dp)
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = selectedLabel,
+                        color = valueColor,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = if (expanded || accentPill) FontWeight.SemiBold else FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Icon(
+                        imageVector = TwilightIcons.ExpandMore,
+                        contentDescription = null,
+                        tint = if (expanded || accentPill) valueColor else colors.textMuted,
+                        modifier = Modifier
+                            .size(18.dp)
+                            .rotate(chevronRotation),
+                    )
+                }
+
+                DropdownMenu(
+                    expanded = expanded,
+                    onDismissRequest = { expanded = false },
+                    shape = RoundedCornerShape(18.dp),
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                ) {
+                    for ((value, label) in options) {
+                        val isSelected = value == selected
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = label,
+                                    color = if (isSelected) colors.onSelected else colors.textPrimary,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                            trailingIcon = if (isSelected) {
+                                {
+                                    Icon(
+                                        imageVector = TwilightIcons.Check,
+                                        contentDescription = null,
+                                        tint = colors.onSelected,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                            modifier = Modifier
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (isSelected) colors.selectedBg else Color.Transparent),
+                            onClick = {
+                                expanded = false
+                                onSelect(value)
+                            },
+                        )
+                    }
+                }
+            }
         }
     }
 }

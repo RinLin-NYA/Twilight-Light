@@ -23,11 +23,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -76,25 +74,31 @@ import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
 import moe.asahinahotaru.twilight.light.ui.kit.handCursor
 import moe.asahinahotaru.twilight.light.ui.theme.LocalReduceMotion
 import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightColors
-import moe.asahinahotaru.twilight.light.ui.theme.ThemeMode
-import moe.asahinahotaru.twilight.light.ui.theme.ThemePreset
+import moe.asahinahotaru.twilight.light.ui.theme.PlatformBackHandler
 import org.jetbrains.compose.resources.stringResource
 import twilight_light.shared.generated.resources.Res
+import twilight_light.shared.generated.resources.about_section_title
 import twilight_light.shared.generated.resources.action_back
 import twilight_light.shared.generated.resources.action_close
 import twilight_light.shared.generated.resources.auth_sekai_pass_badge
-import twilight_light.shared.generated.resources.density_compact
-import twilight_light.shared.generated.resources.density_cozy
 import twilight_light.shared.generated.resources.nav_settings
 import twilight_light.shared.generated.resources.settings_auto_load_history
 import twilight_light.shared.generated.resources.settings_auto_space_cjk
+import twilight_light.shared.generated.resources.settings_desc_about
+import twilight_light.shared.generated.resources.settings_desc_advanced
+import twilight_light.shared.generated.resources.settings_desc_appearance_display
+import twilight_light.shared.generated.resources.settings_desc_chat_input
+import twilight_light.shared.generated.resources.settings_desc_network_connection
+import twilight_light.shared.generated.resources.settings_desc_notifications_presence
+import twilight_light.shared.generated.resources.settings_desc_storage
+import twilight_light.shared.generated.resources.settings_desc_voice_audio
 import twilight_light.shared.generated.resources.settings_desktop_custom_titlebar
 import twilight_light.shared.generated.resources.settings_dev_mode
 import twilight_light.shared.generated.resources.settings_export_section
 import twilight_light.shared.generated.resources.settings_fold_long_messages
-import twilight_light.shared.generated.resources.settings_group_communication
-import twilight_light.shared.generated.resources.settings_group_personal
-import twilight_light.shared.generated.resources.settings_group_platform
+import twilight_light.shared.generated.resources.settings_group_alerts_voice
+import twilight_light.shared.generated.resources.settings_group_experience
+import twilight_light.shared.generated.resources.settings_group_network_system
 import twilight_light.shared.generated.resources.settings_language_section
 import twilight_light.shared.generated.resources.settings_member_list_style_title
 import twilight_light.shared.generated.resources.settings_nako_section
@@ -108,43 +112,26 @@ import twilight_light.shared.generated.resources.settings_search_empty
 import twilight_light.shared.generated.resources.settings_search_placeholder
 import twilight_light.shared.generated.resources.settings_send_shortcut_section
 import twilight_light.shared.generated.resources.settings_servers_section
-import twilight_light.shared.generated.resources.settings_servers_summary
-import twilight_light.shared.generated.resources.settings_summary_advanced
-import twilight_light.shared.generated.resources.settings_summary_cached_messages
-import twilight_light.shared.generated.resources.settings_summary_dnd_active
-import twilight_light.shared.generated.resources.settings_summary_voice_muted
-import twilight_light.shared.generated.resources.settings_summary_voice_volume
 import twilight_light.shared.generated.resources.settings_swipe_to_reply
-import twilight_light.shared.generated.resources.settings_tab_advanced_about
+import twilight_light.shared.generated.resources.settings_tab_about
+import twilight_light.shared.generated.resources.settings_tab_advanced
 import twilight_light.shared.generated.resources.settings_tab_appearance_display
 import twilight_light.shared.generated.resources.settings_tab_chat_input
-import twilight_light.shared.generated.resources.settings_tab_connection_storage
 import twilight_light.shared.generated.resources.settings_tab_my_account
+import twilight_light.shared.generated.resources.settings_tab_network_connection
 import twilight_light.shared.generated.resources.settings_tab_notifications_presence
+import twilight_light.shared.generated.resources.settings_tab_storage
 import twilight_light.shared.generated.resources.settings_tab_voice_audio
 import twilight_light.shared.generated.resources.status_guest_mode
 import twilight_light.shared.generated.resources.storage_local_cache_section
 import twilight_light.shared.generated.resources.theme_amoled_title
-import twilight_light.shared.generated.resources.theme_ash
-import twilight_light.shared.generated.resources.theme_custom_seed
-import twilight_light.shared.generated.resources.theme_mode_dark
-import twilight_light.shared.generated.resources.theme_mode_light
 import twilight_light.shared.generated.resources.theme_mode_section_title
-import twilight_light.shared.generated.resources.theme_mode_system
-import twilight_light.shared.generated.resources.theme_monet_dynamic
-import twilight_light.shared.generated.resources.theme_nightcord_indigo
-import twilight_light.shared.generated.resources.theme_nightcord_plum
-import twilight_light.shared.generated.resources.theme_onyx
-import twilight_light.shared.generated.resources.theme_twilight
 import twilight_light.shared.generated.resources.voice_input_device_section
-import moe.asahinahotaru.twilight.light.ui.theme.MessageDensity
-import moe.asahinahotaru.twilight.light.ui.theme.PlatformBackHandler
-import kotlin.math.roundToInt
-import kotlin.time.Clock
 
 /**
  * Adaptive Material Design 3 Expressive Settings shell with instant search,
- * 7 modular categories, Desktop two-pane workspace, and Mobile collapsible LargeTopAppBar navigation.
+ * top account hero card, split modular categories, Desktop two-pane workspace,
+ * and Mobile collapsible LargeTopAppBar navigation.
  */
 @Composable
 fun SettingsScreen(
@@ -212,7 +199,7 @@ private fun DesktopExpressiveSettings(
             .padding(16.dp),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        // Left MD3 Expressive category list + search rail
+        // Left MD3 Expressive navigation rail: search + account hero card + grouped categories
         Column(
             modifier = Modifier
                 .width(308.dp)
@@ -243,6 +230,16 @@ private fun DesktopExpressiveSettings(
             SettingsSearchField(
                 query = searchQuery,
                 onQueryChange = onSearchQueryChange,
+            )
+
+            SettingsAccountHeroCard(
+                state = state,
+                selected = searchQuery.isBlank() && state.settingsTab == SettingsTab.MY_ACCOUNT,
+                showChevron = false,
+                onClick = {
+                    onSearchQueryChange("")
+                    store.selectSettingsTab(SettingsTab.MY_ACCOUNT)
+                },
             )
 
             SettingsCategoryListGroups(
@@ -437,58 +434,12 @@ private fun MobileExpressiveSettings(
                             },
                         )
                     } else {
-                        // Account hero card
-                        ExpressiveSettingsItem(
-                            position = ExpressivePosition.SINGLE,
+                        SettingsAccountHeroCard(
+                            state = state,
+                            selected = false,
+                            showChevron = true,
                             onClick = { store.selectSettingsTab(SettingsTab.MY_ACCOUNT) },
-                            horizontalPadding = 16.dp,
-                            verticalPadding = 14.dp,
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            ) {
-                                UserAvatar(
-                                    displayName = state.activeDisplayName,
-                                    avatarUrl = state.currentUser?.avatarUrl ?: state.activeAccountRecord?.avatarUrl,
-                                    size = 52.dp,
-                                    containerColor = if (state.isAuthenticated) colors.accent else colors.elevatedBg,
-                                    contentColor = if (state.isAuthenticated) colors.onAccent else colors.textPrimary,
-                                )
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(3.dp),
-                                ) {
-                                    Text(
-                                        text = state.activeDisplayName,
-                                        color = colors.textPrimary,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = if (state.isAuthenticated) {
-                                            state.currentUser?.username?.takeIf { it.isNotBlank() }?.let { "@$it" }
-                                                ?: stringResource(Res.string.auth_sekai_pass_badge)
-                                        } else {
-                                            stringResource(Res.string.status_guest_mode)
-                                        },
-                                        color = colors.textSecondary,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                Icon(
-                                    imageVector = TwilightIcons.ChevronRight,
-                                    contentDescription = null,
-                                    tint = colors.textMuted,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-                        }
+                        )
 
                         SettingsCategoryListGroups(
                             state = state,
@@ -561,6 +512,70 @@ private fun MobileExpressiveSettings(
                         platformInfo = platformInfo,
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsAccountHeroCard(
+    state: TwilightUiState,
+    selected: Boolean,
+    showChevron: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = LocalTwilightColors.current
+    ExpressiveSettingsItem(
+        position = ExpressivePosition.SINGLE,
+        selected = selected,
+        onClick = onClick,
+        horizontalPadding = 16.dp,
+        verticalPadding = 14.dp,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            UserAvatar(
+                displayName = state.activeDisplayName,
+                avatarUrl = state.currentUser?.avatarUrl ?: state.activeAccountRecord?.avatarUrl,
+                size = 50.dp,
+                containerColor = if (state.isAuthenticated) colors.accent else colors.elevatedBg,
+                contentColor = if (state.isAuthenticated) colors.onAccent else colors.textPrimary,
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Text(
+                    text = state.activeDisplayName,
+                    color = if (selected) colors.onSelected else colors.textPrimary,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = if (state.isAuthenticated) {
+                        state.currentUser?.username?.takeIf { it.isNotBlank() }?.let { "@$it" }
+                            ?: stringResource(Res.string.auth_sekai_pass_badge)
+                    } else {
+                        stringResource(Res.string.status_guest_mode)
+                    },
+                    color = if (selected) colors.onSelected.copy(alpha = 0.8f) else colors.textSecondary,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (showChevron) {
+                Icon(
+                    imageVector = TwilightIcons.ChevronRight,
+                    contentDescription = null,
+                    tint = colors.textMuted,
+                    modifier = Modifier.size(20.dp),
+                )
             }
         }
     }
@@ -686,69 +701,32 @@ private fun SettingsCategoryListGroups(
     onSelectCategory: (SettingsTab) -> Unit,
 ) {
     val colors = LocalTwilightColors.current
-    val now = Clock.System.now().toEpochMilliseconds()
 
-    val accountSummary = if (state.isAuthenticated) {
-        "${state.activeDisplayName} · ${stringResource(Res.string.auth_sekai_pass_badge)}"
-    } else {
-        "${state.activeDisplayName} · ${stringResource(Res.string.status_guest_mode)}"
-    }
-    val appearanceSummary = "${themeModeLabel(state.themeMode)} · ${themePresetLabel(state.themePreset)}"
-    val chatSummary = when (state.messageDensity) {
-        MessageDensity.COZY -> stringResource(Res.string.density_cozy)
-        MessageDensity.COMPACT -> stringResource(Res.string.density_compact)
-    }
-    val alertsSummary = if (state.alertPreferences.isDndActive(now)) {
-        stringResource(Res.string.settings_summary_dnd_active)
-    } else if (!state.alertPreferences.soundEnabled) {
-        stringResource(Res.string.settings_summary_voice_muted)
-    } else {
-        "${(state.alertPreferences.soundVolume * 100f).roundToInt()}%"
-    }
-    val voiceSummary = if (state.voice.outputMuted) {
-        stringResource(Res.string.settings_summary_voice_muted)
-    } else {
-        stringResource(Res.string.settings_summary_voice_volume, (state.voice.outputVolume * 100f).roundToInt())
-    }
-    val connectionSummary = stringResource(
-        Res.string.settings_servers_summary,
-        state.servers.size,
-        stringResource(Res.string.settings_summary_cached_messages, state.cachedMessageCount.toInt()),
-    )
-
-    val personalCategories = listOf(
-        SettingsCategoryDescriptor(
-            tab = SettingsTab.MY_ACCOUNT,
-            icon = TwilightIcons.People,
-            title = stringResource(Res.string.settings_tab_my_account),
-            subtitle = accountSummary,
-            badgeColor = colors.accent.copy(alpha = 0.16f),
-            iconTint = colors.accent,
-        ),
+    val experienceCategories = listOf(
         SettingsCategoryDescriptor(
             tab = SettingsTab.APPEARANCE_DISPLAY,
             icon = TwilightIcons.Palette,
             title = stringResource(Res.string.settings_tab_appearance_display),
-            subtitle = appearanceSummary,
+            subtitle = stringResource(Res.string.settings_desc_appearance_display),
             badgeColor = colors.online.copy(alpha = 0.16f),
             iconTint = colors.online,
         ),
-    )
-
-    val communicationCategories = listOf(
         SettingsCategoryDescriptor(
             tab = SettingsTab.CHAT_INPUT,
             icon = TwilightIcons.ChatBubble,
             title = stringResource(Res.string.settings_tab_chat_input),
-            subtitle = chatSummary,
+            subtitle = stringResource(Res.string.settings_desc_chat_input),
             badgeColor = colors.idle.copy(alpha = 0.18f),
             iconTint = colors.idle,
         ),
+    )
+
+    val alertsVoiceCategories = listOf(
         SettingsCategoryDescriptor(
             tab = SettingsTab.NOTIFICATIONS_PRESENCE,
             icon = TwilightIcons.Notifications,
             title = stringResource(Res.string.settings_tab_notifications_presence),
-            subtitle = alertsSummary,
+            subtitle = stringResource(Res.string.settings_desc_notifications_presence),
             badgeColor = colors.danger.copy(alpha = 0.16f),
             iconTint = colors.danger,
         ),
@@ -756,38 +734,54 @@ private fun SettingsCategoryListGroups(
             tab = SettingsTab.VOICE_AUDIO,
             icon = TwilightIcons.VolumeUp,
             title = stringResource(Res.string.settings_tab_voice_audio),
-            subtitle = voiceSummary,
+            subtitle = stringResource(Res.string.settings_desc_voice_audio),
             badgeColor = colors.online.copy(alpha = 0.16f),
             iconTint = colors.online,
         ),
     )
 
-    val platformCategories = listOf(
+    val systemCategories = listOf(
         SettingsCategoryDescriptor(
-            tab = SettingsTab.CONNECTION_STORAGE,
-            icon = TwilightIcons.Storage,
-            title = stringResource(Res.string.settings_tab_connection_storage),
-            subtitle = connectionSummary,
+            tab = SettingsTab.NETWORK_CONNECTION,
+            icon = TwilightIcons.PublicGlobe,
+            title = stringResource(Res.string.settings_tab_network_connection),
+            subtitle = stringResource(Res.string.settings_desc_network_connection),
             badgeColor = colors.accent.copy(alpha = 0.16f),
             iconTint = colors.accent,
         ),
         SettingsCategoryDescriptor(
-            tab = SettingsTab.ADVANCED_ABOUT,
+            tab = SettingsTab.STORAGE_DATA,
+            icon = TwilightIcons.Storage,
+            title = stringResource(Res.string.settings_tab_storage),
+            subtitle = stringResource(Res.string.settings_desc_storage),
+            badgeColor = colors.idle.copy(alpha = 0.18f),
+            iconTint = colors.idle,
+        ),
+        SettingsCategoryDescriptor(
+            tab = SettingsTab.ADVANCED,
             icon = TwilightIcons.Settings,
-            title = stringResource(Res.string.settings_tab_advanced_about),
-            subtitle = stringResource(Res.string.settings_summary_advanced),
+            title = stringResource(Res.string.settings_tab_advanced),
+            subtitle = stringResource(Res.string.settings_desc_advanced),
             badgeColor = colors.textSecondary.copy(alpha = 0.16f),
             iconTint = colors.textSecondary,
         ),
+        SettingsCategoryDescriptor(
+            tab = SettingsTab.ABOUT,
+            icon = TwilightIcons.Info,
+            title = stringResource(Res.string.settings_tab_about),
+            subtitle = stringResource(Res.string.settings_desc_about),
+            badgeColor = colors.accent.copy(alpha = 0.16f),
+            iconTint = colors.accent,
+        ),
     )
 
-    ExpressiveSettingsGroup(title = stringResource(Res.string.settings_group_personal)) {
-        personalCategories.forEachIndexed { idx, item ->
+    ExpressiveSettingsGroup(title = stringResource(Res.string.settings_group_experience)) {
+        experienceCategories.forEachIndexed { idx, item ->
             ExpressiveCategoryRow(
                 icon = item.icon,
                 title = item.title,
                 subtitle = item.subtitle,
-                position = expressivePositionFor(idx, personalCategories.size),
+                position = expressivePositionFor(idx, experienceCategories.size),
                 selected = showSelectionHighlight && state.settingsTab == item.tab,
                 showChevron = showChevrons,
                 iconBadgeColor = item.badgeColor,
@@ -797,13 +791,13 @@ private fun SettingsCategoryListGroups(
         }
     }
 
-    ExpressiveSettingsGroup(title = stringResource(Res.string.settings_group_communication)) {
-        communicationCategories.forEachIndexed { idx, item ->
+    ExpressiveSettingsGroup(title = stringResource(Res.string.settings_group_alerts_voice)) {
+        alertsVoiceCategories.forEachIndexed { idx, item ->
             ExpressiveCategoryRow(
                 icon = item.icon,
                 title = item.title,
                 subtitle = item.subtitle,
-                position = expressivePositionFor(idx, communicationCategories.size),
+                position = expressivePositionFor(idx, alertsVoiceCategories.size),
                 selected = showSelectionHighlight && state.settingsTab == item.tab,
                 showChevron = showChevrons,
                 iconBadgeColor = item.badgeColor,
@@ -813,13 +807,13 @@ private fun SettingsCategoryListGroups(
         }
     }
 
-    ExpressiveSettingsGroup(title = stringResource(Res.string.settings_group_platform)) {
-        platformCategories.forEachIndexed { idx, item ->
+    ExpressiveSettingsGroup(title = stringResource(Res.string.settings_group_network_system)) {
+        systemCategories.forEachIndexed { idx, item ->
             ExpressiveCategoryRow(
                 icon = item.icon,
                 title = item.title,
                 subtitle = item.subtitle,
-                position = expressivePositionFor(idx, platformCategories.size),
+                position = expressivePositionFor(idx, systemCategories.size),
                 selected = showSelectionHighlight && state.settingsTab == item.tab,
                 showChevron = showChevrons,
                 iconBadgeColor = item.badgeColor,
@@ -831,172 +825,176 @@ private fun SettingsCategoryListGroups(
 }
 
 @Composable
-private fun rememberSettingsSearchCatalog(): List<SettingsSearchEntry> {
-    val entries = listOf(
-        SettingsSearchEntry(
-            id = "account-visibility",
-            tab = SettingsTab.MY_ACCOUNT,
-            title = stringResource(Res.string.settings_room_visibility_section),
-            description = stringResource(Res.string.settings_tab_my_account),
-            keywords = listOf("visibility", "online", "offline", "hidden", "状态", "隐身", "离线", "账号"),
-        ),
-        SettingsSearchEntry(
-            id = "theme-mode",
-            tab = SettingsTab.APPEARANCE_DISPLAY,
-            title = stringResource(Res.string.theme_mode_section_title),
-            description = stringResource(Res.string.settings_tab_appearance_display),
-            keywords = listOf("theme", "dark", "light", "system", "monet", "color", "主题", "明暗", "配色", "靛蓝", "梅紫"),
-        ),
-        SettingsSearchEntry(
-            id = "amoled",
-            tab = SettingsTab.APPEARANCE_DISPLAY,
-            title = stringResource(Res.string.theme_amoled_title),
-            description = stringResource(Res.string.settings_tab_appearance_display),
-            keywords = listOf("amoled", "black", "oled", "纯黑"),
-        ),
-        SettingsSearchEntry(
-            id = "member-style",
-            tab = SettingsTab.APPEARANCE_DISPLAY,
-            title = stringResource(Res.string.settings_member_list_style_title),
-            description = stringResource(Res.string.settings_tab_appearance_display),
-            keywords = listOf("member", "cards", "classic", "成员", "卡片"),
-        ),
-        SettingsSearchEntry(
-            id = "reduce-motion",
-            tab = SettingsTab.APPEARANCE_DISPLAY,
-            title = stringResource(Res.string.settings_reduce_motion_title),
-            description = stringResource(Res.string.settings_tab_appearance_display),
-            keywords = listOf("motion", "animation", "font", "scale", "动画", "字号", "缩放"),
-        ),
-        SettingsSearchEntry(
-            id = "language",
-            tab = SettingsTab.APPEARANCE_DISPLAY,
-            title = stringResource(Res.string.settings_language_section),
-            description = stringResource(Res.string.settings_tab_appearance_display),
-            keywords = listOf("language", "locale", "english", "chinese", "语言", "中文"),
-        ),
-        SettingsSearchEntry(
-            id = "chat-fold",
-            tab = SettingsTab.CHAT_INPUT,
-            title = stringResource(Res.string.settings_fold_long_messages),
-            description = stringResource(Res.string.settings_tab_chat_input),
-            keywords = listOf("fold", "code", "spoiler", "折叠", "代码", "剧透"),
-        ),
-        SettingsSearchEntry(
-            id = "chat-cjk-space",
-            tab = SettingsTab.CHAT_INPUT,
-            title = stringResource(Res.string.settings_auto_space_cjk),
-            description = stringResource(Res.string.settings_tab_chat_input),
-            keywords = listOf("pangu", "space", "cjk", "空格", "混排"),
-        ),
-        SettingsSearchEntry(
-            id = "chat-history",
-            tab = SettingsTab.CHAT_INPUT,
-            title = stringResource(Res.string.settings_auto_load_history),
-            description = stringResource(Res.string.settings_tab_chat_input),
-            keywords = listOf("history", "scroll", "pagination", "历史", "加载"),
-        ),
-        SettingsSearchEntry(
-            id = "chat-reading-pos",
-            tab = SettingsTab.CHAT_INPUT,
-            title = stringResource(Res.string.settings_remember_reading_pos),
-            description = stringResource(Res.string.settings_tab_chat_input),
-            keywords = listOf("reading", "anchor", "unread", "阅读位置", "未读"),
-        ),
-        SettingsSearchEntry(
-            id = "chat-gestures",
-            tab = SettingsTab.CHAT_INPUT,
-            title = stringResource(Res.string.settings_swipe_to_reply),
-            description = stringResource(Res.string.settings_tab_chat_input),
-            keywords = listOf("swipe", "double", "tap", "gesture", "左滑", "双击", "手势"),
-        ),
-        SettingsSearchEntry(
-            id = "chat-shortcut",
-            tab = SettingsTab.CHAT_INPUT,
-            title = stringResource(Res.string.settings_send_shortcut_section),
-            description = stringResource(Res.string.settings_tab_chat_input),
-            keywords = listOf("enter", "ctrl", "shortcut", "send", "快捷键", "回车"),
-        ),
-        SettingsSearchEntry(
-            id = "chat-nako",
-            tab = SettingsTab.CHAT_INPUT,
-            title = stringResource(Res.string.settings_nako_section),
-            description = stringResource(Res.string.settings_tab_chat_input),
-            keywords = listOf("nako", "ai", "stream", "clear", "上下文", "流式"),
-        ),
-        SettingsSearchEntry(
-            id = "alerts",
-            tab = SettingsTab.NOTIFICATIONS_PRESENCE,
-            title = stringResource(Res.string.settings_tab_notifications_presence),
-            description = stringResource(Res.string.settings_group_communication),
-            keywords = listOf("dnd", "sound", "volume", "mention", "reply", "follow", "通知", "免打扰", "音效", "关注"),
-        ),
-        SettingsSearchEntry(
-            id = "voice",
-            tab = SettingsTab.VOICE_AUDIO,
-            title = stringResource(Res.string.voice_input_device_section),
-            description = stringResource(Res.string.settings_tab_voice_audio),
-            keywords = listOf("voice", "mic", "audio", "aec", "noise", "agc", "麦克风", "语音", "降噪", "音量"),
-        ),
-        SettingsSearchEntry(
-            id = "servers",
-            tab = SettingsTab.CONNECTION_STORAGE,
-            title = stringResource(Res.string.settings_servers_section),
-            description = stringResource(Res.string.settings_tab_connection_storage),
-            keywords = listOf("server", "instance", "url", "custom", "服务器", "实例"),
-        ),
-        SettingsSearchEntry(
-            id = "storage",
-            tab = SettingsTab.CONNECTION_STORAGE,
-            title = stringResource(Res.string.storage_local_cache_section),
-            description = stringResource(Res.string.settings_tab_connection_storage),
-            keywords = listOf("cache", "sqlite", "clear", "storage", "缓存", "清理", "存储"),
-        ),
-        SettingsSearchEntry(
-            id = "proxy",
-            tab = SettingsTab.CONNECTION_STORAGE,
-            title = stringResource(Res.string.settings_proxy_section),
-            description = stringResource(Res.string.settings_tab_connection_storage),
-            keywords = listOf("proxy", "http", "socks5", "network", "代理", "网络"),
-        ),
-        SettingsSearchEntry(
-            id = "export",
-            tab = SettingsTab.CONNECTION_STORAGE,
-            title = stringResource(Res.string.settings_export_section),
-            description = stringResource(Res.string.settings_tab_connection_storage),
-            keywords = listOf("export", "markdown", "json", "history", "导出", "记录"),
-        ),
-        SettingsSearchEntry(
-            id = "dev-mode",
-            tab = SettingsTab.ADVANCED_ABOUT,
-            title = stringResource(Res.string.settings_dev_mode),
-            description = stringResource(Res.string.settings_tab_advanced_about),
-            keywords = listOf("developer", "id", "copy", "debug", "开发者", "复制"),
-        ),
-        SettingsSearchEntry(
-            id = "runtime-logs",
-            tab = SettingsTab.ADVANCED_ABOUT,
-            title = stringResource(Res.string.settings_runtime_logs),
-            description = stringResource(Res.string.settings_tab_advanced_about),
-            keywords = listOf("log", "diagnostics", "error", "日志", "诊断"),
-        ),
-        SettingsSearchEntry(
-            id = "desktop-window",
-            tab = SettingsTab.ADVANCED_ABOUT,
-            title = stringResource(Res.string.settings_desktop_custom_titlebar),
-            description = stringResource(Res.string.settings_tab_advanced_about),
-            keywords = listOf("window", "titlebar", "frameless", "tray", "桌面", "无边框", "托盘"),
-        ),
-        SettingsSearchEntry(
-            id = "reset-defaults",
-            tab = SettingsTab.ADVANCED_ABOUT,
-            title = stringResource(Res.string.settings_reset_defaults),
-            description = stringResource(Res.string.settings_tab_advanced_about),
-            keywords = listOf("reset", "default", "about", "license", "重置", "关于", "许可"),
-        ),
-    )
-    return entries
-}
+private fun rememberSettingsSearchCatalog(): List<SettingsSearchEntry> = listOf(
+    SettingsSearchEntry(
+        id = "account-visibility",
+        tab = SettingsTab.MY_ACCOUNT,
+        title = stringResource(Res.string.settings_room_visibility_section),
+        description = stringResource(Res.string.settings_tab_my_account),
+        keywords = listOf("visibility", "online", "offline", "hidden", "状态", "隐身", "离线", "账号"),
+    ),
+    SettingsSearchEntry(
+        id = "theme-mode",
+        tab = SettingsTab.APPEARANCE_DISPLAY,
+        title = stringResource(Res.string.theme_mode_section_title),
+        description = stringResource(Res.string.settings_tab_appearance_display),
+        keywords = listOf("theme", "dark", "light", "system", "monet", "color", "主题", "明暗", "配色", "靛蓝", "梅紫"),
+    ),
+    SettingsSearchEntry(
+        id = "amoled",
+        tab = SettingsTab.APPEARANCE_DISPLAY,
+        title = stringResource(Res.string.theme_amoled_title),
+        description = stringResource(Res.string.settings_tab_appearance_display),
+        keywords = listOf("amoled", "black", "oled", "纯黑"),
+    ),
+    SettingsSearchEntry(
+        id = "member-style",
+        tab = SettingsTab.APPEARANCE_DISPLAY,
+        title = stringResource(Res.string.settings_member_list_style_title),
+        description = stringResource(Res.string.settings_tab_appearance_display),
+        keywords = listOf("member", "cards", "classic", "成员", "卡片"),
+    ),
+    SettingsSearchEntry(
+        id = "reduce-motion",
+        tab = SettingsTab.APPEARANCE_DISPLAY,
+        title = stringResource(Res.string.settings_reduce_motion_title),
+        description = stringResource(Res.string.settings_tab_appearance_display),
+        keywords = listOf("motion", "animation", "font", "scale", "动画", "字号", "缩放"),
+    ),
+    SettingsSearchEntry(
+        id = "language",
+        tab = SettingsTab.APPEARANCE_DISPLAY,
+        title = stringResource(Res.string.settings_language_section),
+        description = stringResource(Res.string.settings_tab_appearance_display),
+        keywords = listOf("language", "locale", "english", "chinese", "语言", "中文"),
+    ),
+    SettingsSearchEntry(
+        id = "chat-fold",
+        tab = SettingsTab.CHAT_INPUT,
+        title = stringResource(Res.string.settings_fold_long_messages),
+        description = stringResource(Res.string.settings_tab_chat_input),
+        keywords = listOf("fold", "code", "spoiler", "折叠", "代码", "剧透"),
+    ),
+    SettingsSearchEntry(
+        id = "chat-cjk-space",
+        tab = SettingsTab.CHAT_INPUT,
+        title = stringResource(Res.string.settings_auto_space_cjk),
+        description = stringResource(Res.string.settings_tab_chat_input),
+        keywords = listOf("pangu", "space", "cjk", "空格", "混排"),
+    ),
+    SettingsSearchEntry(
+        id = "chat-history",
+        tab = SettingsTab.CHAT_INPUT,
+        title = stringResource(Res.string.settings_auto_load_history),
+        description = stringResource(Res.string.settings_tab_chat_input),
+        keywords = listOf("history", "scroll", "pagination", "历史", "加载"),
+    ),
+    SettingsSearchEntry(
+        id = "chat-reading-pos",
+        tab = SettingsTab.CHAT_INPUT,
+        title = stringResource(Res.string.settings_remember_reading_pos),
+        description = stringResource(Res.string.settings_tab_chat_input),
+        keywords = listOf("reading", "anchor", "unread", "阅读位置", "未读"),
+    ),
+    SettingsSearchEntry(
+        id = "chat-gestures",
+        tab = SettingsTab.CHAT_INPUT,
+        title = stringResource(Res.string.settings_swipe_to_reply),
+        description = stringResource(Res.string.settings_tab_chat_input),
+        keywords = listOf("swipe", "double", "tap", "gesture", "左滑", "双击", "手势"),
+    ),
+    SettingsSearchEntry(
+        id = "chat-shortcut",
+        tab = SettingsTab.CHAT_INPUT,
+        title = stringResource(Res.string.settings_send_shortcut_section),
+        description = stringResource(Res.string.settings_tab_chat_input),
+        keywords = listOf("enter", "ctrl", "shortcut", "send", "快捷键", "回车"),
+    ),
+    SettingsSearchEntry(
+        id = "chat-nako",
+        tab = SettingsTab.CHAT_INPUT,
+        title = stringResource(Res.string.settings_nako_section),
+        description = stringResource(Res.string.settings_tab_chat_input),
+        keywords = listOf("nako", "ai", "stream", "clear", "上下文", "流式"),
+    ),
+    SettingsSearchEntry(
+        id = "alerts",
+        tab = SettingsTab.NOTIFICATIONS_PRESENCE,
+        title = stringResource(Res.string.settings_tab_notifications_presence),
+        description = stringResource(Res.string.settings_group_alerts_voice),
+        keywords = listOf("dnd", "sound", "volume", "mention", "reply", "follow", "通知", "免打扰", "音效", "关注"),
+    ),
+    SettingsSearchEntry(
+        id = "voice",
+        tab = SettingsTab.VOICE_AUDIO,
+        title = stringResource(Res.string.voice_input_device_section),
+        description = stringResource(Res.string.settings_tab_voice_audio),
+        keywords = listOf("voice", "mic", "audio", "aec", "noise", "agc", "麦克风", "语音", "降噪", "音量"),
+    ),
+    SettingsSearchEntry(
+        id = "servers",
+        tab = SettingsTab.NETWORK_CONNECTION,
+        title = stringResource(Res.string.settings_servers_section),
+        description = stringResource(Res.string.settings_tab_network_connection),
+        keywords = listOf("server", "instance", "url", "custom", "服务器", "实例"),
+    ),
+    SettingsSearchEntry(
+        id = "proxy",
+        tab = SettingsTab.NETWORK_CONNECTION,
+        title = stringResource(Res.string.settings_proxy_section),
+        description = stringResource(Res.string.settings_tab_network_connection),
+        keywords = listOf("proxy", "http", "socks5", "network", "代理", "网络"),
+    ),
+    SettingsSearchEntry(
+        id = "storage",
+        tab = SettingsTab.STORAGE_DATA,
+        title = stringResource(Res.string.storage_local_cache_section),
+        description = stringResource(Res.string.settings_tab_storage),
+        keywords = listOf("cache", "sqlite", "clear", "storage", "缓存", "清理", "存储"),
+    ),
+    SettingsSearchEntry(
+        id = "export",
+        tab = SettingsTab.STORAGE_DATA,
+        title = stringResource(Res.string.settings_export_section),
+        description = stringResource(Res.string.settings_tab_storage),
+        keywords = listOf("export", "markdown", "json", "history", "导出", "记录"),
+    ),
+    SettingsSearchEntry(
+        id = "dev-mode",
+        tab = SettingsTab.ADVANCED,
+        title = stringResource(Res.string.settings_dev_mode),
+        description = stringResource(Res.string.settings_tab_advanced),
+        keywords = listOf("developer", "id", "copy", "debug", "开发者", "复制"),
+    ),
+    SettingsSearchEntry(
+        id = "runtime-logs",
+        tab = SettingsTab.ADVANCED,
+        title = stringResource(Res.string.settings_runtime_logs),
+        description = stringResource(Res.string.settings_tab_advanced),
+        keywords = listOf("log", "diagnostics", "error", "日志", "诊断"),
+    ),
+    SettingsSearchEntry(
+        id = "desktop-window",
+        tab = SettingsTab.ADVANCED,
+        title = stringResource(Res.string.settings_desktop_custom_titlebar),
+        description = stringResource(Res.string.settings_tab_advanced),
+        keywords = listOf("window", "titlebar", "frameless", "tray", "桌面", "无边框", "托盘"),
+    ),
+    SettingsSearchEntry(
+        id = "reset-defaults",
+        tab = SettingsTab.ADVANCED,
+        title = stringResource(Res.string.settings_reset_defaults),
+        description = stringResource(Res.string.settings_tab_advanced),
+        keywords = listOf("reset", "default", "重置", "默认"),
+    ),
+    SettingsSearchEntry(
+        id = "about",
+        tab = SettingsTab.ABOUT,
+        title = stringResource(Res.string.about_section_title),
+        description = stringResource(Res.string.settings_tab_about),
+        keywords = listOf("about", "version", "license", "apache", "关于", "版本", "许可"),
+    ),
+)
 
 @Composable
 private fun settingsTabTitle(tab: SettingsTab): String = when (tab) {
@@ -1005,26 +1003,10 @@ private fun settingsTabTitle(tab: SettingsTab): String = when (tab) {
     SettingsTab.CHAT_INPUT -> stringResource(Res.string.settings_tab_chat_input)
     SettingsTab.NOTIFICATIONS_PRESENCE -> stringResource(Res.string.settings_tab_notifications_presence)
     SettingsTab.VOICE_AUDIO -> stringResource(Res.string.settings_tab_voice_audio)
-    SettingsTab.CONNECTION_STORAGE -> stringResource(Res.string.settings_tab_connection_storage)
-    SettingsTab.ADVANCED_ABOUT -> stringResource(Res.string.settings_tab_advanced_about)
-}
-
-@Composable
-private fun themeModeLabel(mode: ThemeMode): String = when (mode) {
-    ThemeMode.SYSTEM -> stringResource(Res.string.theme_mode_system)
-    ThemeMode.LIGHT -> stringResource(Res.string.theme_mode_light)
-    ThemeMode.DARK -> stringResource(Res.string.theme_mode_dark)
-}
-
-@Composable
-private fun themePresetLabel(preset: ThemePreset): String = when (preset) {
-    ThemePreset.TWILIGHT_DARK, ThemePreset.LIGHT, ThemePreset.PURE_BLACK -> stringResource(Res.string.theme_twilight)
-    ThemePreset.NIGHTCORD_INDIGO -> stringResource(Res.string.theme_nightcord_indigo)
-    ThemePreset.NIGHTCORD_PLUM -> stringResource(Res.string.theme_nightcord_plum)
-    ThemePreset.ASH -> stringResource(Res.string.theme_ash)
-    ThemePreset.ONYX -> stringResource(Res.string.theme_onyx)
-    ThemePreset.MONET_DYNAMIC -> stringResource(Res.string.theme_monet_dynamic)
-    ThemePreset.CUSTOM_SEED -> stringResource(Res.string.theme_custom_seed)
+    SettingsTab.NETWORK_CONNECTION -> stringResource(Res.string.settings_tab_network_connection)
+    SettingsTab.STORAGE_DATA -> stringResource(Res.string.settings_tab_storage)
+    SettingsTab.ADVANCED -> stringResource(Res.string.settings_tab_advanced)
+    SettingsTab.ABOUT -> stringResource(Res.string.settings_tab_about)
 }
 
 @Composable
@@ -1040,11 +1022,13 @@ private fun SettingsTabContent(
         SettingsTab.CHAT_INPUT -> ChatInputSettingsContent(state = state, store = store)
         SettingsTab.NOTIFICATIONS_PRESENCE -> NotificationsSettingsContent(state = state, store = store)
         SettingsTab.VOICE_AUDIO -> VoiceAudioSettingsContent(state = state, store = store)
-        SettingsTab.CONNECTION_STORAGE -> ConnectionStorageSettingsContent(state = state, store = store)
-        SettingsTab.ADVANCED_ABOUT -> AdvancedAboutSettingsContent(
+        SettingsTab.NETWORK_CONNECTION -> NetworkConnectionSettingsContent(state = state, store = store)
+        SettingsTab.STORAGE_DATA -> StorageSettingsContent(state = state, store = store)
+        SettingsTab.ADVANCED -> AdvancedSettingsContent(
             state = state,
             store = store,
             platformInfo = platformInfo,
         )
+        SettingsTab.ABOUT -> AboutSettingsContent(platformInfo = platformInfo)
     }
 }

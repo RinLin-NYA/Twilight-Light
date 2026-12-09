@@ -73,8 +73,11 @@ import twilight_light.shared.generated.resources.settings_reset_defaults_desc
 import twilight_light.shared.generated.resources.settings_runtime_logs
 import twilight_light.shared.generated.resources.settings_runtime_logs_desc
 
+/**
+ * Advanced settings: Desktop window chrome, developer diagnostics, runtime logs, and preference reset.
+ */
 @Composable
-internal fun AdvancedAboutSettingsContent(
+internal fun AdvancedSettingsContent(
     state: TwilightUiState,
     store: TwilightAppStore,
     platformInfo: PlatformInfo,
@@ -133,28 +136,6 @@ internal fun AdvancedAboutSettingsContent(
             position = ExpressivePosition.SINGLE,
             onClick = { showResetConfirm = true },
         )
-    }
-
-    // 4. About
-    ExpressiveSettingsGroup(title = stringResource(Res.string.about_section_title)) {
-        ExpressiveSettingsItem(position = ExpressivePosition.SINGLE) {
-            Text(
-                text = "Twilight Light · ${platformInfo.displayName}",
-                color = colors.textPrimary,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-            )
-            Text(
-                text = stringResource(Res.string.about_license_summary),
-                color = colors.textSecondary,
-                style = MaterialTheme.typography.bodySmall,
-            )
-            Text(
-                text = stringResource(Res.string.about_spec_attribution),
-                color = colors.textMuted,
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
     }
 
     if (showResetConfirm) {
@@ -282,6 +263,38 @@ internal fun AdvancedAboutSettingsContent(
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * Dedicated About page with app identity, platform info, and clean-room open-source notices.
+ */
+@Composable
+internal fun AboutSettingsContent(
+    platformInfo: PlatformInfo,
+) {
+    val colors = LocalTwilightColors.current
+    ExpressiveSettingsGroup(title = stringResource(Res.string.about_section_title)) {
+        ExpressiveSettingsItem(position = ExpressivePosition.TOP) {
+            Text(
+                text = "Twilight Light · ${platformInfo.displayName}",
+                color = colors.textPrimary,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = stringResource(Res.string.about_license_summary),
+                color = colors.textSecondary,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+        ExpressiveSettingsItem(position = ExpressivePosition.BOTTOM) {
+            Text(
+                text = stringResource(Res.string.about_spec_attribution),
+                color = colors.textSecondary,
+                style = MaterialTheme.typography.bodySmall,
+            )
         }
     }
 }

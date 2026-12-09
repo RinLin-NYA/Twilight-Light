@@ -119,7 +119,6 @@ fun DesktopBaseplate(
     val canHaveMembers = state.workspaceSection != WorkspaceSection.DIRECT_MESSAGES
     val showPersistentMembers = canHaveMembers && isWideForPersistentMembers && state.showMembersPane
     val showOverlayMembers = canHaveMembers && !isWideForPersistentMembers && mediumMembersOverlayOpen
-    val bottomDockPadding = if (state.voice.joined) 176.dp else 96.dp
 
     Box(
         modifier = Modifier
@@ -129,19 +128,24 @@ fun DesktopBaseplate(
             .padding(top = 8.dp, bottom = 8.dp, end = 8.dp),
     ) {
         Row(modifier = Modifier.fillMaxSize()) {
-            // Unified Left Sidebar: ServerRail + ChannelSidebar + floating bottom AccountAndVoiceDock
-            Box(
+            // Left Sidebar: ServerRail + ChannelSidebar above a dedicated independent bottom AccountAndVoiceDock region
+            Column(
                 modifier = Modifier
                     .width(sidebarWidth)
                     .fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Row(modifier = Modifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                ) {
                     ServerRail(
                         servers = state.servers,
                         activeServerId = state.activeServer.id,
                         isDmSelected = state.workspaceSection == WorkspaceSection.DIRECT_MESSAGES,
                         dmUnreadCount = state.dmConversations.filterNot { it.hidden }.sumOf { it.unread },
-                        bottomDockPadding = bottomDockPadding,
+                        bottomDockPadding = 8.dp,
                         onSelectDms = { store.selectWorkspaceSection(WorkspaceSection.DIRECT_MESSAGES) },
                         onSelectServer = store::selectServer,
                         onEditServer = store::openEditServerDialog,
@@ -150,7 +154,7 @@ fun DesktopBaseplate(
                     ChannelSidebar(
                         state = state,
                         store = store,
-                        bottomDockPadding = bottomDockPadding,
+                        bottomDockPadding = 12.dp,
                         onCloseMobileDrawer = null,
                         modifier = Modifier.weight(1f),
                     )
@@ -159,7 +163,7 @@ fun DesktopBaseplate(
                 AccountAndVoiceDock(
                     state = state,
                     store = store,
-                    modifier = Modifier.align(Alignment.BottomCenter),
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
 

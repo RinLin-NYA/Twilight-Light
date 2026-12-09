@@ -491,4 +491,24 @@
     <string name="settings_desktop_minimize_tray">关闭时最小化到系统托盘</string>
     <string name="settings_desktop_minimize_tray_desc">点击关闭按钮时隐藏到系统托盘后台驻留（需桌面环境支持系统托盘）。</string>
     <string name="chat_action_copy_channel_id">复制频道 ID</string>
+    <string name="settings_desc_my_account">管理账号登录、访客昵称与房间在线状态</string>
+    <string name="settings_desc_appearance_display">自定义主题配色、明暗模式、字体缩放与界面布局</string>
+    <string name="settings_desc_chat_input">配置消息排版、快捷键、触控手势与 Nako AI</string>
+    <string name="settings_desc_notifications_presence">设置消息提醒、提示音效与勿扰模式</string>
+    <string name="settings_desc_voice_audio">调整语音输入输出设备、音量与音频降噪处理</string>
+    <string name="settings_desc_connection_storage">管理服务器实例、网络代理、本地缓存与记录导出</string>
+    <string name="settings_desc_advanced_about">开发者工具、运行日志、偏好重置与版本信息</string>
+    <string name="settings_tab_network_connection">网络连接</string>
+    <string name="settings_tab_storage">存储</string>
+    <string name="settings_tab_advanced">高级选项</string>
+    <string name="settings_tab_about">关于</string>
+    <string name="settings_desc_network_connection">管理服务器实例与自定义网络代理</string>
+    <string name="settings_desc_storage">配置本地缓存上限、缓存清理与聊天记录导出</string>
+    <string name="settings_desc_advanced">桌面窗口行为、开发者诊断、运行日志与偏好重置</string>
+    <string name="settings_desc_about">查看应用版本、运行平台与开源许可声明</string>
+    <string name="settings_group_experience">外观与聊天</string>
+    <string name="settings_group_alerts_voice">通知与语音</string>
+    <string name="settings_group_network_system">网络、存储与系统</string>
+    <string name="settings_proxy_type">代理协议</string>
+    <string name="settings_voice_devices_section">音频设备</string>
 </resources>

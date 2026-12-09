@@ -238,15 +238,15 @@ internal fun AccountPrivacySettingsContent(
         }
         ExpressiveSettingsGroup(
             title = stringResource(Res.string.settings_room_visibility_section),
-            subtitle = stringResource(Res.string.settings_room_visibility_desc),
         ) {
-            ExpressiveSettingsItem(position = ExpressivePosition.SINGLE) {
-                ExpressiveConnectedButtonGroup(
-                    options = allowedOptions,
-                    selected = state.roomVisibility,
-                    onSelect = store::setRoomVisibility,
-                )
-            }
+            ExpressiveDropdownItem(
+                title = stringResource(Res.string.settings_room_visibility_section),
+                description = stringResource(Res.string.settings_room_visibility_desc),
+                options = allowedOptions,
+                selected = state.roomVisibility,
+                onSelect = store::setRoomVisibility,
+                position = ExpressivePosition.SINGLE,
+            )
         }
     }
 }

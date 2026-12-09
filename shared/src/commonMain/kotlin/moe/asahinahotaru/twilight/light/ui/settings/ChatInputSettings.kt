@@ -9,17 +9,13 @@
  */
 package moe.asahinahotaru.twilight.light.ui.settings
 
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.text.font.FontWeight
 import moe.asahinahotaru.twilight.light.domain.state.TwilightAppStore
 import moe.asahinahotaru.twilight.light.domain.state.TwilightUiState
 import moe.asahinahotaru.twilight.light.protocol.alerts.DoubleTapMessageAction
 import moe.asahinahotaru.twilight.light.protocol.alerts.SendShortcutMode
 import moe.asahinahotaru.twilight.light.protocol.alerts.TimestampFormatMode
 import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
-import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightColors
 import org.jetbrains.compose.resources.stringResource
 import twilight_light.shared.generated.resources.Res
 import twilight_light.shared.generated.resources.double_tap_copy
@@ -66,7 +62,6 @@ internal fun ChatInputSettingsContent(
     state: TwilightUiState,
     store: TwilightAppStore,
 ) {
-    val colors = LocalTwilightColors.current
     val prefs = state.chatDisplayPreferences
 
     // 1. Reading, History & Media
@@ -128,20 +123,21 @@ internal fun ChatInputSettingsContent(
     }
 
     // 2. Composer, Formatting & Send Shortcut
+    val sendShortcutDescription = when (prefs.sendShortcut) {
+        SendShortcutMode.ENTER_TO_SEND -> stringResource(Res.string.settings_send_enter_desc)
+        SendShortcutMode.CTRL_ENTER_TO_SEND -> stringResource(Res.string.settings_send_ctrl_enter_desc)
+    }
     ExpressiveSettingsGroup(title = stringResource(Res.string.settings_send_shortcut_section)) {
-        ExpressiveRadioItem(
-            title = stringResource(Res.string.settings_send_enter),
-            description = stringResource(Res.string.settings_send_enter_desc),
-            selected = prefs.sendShortcut == SendShortcutMode.ENTER_TO_SEND,
+        ExpressiveDropdownItem(
+            title = stringResource(Res.string.settings_send_shortcut_section),
+            description = sendShortcutDescription,
+            options = listOf(
+                SendShortcutMode.ENTER_TO_SEND to stringResource(Res.string.settings_send_enter),
+                SendShortcutMode.CTRL_ENTER_TO_SEND to stringResource(Res.string.settings_send_ctrl_enter),
+            ),
+            selected = prefs.sendShortcut,
+            onSelect = { mode -> store.updateChatDisplayPreferences { it.copy(sendShortcut = mode) } },
             position = ExpressivePosition.TOP,
-            onClick = { store.updateChatDisplayPreferences { it.copy(sendShortcut = SendShortcutMode.ENTER_TO_SEND) } },
-        )
-        ExpressiveRadioItem(
-            title = stringResource(Res.string.settings_send_ctrl_enter),
-            description = stringResource(Res.string.settings_send_ctrl_enter_desc),
-            selected = prefs.sendShortcut == SendShortcutMode.CTRL_ENTER_TO_SEND,
-            position = ExpressivePosition.MIDDLE,
-            onClick = { store.updateChatDisplayPreferences { it.copy(sendShortcut = SendShortcutMode.CTRL_ENTER_TO_SEND) } },
         )
         ExpressiveSwitchItem(
             title = stringResource(Res.string.settings_auto_space_cjk),
@@ -165,18 +161,18 @@ internal fun ChatInputSettingsContent(
 
     // 3. Touch Gestures & Timestamp Format
     ExpressiveSettingsGroup(title = stringResource(Res.string.settings_timestamp_section)) {
-        ExpressiveSettingsItem(position = ExpressivePosition.TOP) {
-            ExpressivePillWrapGroup(
-                options = listOf(
-                    TimestampFormatMode.SMART_RELATIVE to stringResource(Res.string.settings_timestamp_smart),
-                    TimestampFormatMode.HOUR_24 to stringResource(Res.string.settings_timestamp_24h),
-                    TimestampFormatMode.HOUR_12 to stringResource(Res.string.settings_timestamp_12h),
-                    TimestampFormatMode.FULL_DATE_TIME to stringResource(Res.string.settings_timestamp_full),
-                ),
-                selected = prefs.timestampFormat,
-                onSelect = { mode -> store.updateChatDisplayPreferences { it.copy(timestampFormat = mode) } },
-            )
-        }
+        ExpressiveDropdownItem(
+            title = stringResource(Res.string.settings_timestamp_section),
+            options = listOf(
+                TimestampFormatMode.SMART_RELATIVE to stringResource(Res.string.settings_timestamp_smart),
+                TimestampFormatMode.HOUR_24 to stringResource(Res.string.settings_timestamp_24h),
+                TimestampFormatMode.HOUR_12 to stringResource(Res.string.settings_timestamp_12h),
+                TimestampFormatMode.FULL_DATE_TIME to stringResource(Res.string.settings_timestamp_full),
+            ),
+            selected = prefs.timestampFormat,
+            onSelect = { mode -> store.updateChatDisplayPreferences { it.copy(timestampFormat = mode) } },
+            position = ExpressivePosition.TOP,
+        )
         ExpressiveSwitchItem(
             title = stringResource(Res.string.settings_swipe_to_reply),
             description = stringResource(Res.string.settings_swipe_to_reply_desc),
@@ -186,23 +182,17 @@ internal fun ChatInputSettingsContent(
             },
             position = ExpressivePosition.MIDDLE,
         )
-        ExpressiveSettingsItem(position = ExpressivePosition.BOTTOM) {
-            Text(
-                text = stringResource(Res.string.settings_double_tap_section),
-                color = colors.textSecondary,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Medium,
-            )
-            ExpressiveConnectedButtonGroup(
-                options = listOf(
-                    DoubleTapMessageAction.NONE to stringResource(Res.string.double_tap_none),
-                    DoubleTapMessageAction.REPLY to stringResource(Res.string.double_tap_reply),
-                    DoubleTapMessageAction.COPY to stringResource(Res.string.double_tap_copy),
-                ),
-                selected = prefs.doubleTapAction,
-                onSelect = { action -> store.updateChatDisplayPreferences { it.copy(doubleTapAction = action) } },
-            )
-        }
+        ExpressiveDropdownItem(
+            title = stringResource(Res.string.settings_double_tap_section),
+            options = listOf(
+                DoubleTapMessageAction.NONE to stringResource(Res.string.double_tap_none),
+                DoubleTapMessageAction.REPLY to stringResource(Res.string.double_tap_reply),
+                DoubleTapMessageAction.COPY to stringResource(Res.string.double_tap_copy),
+            ),
+            selected = prefs.doubleTapAction,
+            onSelect = { action -> store.updateChatDisplayPreferences { it.copy(doubleTapAction = action) } },
+            position = ExpressivePosition.BOTTOM,
+        )
     }
 
     // 4. Nako AI Preferences

@@ -10,7 +10,6 @@
 package moe.asahinahotaru.twilight.light.ui.settings
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -18,7 +17,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -38,11 +36,9 @@ import moe.asahinahotaru.twilight.light.core.media.SoundCue
 import moe.asahinahotaru.twilight.light.domain.state.TwilightAppStore
 import moe.asahinahotaru.twilight.light.domain.state.TwilightUiState
 import moe.asahinahotaru.twilight.light.protocol.alerts.AlertLevel
-import moe.asahinahotaru.twilight.light.protocol.alerts.AlertPreferences
 import moe.asahinahotaru.twilight.light.protocol.alerts.MessageAlertMode
 import moe.asahinahotaru.twilight.light.protocol.alerts.PresenceWatchScope
 import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
-import moe.asahinahotaru.twilight.light.ui.kit.handCursor
 import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightColors
 import org.jetbrains.compose.resources.stringResource
 import twilight_light.shared.generated.resources.Res
@@ -95,7 +91,14 @@ import kotlin.math.roundToInt
 import kotlin.time.Clock
 import kotlin.time.Instant
 
-@OptIn(ExperimentalLayoutApi::class)
+private enum class DndMenuOption {
+    OFF,
+    ONE_HOUR,
+    EIGHT_HOURS,
+    TOMORROW,
+    MANUAL,
+}
+
 @Composable
 internal fun NotificationsSettingsContent(
     state: TwilightUiState,
@@ -138,108 +141,70 @@ internal fun NotificationsSettingsContent(
             onCheckedChange = { enabled -> store.updateAlertPreferences { it.copy(voiceSoundsEnabled = enabled) } },
             position = ExpressivePosition.MIDDLE,
         )
-        ExpressiveSettingsItem(position = ExpressivePosition.BOTTOM) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = stringResource(Res.string.alert_dnd_section),
-                    color = if (dndActive) colors.danger else colors.textPrimary,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                if (dndActive) {
-                    val statusLabel = if (prefs.isDndPermanent()) {
-                        stringResource(Res.string.alert_dnd_status_permanent)
-                    } else {
-                        stringResource(Res.string.alert_dnd_status_until, formatDndUntil(prefs.dndUntilMs))
-                    }
-                    Text(
-                        text = statusLabel,
-                        color = colors.danger,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-            }
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                DndPresetButton(
-                    label = stringResource(Res.string.alert_dnd_off),
-                    selected = !dndActive,
-                    onClick = { store.setDndDuration(0L) },
-                )
-                DndPresetButton(
-                    label = stringResource(Res.string.alert_dnd_1h),
-                    selected = false,
-                    onClick = { store.setDndDuration(3_600_000L) },
-                )
-                DndPresetButton(
-                    label = stringResource(Res.string.alert_dnd_8h),
-                    selected = false,
-                    onClick = { store.setDndDuration(28_800_000L) },
-                )
-                DndPresetButton(
-                    label = stringResource(Res.string.alert_dnd_tomorrow),
-                    selected = false,
-                    onClick = store::setDndUntilTomorrow,
-                )
-                DndPresetButton(
-                    label = stringResource(Res.string.alert_dnd_manual),
-                    selected = dndActive && prefs.isDndPermanent(),
-                    onClick = store::setDndPermanent,
-                )
-            }
+        val currentDndOption = when {
+            !dndActive -> DndMenuOption.OFF
+            prefs.isDndPermanent() -> DndMenuOption.MANUAL
+            else -> DndMenuOption.ONE_HOUR
         }
+        val dndOverrideLabel = when {
+            !dndActive -> null
+            prefs.isDndPermanent() -> stringResource(Res.string.alert_dnd_status_permanent)
+            else -> stringResource(Res.string.alert_dnd_status_until, formatDndUntil(prefs.dndUntilMs))
+        }
+        ExpressiveDropdownItem(
+            title = stringResource(Res.string.alert_dnd_section),
+            options = listOf(
+                DndMenuOption.OFF to stringResource(Res.string.alert_dnd_off),
+                DndMenuOption.ONE_HOUR to stringResource(Res.string.alert_dnd_1h),
+                DndMenuOption.EIGHT_HOURS to stringResource(Res.string.alert_dnd_8h),
+                DndMenuOption.TOMORROW to stringResource(Res.string.alert_dnd_tomorrow),
+                DndMenuOption.MANUAL to stringResource(Res.string.alert_dnd_manual),
+            ),
+            selected = currentDndOption,
+            selectedDisplayOverride = dndOverrideLabel,
+            accentPill = dndActive,
+            onSelect = { opt ->
+                when (opt) {
+                    DndMenuOption.OFF -> store.setDndDuration(0L)
+                    DndMenuOption.ONE_HOUR -> store.setDndDuration(3_600_000L)
+                    DndMenuOption.EIGHT_HOURS -> store.setDndDuration(28_800_000L)
+                    DndMenuOption.TOMORROW -> store.setDndUntilTomorrow()
+                    DndMenuOption.MANUAL -> store.setDndPermanent()
+                }
+            },
+            position = ExpressivePosition.BOTTOM,
+        )
     }
 
-    // 2. Fine-grained Message Alert Rules (collapsible for clean scanning)
+    // 2. Fine-grained Message Alert Rules
     val msgModes = listOf(
         MessageAlertMode.OFF to stringResource(Res.string.alert_mode_off),
         MessageAlertMode.AWAY to stringResource(Res.string.alert_mode_away),
         MessageAlertMode.ALWAYS to stringResource(Res.string.alert_mode_always),
     )
-    ExpressiveSettingsGroup(title = stringResource(Res.string.alert_message_rules_section)) {
-        ExpressiveExpandableItem(
-            title = stringResource(Res.string.alert_regular_message_title),
-            initiallyExpanded = true,
+    ExpressiveSettingsGroup(
+        title = stringResource(Res.string.alert_message_rules_section),
+        trailing = {
+            SettingsPreviewSoundPill(
+                label = stringResource(Res.string.alert_preview_short),
+                onClick = { store.previewAlertSound(SoundCue.MESSAGE) },
+            )
+        },
+    ) {
+        ExpressiveDropdownItem(
+            title = "${stringResource(Res.string.alert_regular_message_title)} · ${stringResource(Res.string.alert_floating_notice)}",
+            options = msgModes,
+            selected = prefs.messageNoticeMode,
+            onSelect = { mode -> store.updateAlertPreferences { it.copy(messageNoticeMode = mode) } },
             position = ExpressivePosition.TOP,
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                SettingsPreviewSoundPill(
-                    label = stringResource(Res.string.alert_preview_short),
-                    onClick = { store.previewAlertSound(SoundCue.MESSAGE) },
-                )
-            }
-            Text(
-                text = stringResource(Res.string.alert_floating_notice),
-                color = colors.textMuted,
-                style = MaterialTheme.typography.labelMedium,
-            )
-            ExpressiveConnectedButtonGroup(
-                options = msgModes,
-                selected = prefs.messageNoticeMode,
-                onSelect = { mode -> store.updateAlertPreferences { it.copy(messageNoticeMode = mode) } },
-            )
-            Text(
-                text = stringResource(Res.string.alert_sound_cue),
-                color = colors.textMuted,
-                style = MaterialTheme.typography.labelMedium,
-            )
-            ExpressiveConnectedButtonGroup(
-                options = msgModes,
-                selected = prefs.messageSoundMode,
-                onSelect = { mode -> store.updateAlertPreferences { it.copy(messageSoundMode = mode) } },
-            )
-        }
-
+        )
+        ExpressiveDropdownItem(
+            title = "${stringResource(Res.string.alert_regular_message_title)} · ${stringResource(Res.string.alert_sound_cue)}",
+            options = msgModes,
+            selected = prefs.messageSoundMode,
+            onSelect = { mode -> store.updateAlertPreferences { it.copy(messageSoundMode = mode) } },
+            position = ExpressivePosition.MIDDLE,
+        )
         ExpressiveSettingsItem(position = ExpressivePosition.MIDDLE) {
             AlertRuleRow(
                 title = stringResource(Res.string.alert_rule_reply),
@@ -274,23 +239,17 @@ internal fun NotificationsSettingsContent(
 
     // 3. Member Presence & Watchlist
     ExpressiveSettingsGroup(title = stringResource(Res.string.alert_presence_section)) {
-        ExpressiveSettingsItem(position = ExpressivePosition.TOP) {
-            Text(
-                text = stringResource(Res.string.alert_presence_scope),
-                color = colors.textSecondary,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Medium,
-            )
-            ExpressiveConnectedButtonGroup(
-                options = listOf(
-                    PresenceWatchScope.OFF to stringResource(Res.string.alert_presence_scope_off),
-                    PresenceWatchScope.FOLLOWED to stringResource(Res.string.alert_presence_scope_followed),
-                    PresenceWatchScope.ALL to stringResource(Res.string.alert_presence_scope_all),
-                ),
-                selected = prefs.presenceScope,
-                onSelect = { scope -> store.updateAlertPreferences { it.copy(presenceScope = scope) } },
-            )
-        }
+        ExpressiveDropdownItem(
+            title = stringResource(Res.string.alert_presence_scope),
+            options = listOf(
+                PresenceWatchScope.OFF to stringResource(Res.string.alert_presence_scope_off),
+                PresenceWatchScope.FOLLOWED to stringResource(Res.string.alert_presence_scope_followed),
+                PresenceWatchScope.ALL to stringResource(Res.string.alert_presence_scope_all),
+            ),
+            selected = prefs.presenceScope,
+            onSelect = { scope -> store.updateAlertPreferences { it.copy(presenceScope = scope) } },
+            position = ExpressivePosition.TOP,
+        )
         ExpressiveSettingsItem(position = ExpressivePosition.MIDDLE) {
             AlertRuleRow(
                 title = stringResource(Res.string.alert_presence_online_title),
@@ -375,23 +334,17 @@ internal fun NotificationsSettingsContent(
             null
         },
     ) {
-        ExpressiveSettingsItem(position = ExpressivePosition.TOP) {
-            Text(
-                text = stringResource(Res.string.alert_default_level_section),
-                color = colors.textSecondary,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Medium,
-            )
-            ExpressiveConnectedButtonGroup(
-                options = listOf(
-                    AlertLevel.ALL to stringResource(Res.string.alert_level_all),
-                    AlertLevel.MENTIONS_ONLY to stringResource(Res.string.alert_level_mentions),
-                    AlertLevel.MUTED to stringResource(Res.string.alert_level_muted),
-                ),
-                selected = prefs.defaultLevel,
-                onSelect = { level -> store.updateAlertPreferences { it.copy(defaultLevel = level) } },
-            )
-        }
+        ExpressiveDropdownItem(
+            title = stringResource(Res.string.alert_default_level_section),
+            options = listOf(
+                AlertLevel.ALL to stringResource(Res.string.alert_level_all),
+                AlertLevel.MENTIONS_ONLY to stringResource(Res.string.alert_level_mentions),
+                AlertLevel.MUTED to stringResource(Res.string.alert_level_muted),
+            ),
+            selected = prefs.defaultLevel,
+            onSelect = { level -> store.updateAlertPreferences { it.copy(defaultLevel = level) } },
+            position = ExpressivePosition.TOP,
+        )
         ExpressiveSettingsItem(position = ExpressivePosition.BOTTOM) {
             if (prefs.roomOverrides.isEmpty()) {
                 Text(
@@ -499,31 +452,6 @@ private fun AlertRuleRow(
                 onToggle = onToggleSound,
             )
         }
-    }
-}
-
-@Composable
-private fun DndPresetButton(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    val colors = LocalTwilightColors.current
-    Row(
-        modifier = Modifier
-            .clip(CircleShape)
-            .background(if (selected) colors.danger.copy(alpha = 0.2f) else expressiveControlColor(colors))
-            .handCursor()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 13.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = label,
-            color = if (selected) colors.danger else colors.textPrimary,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-        )
     }
 }
 
