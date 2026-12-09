@@ -714,6 +714,14 @@ class TwilightAppStore(
                     AccountCacheRepository.CHANNEL_ROOM,
                     current.activeRoomId,
                 )
+                val hasLocalOlder = cached.minOfOrNull { it.createdAtMs }?.let { oldest ->
+                    cacheRepository.hasMessagesBefore(
+                        current.activeSlot,
+                        AccountCacheRepository.CHANNEL_ROOM,
+                        current.activeRoomId,
+                        oldest,
+                    )
+                } == true
                 val draft = cacheRepository.getDraft(
                     current.activeSlot,
                     AccountCacheRepository.CHANNEL_ROOM,
@@ -726,7 +734,7 @@ class TwilightAppStore(
                         draftText = draft,
                         replyTarget = null,
                         visibilityConsent = null,
-                        hasMoreHistory = it.isAuthenticated,
+                        hasMoreHistory = hasLocalOlder || it.isAuthenticated,
                         presence = RoomPresenceState(),
                     )
                 }
@@ -817,6 +825,14 @@ class TwilightAppStore(
             channelKind = AccountCacheRepository.CHANNEL_ROOM,
             channelId = normalized,
         )
+        val hasLocalOlder = cachedMessages.minOfOrNull { it.createdAtMs }?.let { oldest ->
+            cacheRepository.hasMessagesBefore(
+                slotId = currentState.activeSlot,
+                channelKind = AccountCacheRepository.CHANNEL_ROOM,
+                channelId = normalized,
+                beforeTimestampMs = oldest,
+            )
+        } == true
         val nextDraft = cacheRepository.getDraft(
             slotId = currentState.activeSlot,
             channelKind = AccountCacheRepository.CHANNEL_ROOM,
@@ -830,7 +846,7 @@ class TwilightAppStore(
                 activeRoomId = normalized,
                 messages = cachedMessages,
                 presence = RoomPresenceState(),
-                hasMoreHistory = it.isAuthenticated,
+                hasMoreHistory = hasLocalOlder || it.isAuthenticated,
                 loadingOlderHistory = false,
                 draftText = nextDraft,
                 replyTarget = null,
@@ -846,11 +862,46 @@ class TwilightAppStore(
         val current = _state.value
         if (current.loadingOlderHistory || !current.hasMoreHistory) return
         val scope = accountScope ?: return
+        val slot = current.activeSlot
 
         when (current.workspaceSection) {
             WorkspaceSection.PUBLIC_ROOMS -> {
-                if (!current.isAuthenticated) return
+                val roomId = current.activeRoomId
                 val oldestTs = current.messages.minOfOrNull { it.createdAtMs } ?: return
+                // Serve older pages from local SQLite cache first before hitting the server
+                val localOlder = cacheRepository.getMessagesBefore(
+                    slotId = slot,
+                    channelKind = AccountCacheRepository.CHANNEL_ROOM,
+                    channelId = roomId,
+                    beforeTimestampMs = oldestTs,
+                )
+                if (localOlder.isNotEmpty()) {
+                    _state.update { state ->
+                        if (state.workspaceSection != WorkspaceSection.PUBLIC_ROOMS || state.activeRoomId != roomId) {
+                            return@update state
+                        }
+                        val byId = state.messages.associateBy { it.messageId }.toMutableMap()
+                        for (m in localOlder) if (m.messageId !in byId) byId[m.messageId] = m
+                        val merged = byId.values.sortedBy { it.createdAtMs }
+                        val newOldest = merged.minOfOrNull { it.createdAtMs }
+                        val moreLocal = newOldest != null && cacheRepository.hasMessagesBefore(
+                            slot,
+                            AccountCacheRepository.CHANNEL_ROOM,
+                            roomId,
+                            newOldest,
+                        )
+                        state.copy(
+                            messages = merged,
+                            hasMoreHistory = moreLocal || state.isAuthenticated,
+                            loadingOlderHistory = false,
+                        )
+                    }
+                    return
+                }
+                if (!current.isAuthenticated) {
+                    _state.update { it.copy(hasMoreHistory = false) }
+                    return
+                }
                 _state.update { it.copy(loadingOlderHistory = true) }
                 scope.launch {
                     val sent = publicSocket?.requestHistory(before = oldestTs)
@@ -860,7 +911,46 @@ class TwilightAppStore(
                 }
             }
             WorkspaceSection.MANAGED_ROOMS -> {
-                if (managedOldestSeq <= 1L || managedOldestSeq == Long.MAX_VALUE) return
+                val roomId = current.activeManagedRoomId ?: return
+                val oldestTs = current.messages.minOfOrNull { it.createdAtMs }
+                if (oldestTs != null) {
+                    val localOlder = cacheRepository.getMessagesBefore(
+                        slotId = slot,
+                        channelKind = AccountCacheRepository.CHANNEL_MANAGED_ROOM,
+                        channelId = roomId,
+                        beforeTimestampMs = oldestTs,
+                    )
+                    if (localOlder.isNotEmpty()) {
+                        localOlder.mapNotNull { AccountCacheRepository.extractManagedSeq(roomId, it.messageId) }
+                            .minOrNull()
+                            ?.let { minSeq -> managedOldestSeq = minOf(managedOldestSeq, minSeq) }
+                        _state.update { state ->
+                            if (state.workspaceSection != WorkspaceSection.MANAGED_ROOMS || state.activeManagedRoomId != roomId) {
+                                return@update state
+                            }
+                            val byId = state.messages.associateBy { it.messageId }.toMutableMap()
+                            for (m in localOlder) if (m.messageId !in byId) byId[m.messageId] = m
+                            val merged = byId.values.sortedBy { it.createdAtMs }
+                            val newOldest = merged.minOfOrNull { it.createdAtMs }
+                            val moreLocal = newOldest != null && cacheRepository.hasMessagesBefore(
+                                slot,
+                                AccountCacheRepository.CHANNEL_MANAGED_ROOM,
+                                roomId,
+                                newOldest,
+                            )
+                            state.copy(
+                                messages = merged,
+                                hasMoreHistory = moreLocal || (managedOldestSeq > 1L && managedOldestSeq != Long.MAX_VALUE),
+                                loadingOlderHistory = false,
+                            )
+                        }
+                        return
+                    }
+                }
+                if (managedOldestSeq <= 1L || managedOldestSeq == Long.MAX_VALUE) {
+                    _state.update { it.copy(hasMoreHistory = false) }
+                    return
+                }
                 _state.update { it.copy(loadingOlderHistory = true) }
                 scope.launch {
                     val ok = managedSocket?.requestOlderHistory(managedOldestSeq) == true
@@ -869,7 +959,45 @@ class TwilightAppStore(
             }
             WorkspaceSection.DIRECT_MESSAGES -> {
                 val convId = current.activeDmId ?: return
-                if (dmOldestSeq <= 1L || dmOldestSeq == Long.MAX_VALUE) return
+                val oldestTs = current.messages.minOfOrNull { it.createdAtMs }
+                if (oldestTs != null) {
+                    val localOlder = cacheRepository.getMessagesBefore(
+                        slotId = slot,
+                        channelKind = AccountCacheRepository.CHANNEL_DM,
+                        channelId = convId,
+                        beforeTimestampMs = oldestTs,
+                    )
+                    if (localOlder.isNotEmpty()) {
+                        localOlder.mapNotNull { AccountCacheRepository.extractDmSeq(convId, it.messageId) }
+                            .minOrNull()
+                            ?.let { minSeq -> dmOldestSeq = minOf(dmOldestSeq, minSeq) }
+                        _state.update { state ->
+                            if (state.workspaceSection != WorkspaceSection.DIRECT_MESSAGES || state.activeDmId != convId) {
+                                return@update state
+                            }
+                            val byId = state.messages.associateBy { it.messageId }.toMutableMap()
+                            for (m in localOlder) if (m.messageId !in byId) byId[m.messageId] = m
+                            val merged = byId.values.sortedBy { it.createdAtMs }
+                            val newOldest = merged.minOfOrNull { it.createdAtMs }
+                            val moreLocal = newOldest != null && cacheRepository.hasMessagesBefore(
+                                slot,
+                                AccountCacheRepository.CHANNEL_DM,
+                                convId,
+                                newOldest,
+                            )
+                            state.copy(
+                                messages = merged,
+                                hasMoreHistory = moreLocal || (dmOldestSeq > 1L && dmOldestSeq != Long.MAX_VALUE),
+                                loadingOlderHistory = false,
+                            )
+                        }
+                        return
+                    }
+                }
+                if (dmOldestSeq <= 1L || dmOldestSeq == Long.MAX_VALUE) {
+                    _state.update { it.copy(hasMoreHistory = false) }
+                    return
+                }
                 val client = activeHttpClient ?: return
                 _state.update { it.copy(loadingOlderHistory = true) }
                 scope.launch {
@@ -947,12 +1075,22 @@ class TwilightAppStore(
             AccountCacheRepository.CHANNEL_MANAGED_ROOM,
             roomId,
         )
+        val hasLocalOlder = cached.minOfOrNull { it.createdAtMs }?.let { oldest ->
+            cacheRepository.hasMessagesBefore(
+                current.activeSlot,
+                AccountCacheRepository.CHANNEL_MANAGED_ROOM,
+                roomId,
+                oldest,
+            )
+        } == true
         val draft = cacheRepository.getDraft(
             current.activeSlot,
             AccountCacheRepository.CHANNEL_MANAGED_ROOM,
             roomId,
         )
-        managedOldestSeq = Long.MAX_VALUE
+        managedOldestSeq = cached
+            .mapNotNull { AccountCacheRepository.extractManagedSeq(roomId, it.messageId) }
+            .minOrNull() ?: Long.MAX_VALUE
         _state.update {
             it.copy(
                 workspaceSection = WorkspaceSection.MANAGED_ROOMS,
@@ -962,7 +1100,7 @@ class TwilightAppStore(
                 replyTarget = null,
                 visibilityConsent = null,
                 presence = RoomPresenceState(),
-                hasMoreHistory = false,
+                hasMoreHistory = hasLocalOlder,
                 statusBanner = null,
             )
         }
@@ -1671,13 +1809,22 @@ class TwilightAppStore(
             AccountCacheRepository.CHANNEL_DM,
             conversationId,
         )
+        val hasLocalOlder = cached.minOfOrNull { it.createdAtMs }?.let { oldest ->
+            cacheRepository.hasMessagesBefore(
+                current.activeSlot,
+                AccountCacheRepository.CHANNEL_DM,
+                conversationId,
+                oldest,
+            )
+        } == true
+        val cachedSeqs = cached.mapNotNull { AccountCacheRepository.extractDmSeq(conversationId, it.messageId) }
         val draft = cacheRepository.getDraft(
             current.activeSlot,
             AccountCacheRepository.CHANNEL_DM,
             conversationId,
         )
-        dmOldestSeq = Long.MAX_VALUE
-        dmLatestSeq = 0L
+        dmOldestSeq = cachedSeqs.minOrNull() ?: Long.MAX_VALUE
+        dmLatestSeq = cachedSeqs.maxOrNull() ?: 0L
 
         _state.update {
             it.copy(
@@ -1688,7 +1835,7 @@ class TwilightAppStore(
                 replyTarget = null,
                 visibilityConsent = null,
                 presence = RoomPresenceState(),
-                hasMoreHistory = false,
+                hasMoreHistory = hasLocalOlder || (dmOldestSeq > 1L && dmOldestSeq != Long.MAX_VALUE),
                 connectionState = RoomConnectionState.CONNECTED,
                 statusBanner = null,
             )
@@ -1696,16 +1843,40 @@ class TwilightAppStore(
 
         val scope = accountScope ?: return
         val client = activeHttpClient ?: return
+        val syncAfterSeq = dmLatestSeq.takeIf { it > 0L }
         scope.launch {
             try {
                 val token = obtainAccessToken(current.activeServer, current.activeSlot, client, false)
-                val resp = socialAndDmClient.fetchMessages(current.activeServer, client, token, conversationId)
+                val resp = socialAndDmClient.fetchMessages(
+                    server = current.activeServer,
+                    httpClient = client,
+                    accessToken = token,
+                    conversationId = conversationId,
+                    afterSeq = syncAfterSeq,
+                )
                 resp.conversation?.let { conv ->
                     cacheDmConversation(current.activeSlot, conv, 0L)
                     upsertDmInState(conv)
                 }
-                mergeDmMessages(current.activeSlot, conversationId, resp.messages, resp.more)
-                val maxSeq = resp.messages.maxOfOrNull { it.seq } ?: resp.conversation?.lastSeq ?: 0L
+                if (syncAfterSeq != null && resp.more) {
+                    // Missed more than one page while away: upsert this page and also pull latest window
+                    mergeDmMessages(
+                        current.activeSlot,
+                        conversationId,
+                        resp.messages,
+                        hasMore = _state.value.hasMoreHistory || true,
+                    )
+                    val latestPage = socialAndDmClient.fetchMessages(current.activeServer, client, token, conversationId)
+                    mergeDmMessages(current.activeSlot, conversationId, latestPage.messages, latestPage.more || hasLocalOlder)
+                } else {
+                    val effectiveHasMore = if (syncAfterSeq != null) {
+                        hasLocalOlder || (dmOldestSeq > 1L && dmOldestSeq != Long.MAX_VALUE)
+                    } else {
+                        resp.more || hasLocalOlder
+                    }
+                    mergeDmMessages(current.activeSlot, conversationId, resp.messages, effectiveHasMore)
+                }
+                val maxSeq = resp.messages.maxOfOrNull { it.seq } ?: resp.conversation?.lastSeq ?: dmLatestSeq
                 if (maxSeq > 0L) {
                     try {
                         val updated = socialAndDmClient.markRead(
@@ -2853,6 +3024,14 @@ class TwilightAppStore(
             channelKind = AccountCacheRepository.CHANNEL_ROOM,
             channelId = initialRoomId,
         )
+        val initialHasLocalOlder = cachedMessages.minOfOrNull { it.createdAtMs }?.let { oldest ->
+            cacheRepository.hasMessagesBefore(
+                slotId = resolvedSlot,
+                channelKind = AccountCacheRepository.CHANNEL_ROOM,
+                channelId = initialRoomId,
+                beforeTimestampMs = oldest,
+            )
+        } == true
         val initialDraft = cacheRepository.getDraft(
             slotId = resolvedSlot,
             channelKind = AccountCacheRepository.CHANNEL_ROOM,
@@ -2885,7 +3064,7 @@ class TwilightAppStore(
                 roleplayActiveRole = roleplayActive,
                 currentUser = null,
                 messages = cachedMessages,
-                hasMoreHistory = isAuth,
+                hasMoreHistory = initialHasLocalOlder || isAuth,
                 loadingOlderHistory = false,
                 presence = RoomPresenceState(),
                 stickers = emptyList(),
@@ -2925,13 +3104,13 @@ class TwilightAppStore(
             }
         }
         collectorJobs += scope.launch {
-            pubWs.events.collect { event ->
-                handlePublicRoomEvent(resolvedSlot, event)
+            pubWs.events.collect { envelope ->
+                handlePublicRoomEvent(resolvedSlot, envelope.roomId, envelope.event)
             }
         }
         collectorJobs += scope.launch {
-            mgdWs.events.collect { event ->
-                handleManagedRoomEvent(resolvedSlot, event)
+            mgdWs.events.collect { envelope ->
+                handleManagedRoomEvent(resolvedSlot, envelope.roomId, envelope.event)
             }
         }
         collectorJobs += scope.launch {
@@ -2956,12 +3135,43 @@ class TwilightAppStore(
                     ),
                 )
             }
-            val nextRoomId = if (merged.any { it.id == _state.value.activeRoomId }) {
-                _state.value.activeRoomId
+            val prevRoomId = _state.value.activeRoomId
+            val nextRoomId = if (merged.any { it.id == prevRoomId }) {
+                prevRoomId
             } else {
                 merged.first().id
             }
-            _state.update { it.copy(rooms = merged, activeRoomId = nextRoomId) }
+            if (nextRoomId != prevRoomId) {
+                val switchedCached = cacheRepository.getRecentMessages(
+                    slotId = resolvedSlot,
+                    channelKind = AccountCacheRepository.CHANNEL_ROOM,
+                    channelId = nextRoomId,
+                )
+                val switchedHasOlder = switchedCached.minOfOrNull { it.createdAtMs }?.let { oldest ->
+                    cacheRepository.hasMessagesBefore(
+                        resolvedSlot,
+                        AccountCacheRepository.CHANNEL_ROOM,
+                        nextRoomId,
+                        oldest,
+                    )
+                } == true
+                val switchedDraft = cacheRepository.getDraft(
+                    resolvedSlot,
+                    AccountCacheRepository.CHANNEL_ROOM,
+                    nextRoomId,
+                )
+                _state.update {
+                    it.copy(
+                        rooms = merged,
+                        activeRoomId = nextRoomId,
+                        messages = switchedCached,
+                        draftText = switchedDraft,
+                        hasMoreHistory = switchedHasOlder || it.isAuthenticated,
+                    )
+                }
+            } else {
+                _state.update { it.copy(rooms = merged, activeRoomId = nextRoomId) }
+            }
             connectActivePublicRoom(nextRoomId)
         }
 
@@ -3006,6 +3216,13 @@ class TwilightAppStore(
                 serverProfile = server,
                 roomId = roomId,
                 accessTokenProvider = { force -> obtainAccessToken(server, slot, client, force) },
+                initialAfterProvider = {
+                    cacheRepository.getLatestSentTimestamp(
+                        slotId = slot,
+                        channelKind = AccountCacheRepository.CHANNEL_ROOM,
+                        channelId = roomId,
+                    )
+                },
             )
         } else {
             wsClient.connectGuest(
@@ -3036,37 +3253,47 @@ class TwilightAppStore(
         }
     }
 
-    private fun handlePublicRoomEvent(slot: AccountSlotId, event: ChatRoomServerEvent) {
-        val roomId = _state.value.activeRoomId
+    private fun handlePublicRoomEvent(slot: AccountSlotId, roomId: String, event: ChatRoomServerEvent) {
+        val isActiveRoom = _state.value.workspaceSection == WorkspaceSection.PUBLIC_ROOMS &&
+            _state.value.activeRoomId == roomId
         when (event) {
             ChatRoomServerEvent.SessionReset -> {
-                _state.update { it.copy(presence = RoomPresenceState()) }
+                if (isActiveRoom) {
+                    _state.update { it.copy(presence = RoomPresenceState()) }
+                }
             }
             is ChatRoomServerEvent.SessionEstablished -> {
                 syncAuthenticatedProfileMetadata(slot, event.user)
-                _state.update {
-                    it.copy(
-                        currentUser = event.user,
-                        roomVisibility = event.visibility.ifBlank { it.roomVisibility },
-                        presence = it.presence.onSessionEstablished(event.user, event.visibility),
-                    )
+                if (isActiveRoom) {
+                    _state.update {
+                        it.copy(
+                            currentUser = event.user,
+                            roomVisibility = event.visibility.ifBlank { it.roomVisibility },
+                            presence = it.presence.onSessionEstablished(event.user, event.visibility),
+                        )
+                    }
                 }
             }
             is ChatRoomServerEvent.Ready -> {
                 syncAuthenticatedProfileMetadata(slot, event.user)
-                _state.update { it.copy(currentUser = event.user, statusBanner = null) }
+                if (isActiveRoom) {
+                    _state.update { it.copy(currentUser = event.user, statusBanner = null) }
+                }
                 if (voiceController.state.value.joined) {
                     voiceController.onChatAuthRefreshed(event.user.id)
                 }
                 val client = activeHttpClient
-                if (client != null) {
+                if (client != null && isActiveRoom) {
                     voiceController.discover(client, _state.value.activeServer, roomId)
                 }
             }
             is ChatRoomServerEvent.MembersSnapshot -> {
-                _state.update { it.copy(presence = it.presence.onMembersSnapshot(event.users)) }
+                if (isActiveRoom) {
+                    _state.update { it.copy(presence = it.presence.onMembersSnapshot(event.users)) }
+                }
             }
             is ChatRoomServerEvent.MemberJoined -> {
+                if (!isActiveRoom) return
                 _state.update { it.copy(presence = it.presence.onMemberJoined(event.name, event.user)) }
                 val uid = event.user?.id?.takeIf { it.isNotBlank() }
                 if (uid != null) {
@@ -3081,6 +3308,7 @@ class TwilightAppStore(
                 }
             }
             is ChatRoomServerEvent.MemberLeft -> {
+                if (!isActiveRoom) return
                 _state.update { it.copy(presence = it.presence.onMemberLeft(event.name, event.user)) }
                 val uid = event.user?.id?.takeIf { it.isNotBlank() }
                 if (uid != null) {
@@ -3095,11 +3323,13 @@ class TwilightAppStore(
                 }
             }
             is ChatRoomServerEvent.MemberProfileUpdated -> {
-                _state.update { it.copy(presence = it.presence.onMemberProfileUpdated(event.user)) }
+                if (isActiveRoom) {
+                    _state.update { it.copy(presence = it.presence.onMemberProfileUpdated(event.user)) }
+                }
             }
             is ChatRoomServerEvent.HistoryPage -> {
                 if (event.errorCode != null) {
-                    _state.update { it.copy(loadingOlderHistory = false) }
+                    if (isActiveRoom) _state.update { it.copy(loadingOlderHistory = false) }
                     return
                 }
                 val converted = event.messages.map { m ->
@@ -3114,14 +3344,46 @@ class TwilightAppStore(
                         content = m.message,
                         createdAtMs = m.timestamp,
                         deliveryState = DeliveryState.SENT,
-                    ).also { cacheRepository.upsertMessage(slot, it) }
+                    )
                 }
+                val reconciledPendingIds = cacheRepository.reconcilePendingMessages(
+                    slotId = slot,
+                    channelKind = AccountCacheRepository.CHANNEL_ROOM,
+                    channelId = roomId,
+                    confirmedMessages = converted,
+                )
+                cacheRepository.upsertMessages(slot, converted)
+
+                // If incremental `after` sync was truncated due to a large offline gap, bridge the gap once
+                if (isActiveRoom && event.direction == "after" && event.truncated && event.oldestTimestamp > 0L) {
+                    accountScope?.launch {
+                        publicSocket?.requestHistory(before = event.oldestTimestamp)
+                    }
+                }
+
+                if (!isActiveRoom) return
                 _state.update { current ->
-                    val existingById = current.messages.associateBy { it.messageId }.toMutableMap()
+                    val existingById = current.messages
+                        .filterNot { it.messageId in reconciledPendingIds }
+                        .associateBy { it.messageId }
+                        .toMutableMap()
                     for (m in converted) existingById[m.messageId] = m
+                    val sorted = existingById.values.sortedBy { it.createdAtMs }
+                    val oldestTs = sorted.minOfOrNull { it.createdAtMs }
+                    val hasLocalOlder = oldestTs != null && cacheRepository.hasMessagesBefore(
+                        slot,
+                        AccountCacheRepository.CHANNEL_ROOM,
+                        roomId,
+                        oldestTs,
+                    )
+                    val nextHasMore = when {
+                        event.direction == "before" -> event.hasMore || hasLocalOlder
+                        event.initial && event.direction != "after" -> event.hasMore || hasLocalOlder
+                        else -> current.hasMoreHistory || hasLocalOlder
+                    }
                     current.copy(
-                        messages = existingById.values.sortedBy { it.createdAtMs },
-                        hasMoreHistory = if (event.direction == "before" || event.initial) event.hasMore else current.hasMoreHistory,
+                        messages = sorted,
+                        hasMoreHistory = nextHasMore,
                         loadingOlderHistory = false,
                     )
                 }
@@ -3139,26 +3401,27 @@ class TwilightAppStore(
                     createdAtMs = event.timestamp,
                     deliveryState = DeliveryState.SENT,
                 )
+                val reconciledPendingIds = cacheRepository.reconcilePendingMessages(
+                    slotId = slot,
+                    channelKind = AccountCacheRepository.CHANNEL_ROOM,
+                    channelId = roomId,
+                    confirmedMessages = listOf(confirmed),
+                )
                 cacheRepository.upsertMessage(slot, confirmed)
 
-                _state.update { current ->
-                    val matchingPending = current.messages.firstOrNull { m ->
-                        m.deliveryState == DeliveryState.PENDING &&
-                            m.content == confirmed.content &&
-                            (m.senderId == confirmed.senderId || m.senderName == confirmed.senderName)
+                if (isActiveRoom) {
+                    _state.update { current ->
+                        val cleaned = current.messages.filterNot {
+                            it.messageId == confirmed.messageId || it.messageId in reconciledPendingIds
+                        }
+                        current.copy(messages = (cleaned + confirmed).sortedBy { it.createdAtMs })
                     }
-                    if (matchingPending != null) {
-                        cacheRepository.deleteMessage(slot, matchingPending.messageId)
-                    }
-                    val cleaned = current.messages.filterNot {
-                        it.messageId == confirmed.messageId || it.messageId == matchingPending?.messageId
-                    }
-                    current.copy(messages = (cleaned + confirmed).sortedBy { it.createdAtMs })
                 }
+                val roomLabel = "#${_state.value.rooms.firstOrNull { it.id == roomId }?.name ?: roomId}"
                 processIncomingMessageAlert(
                     message = confirmed,
                     channelKey = "pub:$roomId",
-                    channelLabel = "#${_state.value.activeRoom.name}",
+                    channelLabel = roomLabel,
                     isDirectMessage = false,
                     repeated = event.repeated,
                 )
@@ -3188,33 +3451,53 @@ class TwilightAppStore(
         }
     }
 
-    private fun handleManagedRoomEvent(slot: AccountSlotId, event: ManagedRoomEvent) {
-        val roomId = _state.value.activeManagedRoomId ?: return
+    private fun handleManagedRoomEvent(slot: AccountSlotId, roomId: String, event: ManagedRoomEvent) {
+        val isActiveRoom = _state.value.workspaceSection == WorkspaceSection.MANAGED_ROOMS &&
+            _state.value.activeManagedRoomId == roomId
         when (event) {
             is ManagedRoomEvent.Ready -> {
                 val converted = event.messages.map { it.toCachedMessage(roomId) }
-                for (m in converted) cacheRepository.upsertMessage(slot, m)
+                val reconciledPendingIds = cacheRepository.reconcilePendingMessages(
+                    slotId = slot,
+                    channelKind = AccountCacheRepository.CHANNEL_MANAGED_ROOM,
+                    channelId = roomId,
+                    confirmedMessages = converted,
+                )
+                cacheRepository.upsertMessages(slot, converted)
                 val minSeq = event.messages.minOfOrNull { it.seq }
-                if (minSeq != null) managedOldestSeq = minOf(managedOldestSeq, minSeq)
+                if (isActiveRoom && minSeq != null) managedOldestSeq = minOf(managedOldestSeq, minSeq)
 
+                if (!isActiveRoom) return
                 val presence = buildManagedPresence(event.onlineIds, event.members)
                 _state.update { current ->
-                    val existingById = current.messages.associateBy { it.messageId }.toMutableMap()
+                    val existingById = current.messages
+                        .filterNot { it.messageId in reconciledPendingIds }
+                        .associateBy { it.messageId }
+                        .toMutableMap()
                     for (m in converted) existingById[m.messageId] = m
+                    val sorted = existingById.values.sortedBy { it.createdAtMs }
+                    val oldestTs = sorted.minOfOrNull { it.createdAtMs }
+                    val hasLocalOlder = oldestTs != null && cacheRepository.hasMessagesBefore(
+                        slot,
+                        AccountCacheRepository.CHANNEL_MANAGED_ROOM,
+                        roomId,
+                        oldestTs,
+                    )
                     current.copy(
                         currentUser = event.user,
                         activeManagedRoomRole = event.role,
                         roomVisibility = event.visibility.ifBlank { current.roomVisibility },
                         visibilityConsent = null,
                         presence = presence,
-                        messages = existingById.values.sortedBy { it.createdAtMs },
-                        hasMoreHistory = event.hasMoreHistory,
+                        messages = sorted,
+                        hasMoreHistory = event.hasMoreHistory || hasLocalOlder,
                         loadingOlderHistory = false,
                         myManagedRooms = (listOf(event.room) + current.myManagedRooms.filterNot { it.id == event.room.id }),
                     )
                 }
             }
             is ManagedRoomEvent.VisibilityRequired -> {
+                if (!isActiveRoom) return
                 _state.update {
                     it.copy(
                         visibilityConsent = event.requirement,
@@ -3224,49 +3507,70 @@ class TwilightAppStore(
                 }
             }
             is ManagedRoomEvent.VisibilityConfirmed -> {
+                if (!isActiveRoom) return
                 _state.update { it.copy(visibilityConsent = null) }
             }
             is ManagedRoomEvent.MessageReceived -> {
                 val msg = event.message.toCachedMessage(roomId)
+                val reconciledPendingIds = cacheRepository.reconcilePendingMessages(
+                    slotId = slot,
+                    channelKind = AccountCacheRepository.CHANNEL_MANAGED_ROOM,
+                    channelId = roomId,
+                    confirmedMessages = listOf(msg),
+                )
                 cacheRepository.upsertMessage(slot, msg)
-                if (event.message.seq > 0L) managedOldestSeq = minOf(managedOldestSeq, event.message.seq)
-                _state.update { current ->
-                    val matchingPending = current.messages.firstOrNull { m ->
-                        m.deliveryState == DeliveryState.PENDING &&
-                            (m.clientMessageId != null && m.clientMessageId == event.message.clientMessageId ||
-                                m.content == msg.content && m.senderId == msg.senderId)
+                if (isActiveRoom && event.message.seq > 0L) managedOldestSeq = minOf(managedOldestSeq, event.message.seq)
+                if (isActiveRoom) {
+                    _state.update { current ->
+                        val cleaned = current.messages.filterNot {
+                            it.messageId == msg.messageId || it.messageId in reconciledPendingIds
+                        }
+                        current.copy(messages = (cleaned + msg).sortedBy { it.createdAtMs })
                     }
-                    if (matchingPending != null) {
-                        cacheRepository.deleteMessage(slot, matchingPending.messageId)
-                    }
-                    val cleaned = current.messages.filterNot {
-                        it.messageId == msg.messageId || it.messageId == matchingPending?.messageId
-                    }
-                    current.copy(messages = (cleaned + msg).sortedBy { it.createdAtMs })
                 }
+                val roomLabel = "#${_state.value.myManagedRooms.firstOrNull { it.id == roomId }?.name ?: roomId}"
                 processIncomingMessageAlert(
                     message = msg,
                     channelKey = "mgd:$roomId",
-                    channelLabel = "#${_state.value.activeManagedRoom?.name ?: roomId}",
+                    channelLabel = roomLabel,
                     isDirectMessage = false,
                 )
             }
             is ManagedRoomEvent.HistoryLoaded -> {
                 val converted = event.messages.map { it.toCachedMessage(roomId) }
-                for (m in converted) cacheRepository.upsertMessage(slot, m)
+                val reconciledPendingIds = cacheRepository.reconcilePendingMessages(
+                    slotId = slot,
+                    channelKind = AccountCacheRepository.CHANNEL_MANAGED_ROOM,
+                    channelId = roomId,
+                    confirmedMessages = converted,
+                )
+                cacheRepository.upsertMessages(slot, converted)
                 val minSeq = event.messages.minOfOrNull { it.seq }
-                if (minSeq != null) managedOldestSeq = minOf(managedOldestSeq, minSeq)
+                if (isActiveRoom && minSeq != null) managedOldestSeq = minOf(managedOldestSeq, minSeq)
+                if (!isActiveRoom) return
                 _state.update { current ->
-                    val existingById = current.messages.associateBy { it.messageId }.toMutableMap()
+                    val existingById = current.messages
+                        .filterNot { it.messageId in reconciledPendingIds }
+                        .associateBy { it.messageId }
+                        .toMutableMap()
                     for (m in converted) existingById[m.messageId] = m
+                    val sorted = existingById.values.sortedBy { it.createdAtMs }
+                    val oldestTs = sorted.minOfOrNull { it.createdAtMs }
+                    val hasLocalOlder = oldestTs != null && cacheRepository.hasMessagesBefore(
+                        slot,
+                        AccountCacheRepository.CHANNEL_MANAGED_ROOM,
+                        roomId,
+                        oldestTs,
+                    )
                     current.copy(
-                        messages = existingById.values.sortedBy { it.createdAtMs },
-                        hasMoreHistory = event.hasMore,
+                        messages = sorted,
+                        hasMoreHistory = event.hasMore || hasLocalOlder,
                         loadingOlderHistory = false,
                     )
                 }
             }
             is ManagedRoomEvent.PresenceUpdated -> {
+                if (!isActiveRoom) return
                 val prevOnline = _state.value.presence.onlineMembers.mapNotNull { it.id.takeIf(String::isNotBlank) }.toSet()
                 val members = event.members ?: (_state.value.presence.onlineMembers + _state.value.presence.offlineMembers)
                 val nextPresence = buildManagedPresence(event.onlineIds, members)
@@ -3399,8 +3703,15 @@ class TwilightAppStore(
                 content = formatSeqReplyContent(msg.replyTo, msg.displayContent),
                 createdAtMs = msg.timestamp,
                 deliveryState = DeliveryState.SENT,
-            ).also { cacheRepository.upsertMessage(slot, it) }
+            )
         }
+        val reconciledPendingIds = cacheRepository.reconcilePendingMessages(
+            slotId = slot,
+            channelKind = AccountCacheRepository.CHANNEL_DM,
+            channelId = conversationId,
+            confirmedMessages = converted,
+        )
+        cacheRepository.upsertMessages(slot, converted)
         incoming.minOfOrNull { it.seq }?.let { minSeq -> dmOldestSeq = minOf(dmOldestSeq, minSeq) }
         incoming.maxOfOrNull { it.seq }?.let { maxSeq -> dmLatestSeq = maxOf(dmLatestSeq, maxSeq) }
 
@@ -3410,13 +3721,22 @@ class TwilightAppStore(
             }
             val clientIds = incoming.mapNotNull { it.clientMessageId }.toSet()
             val cleaned = state.messages.filterNot { m ->
-                m.deliveryState == DeliveryState.PENDING && m.clientMessageId in clientIds
+                m.messageId in reconciledPendingIds ||
+                    (m.deliveryState == DeliveryState.PENDING && m.clientMessageId in clientIds)
             }
             val byId = cleaned.associateBy { it.messageId }.toMutableMap()
             for (m in converted) byId[m.messageId] = m
+            val sorted = byId.values.sortedBy { it.createdAtMs }
+            val oldestTs = sorted.minOfOrNull { it.createdAtMs }
+            val hasLocalOlder = oldestTs != null && cacheRepository.hasMessagesBefore(
+                slot,
+                AccountCacheRepository.CHANNEL_DM,
+                conversationId,
+                oldestTs,
+            )
             state.copy(
-                messages = byId.values.sortedBy { it.createdAtMs },
-                hasMoreHistory = hasMore,
+                messages = sorted,
+                hasMoreHistory = hasMore || hasLocalOlder,
             )
         }
     }

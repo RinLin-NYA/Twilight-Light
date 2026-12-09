@@ -129,6 +129,11 @@ private data class ManagedHistoryRequestFrame(
     val afterSeq: Long? = null,
 )
 
+data class ManagedRoomEventEnvelope(
+    val roomId: String,
+    val event: ManagedRoomEvent,
+)
+
 /**
  * Single-active WebSocket client for Nightcord Managed Rooms (/api/rooms/{r_xxx}/websocket).
  * Supports 4-minute lease renewal and blocking room:visibility-required consent.
@@ -139,8 +144,8 @@ class ManagedRoomSocketClient(
     private val _connectionState = MutableStateFlow(RoomConnectionState.DISCONNECTED)
     val connectionState: StateFlow<RoomConnectionState> = _connectionState.asStateFlow()
 
-    private val _events = MutableSharedFlow<ManagedRoomEvent>(extraBufferCapacity = 128)
-    val events: SharedFlow<ManagedRoomEvent> = _events.asSharedFlow()
+    private val _events = MutableSharedFlow<ManagedRoomEventEnvelope>(extraBufferCapacity = 128)
+    val events: SharedFlow<ManagedRoomEventEnvelope> = _events.asSharedFlow()
 
     private var connectionJob: Job? = null
     private var leaseJob: Job? = null
@@ -169,7 +174,7 @@ class ManagedRoomSocketClient(
                     throw e
                 } catch (e: Exception) {
                     _connectionState.value = RoomConnectionState.ERROR
-                    _events.tryEmit(ManagedRoomEvent.Error(e.message ?: "auth_required"))
+                    _events.tryEmit(ManagedRoomEventEnvelope(roomId, ManagedRoomEvent.Error(e.message ?: "auth_required")))
                     delay(backoffMs(attempt++))
                     continue
                 }
@@ -209,13 +214,13 @@ class ManagedRoomSocketClient(
                                 }
                                 else -> Unit
                             }
-                            _events.emit(parsed)
+                            _events.emit(ManagedRoomEventEnvelope(roomId, parsed))
                         }
                     }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    _events.tryEmit(ManagedRoomEvent.Error(e.message ?: "ws_error"))
+                    _events.tryEmit(ManagedRoomEventEnvelope(roomId, ManagedRoomEvent.Error(e.message ?: "ws_error")))
                 } finally {
                     leaseJob?.cancel()
                     leaseJob = null

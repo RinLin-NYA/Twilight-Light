@@ -43,6 +43,11 @@ enum class RoomConnectionState {
     ERROR,
 }
 
+data class PublicRoomEventEnvelope(
+    val roomId: String,
+    val event: ChatRoomServerEvent,
+)
+
 /**
  * Manages a live Nightcord ChatRoom WebSocket connection with first-frame auth and backoff reconnect.
  */
@@ -53,8 +58,8 @@ class ChatRoomSocketClient(
     private val _connectionState = MutableStateFlow(RoomConnectionState.DISCONNECTED)
     val connectionState: StateFlow<RoomConnectionState> = _connectionState.asStateFlow()
 
-    private val _events = MutableSharedFlow<ChatRoomServerEvent>(extraBufferCapacity = 128)
-    val events: SharedFlow<ChatRoomServerEvent> = _events.asSharedFlow()
+    private val _events = MutableSharedFlow<PublicRoomEventEnvelope>(extraBufferCapacity = 128)
+    val events: SharedFlow<PublicRoomEventEnvelope> = _events.asSharedFlow()
 
     private var connectionJob: Job? = null
     private var leaseRenewalJob: Job? = null
@@ -85,9 +90,12 @@ class ChatRoomSocketClient(
                 } catch (e: Exception) {
                     _connectionState.value = RoomConnectionState.ERROR
                     _events.tryEmit(
-                        ChatRoomServerEvent.ServerError(
-                            message = e.message ?: "Failed to obtain guest session",
-                            code = "guest_session_error",
+                        PublicRoomEventEnvelope(
+                            roomId = roomId,
+                            event = ChatRoomServerEvent.ServerError(
+                                message = e.message ?: "Failed to obtain guest session",
+                                code = "guest_session_error",
+                            ),
                         ),
                     )
                     delay(backoffMs(attempt++))
@@ -103,7 +111,7 @@ class ChatRoomSocketClient(
                         },
                     ) {
                         activeSession = this
-                        _events.emit(ChatRoomServerEvent.SessionReset)
+                        _events.emit(PublicRoomEventEnvelope(roomId, ChatRoomServerEvent.SessionReset))
                         val joinPayload = TwilightJson.encodeToString(
                             GuestJoinFrame(
                                 name = nickname.trim().take(32).ifEmpty {
@@ -129,16 +137,19 @@ class ChatRoomSocketClient(
                                 }
                                 else -> Unit
                             }
-                            _events.emit(event)
+                            _events.emit(PublicRoomEventEnvelope(roomId, event))
                         }
                     }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     _events.tryEmit(
-                        ChatRoomServerEvent.ServerError(
-                            message = e.message ?: "WebSocket connection interrupted",
-                            code = "ws_error",
+                        PublicRoomEventEnvelope(
+                            roomId = roomId,
+                            event = ChatRoomServerEvent.ServerError(
+                                message = e.message ?: "WebSocket connection interrupted",
+                                code = "ws_error",
+                            ),
                         ),
                     )
                 } finally {
@@ -177,9 +188,12 @@ class ChatRoomSocketClient(
                 } catch (e: Exception) {
                     _connectionState.value = RoomConnectionState.ERROR
                     _events.tryEmit(
-                        ChatRoomServerEvent.ServerError(
-                            message = e.message ?: "Failed to obtain SEKAI Pass access token",
-                            code = "auth_invalid",
+                        PublicRoomEventEnvelope(
+                            roomId = roomId,
+                            event = ChatRoomServerEvent.ServerError(
+                                message = e.message ?: "Failed to obtain SEKAI Pass access token",
+                                code = "auth_invalid",
+                            ),
                         ),
                     )
                     delay(backoffMs(attempt++))
@@ -190,7 +204,7 @@ class ChatRoomSocketClient(
                 try {
                     httpClient.webSocket(urlString = wsUrl) {
                         activeSession = this
-                        _events.emit(ChatRoomServerEvent.SessionReset)
+                        _events.emit(PublicRoomEventEnvelope(roomId, ChatRoomServerEvent.SessionReset))
                         val joinPayload = TwilightJson.encodeToString(
                             AuthenticatedJoinFrame(
                                 accessToken = accessToken,
@@ -236,16 +250,19 @@ class ChatRoomSocketClient(
                                 }
                                 else -> Unit
                             }
-                            _events.emit(event)
+                            _events.emit(PublicRoomEventEnvelope(roomId, event))
                         }
                     }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     _events.tryEmit(
-                        ChatRoomServerEvent.ServerError(
-                            message = e.message ?: "WebSocket connection interrupted",
-                            code = "ws_error",
+                        PublicRoomEventEnvelope(
+                            roomId = roomId,
+                            event = ChatRoomServerEvent.ServerError(
+                                message = e.message ?: "WebSocket connection interrupted",
+                                code = "ws_error",
+                            ),
                         ),
                     )
                 } finally {

@@ -16,10 +16,12 @@ import moe.asahinahotaru.twilight.light.storage.repository.AccountCacheRepositor
 import moe.asahinahotaru.twilight.light.storage.repository.AppLanguage
 import moe.asahinahotaru.twilight.light.storage.repository.AppMetaRepository
 import moe.asahinahotaru.twilight.light.storage.repository.CachedMessageModel
+import moe.asahinahotaru.twilight.light.storage.repository.DeliveryState
 import moe.asahinahotaru.twilight.light.storage.repository.DesktopWindowBounds
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -157,6 +159,141 @@ class DatabaseIsolationTest {
 
             cacheRepo.clearChannelMessages(slotA, AccountCacheRepository.CHANNEL_NAKO_AI, "nako")
             assertTrue(cacheRepo.getRecentMessages(slotA, AccountCacheRepository.CHANNEL_NAKO_AI, "nako").isEmpty())
+        } finally {
+            manager.closeAll()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun cachePaginationDeduplicationAndPendingReconciliation() {
+        val tempDir = Files.createTempDirectory("twilight-light-cache-paging-test").toFile()
+        val manager = DatabaseManager(JvmDatabaseDriverFactory(tempDir))
+        try {
+            val cacheRepo = AccountCacheRepository(manager)
+            val slot = AccountSlotId.sekaiPass(OfficialServerPresets.OFFICIAL_ID, "kanade")
+            val roomId = "nightcord-default"
+
+            // 1. Batch-insert 230 messages, then re-insert overlapping 100 messages -> count must stay 230
+            val batch = (1..230).map { idx ->
+                val ts = 1_700_000_000_000L + idx * 1000L
+                CachedMessageModel(
+                    messageId = AccountCacheRepository.roomMessageId(roomId, ts),
+                    channelKind = AccountCacheRepository.CHANNEL_ROOM,
+                    channelId = roomId,
+                    clientMessageId = null,
+                    senderId = "sekai:kanade",
+                    senderName = "Kanade",
+                    senderAvatarUrl = null,
+                    content = "Message #$idx",
+                    createdAtMs = ts,
+                    deliveryState = DeliveryState.SENT,
+                )
+            }
+            cacheRepo.upsertMessages(slot, batch)
+            assertEquals(230L, cacheRepo.countAllMessages(slot))
+
+            cacheRepo.upsertMessages(slot, batch.takeLast(100))
+            assertEquals(230L, cacheRepo.countAllMessages(slot))
+
+            // 2. Latest SENT timestamp ignores newer PENDING rows
+            val pendingRoomId = AccountCacheRepository.pendingMessageId("cid_room_1")
+            cacheRepo.upsertMessage(
+                slot,
+                CachedMessageModel(
+                    messageId = pendingRoomId,
+                    channelKind = AccountCacheRepository.CHANNEL_ROOM,
+                    channelId = roomId,
+                    clientMessageId = "cid_room_1",
+                    senderId = "sekai:kanade",
+                    senderName = "Kanade",
+                    senderAvatarUrl = null,
+                    content = "Optimistic message",
+                    createdAtMs = 1_700_000_250_000L,
+                    deliveryState = DeliveryState.PENDING,
+                ),
+            )
+            assertEquals(1_700_000_230_000L, cacheRepo.getLatestSentTimestamp(slot, AccountCacheRepository.CHANNEL_ROOM, roomId))
+
+            // 3. Reconciling confirmed server message deletes the PENDING row from SQLite (zero duplicates)
+            val confirmedRoomMsg = CachedMessageModel(
+                messageId = AccountCacheRepository.roomMessageId(roomId, 1_700_000_251_000L),
+                channelKind = AccountCacheRepository.CHANNEL_ROOM,
+                channelId = roomId,
+                clientMessageId = null,
+                senderId = "sekai:kanade",
+                senderName = "Kanade",
+                senderAvatarUrl = null,
+                content = "Optimistic message",
+                createdAtMs = 1_700_000_251_000L,
+                deliveryState = DeliveryState.SENT,
+            )
+            val removedRoomPending = cacheRepo.reconcilePendingMessages(
+                slot,
+                AccountCacheRepository.CHANNEL_ROOM,
+                roomId,
+                listOf(confirmedRoomMsg),
+            )
+            assertEquals(setOf(pendingRoomId), removedRoomPending)
+            cacheRepo.upsertMessage(slot, confirmedRoomMsg)
+            assertEquals(231L, cacheRepo.countAllMessages(slot))
+
+            // 4. Local-first pagination walks through all 231 messages in 100 + 100 + 31 pages
+            val page1 = cacheRepo.getRecentMessages(slot, AccountCacheRepository.CHANNEL_ROOM, roomId, limit = 100L)
+            assertEquals(100, page1.size)
+            assertTrue(cacheRepo.hasMessagesBefore(slot, AccountCacheRepository.CHANNEL_ROOM, roomId, page1.first().createdAtMs))
+
+            val page2 = cacheRepo.getMessagesBefore(slot, AccountCacheRepository.CHANNEL_ROOM, roomId, page1.first().createdAtMs, limit = 100L)
+            assertEquals(100, page2.size)
+            assertTrue(cacheRepo.hasMessagesBefore(slot, AccountCacheRepository.CHANNEL_ROOM, roomId, page2.first().createdAtMs))
+
+            val page3 = cacheRepo.getMessagesBefore(slot, AccountCacheRepository.CHANNEL_ROOM, roomId, page2.first().createdAtMs, limit = 100L)
+            assertEquals(31, page3.size)
+            assertFalse(cacheRepo.hasMessagesBefore(slot, AccountCacheRepository.CHANNEL_ROOM, roomId, page3.first().createdAtMs))
+
+            // 5. DM clientMessageId pending reconciliation & seq extraction
+            val convId = "dm_conv_1"
+            val pendingDmId = AccountCacheRepository.pendingMessageId("cid_dm_42")
+            cacheRepo.upsertMessage(
+                slot,
+                CachedMessageModel(
+                    messageId = pendingDmId,
+                    channelKind = AccountCacheRepository.CHANNEL_DM,
+                    channelId = convId,
+                    clientMessageId = "cid_dm_42",
+                    senderId = "sekai:kanade",
+                    senderName = "Kanade",
+                    senderAvatarUrl = null,
+                    content = "Hello DM",
+                    createdAtMs = 1_700_000_300_000L,
+                    deliveryState = DeliveryState.PENDING,
+                ),
+            )
+            val confirmedDm = CachedMessageModel(
+                messageId = AccountCacheRepository.dmMessageId(convId, 42L),
+                channelKind = AccountCacheRepository.CHANNEL_DM,
+                channelId = convId,
+                clientMessageId = "cid_dm_42",
+                senderId = "sekai:kanade",
+                senderName = "Kanade",
+                senderAvatarUrl = null,
+                content = "Hello DM",
+                createdAtMs = 1_700_000_301_000L,
+                deliveryState = DeliveryState.SENT,
+            )
+            val removedDmPending = cacheRepo.reconcilePendingMessages(
+                slot,
+                AccountCacheRepository.CHANNEL_DM,
+                convId,
+                listOf(confirmedDm),
+            )
+            assertEquals(setOf(pendingDmId), removedDmPending)
+            cacheRepo.upsertMessages(slot, listOf(confirmedDm))
+
+            val dmRows = cacheRepo.getRecentMessages(slot, AccountCacheRepository.CHANNEL_DM, convId)
+            assertEquals(1, dmRows.size)
+            assertEquals(42L, AccountCacheRepository.extractDmSeq(convId, dmRows.single().messageId))
+            assertEquals(17L, AccountCacheRepository.extractManagedSeq("r_abc", AccountCacheRepository.managedMessageId("r_abc", 17L)))
         } finally {
             manager.closeAll()
             tempDir.deleteRecursively()

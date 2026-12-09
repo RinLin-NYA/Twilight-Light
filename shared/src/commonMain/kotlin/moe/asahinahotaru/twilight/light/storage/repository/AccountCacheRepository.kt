@@ -92,7 +92,22 @@ class AccountCacheRepository(
     }
 
     fun upsertMessage(slotId: AccountSlotId, message: CachedMessageModel) {
-        val queries = databaseManager.openAccountDatabase(slotId).accountCacheQueries
+        val db = databaseManager.openAccountDatabase(slotId)
+        val queries = db.accountCacheQueries
+        val existing = queries.selectMessageById(message.messageId).executeAsOneOrNull()
+        if (existing != null &&
+            existing.channel_kind == message.channelKind &&
+            existing.channel_id == message.channelId &&
+            existing.client_message_id == message.clientMessageId &&
+            existing.sender_id == message.senderId &&
+            existing.sender_name == message.senderName &&
+            existing.sender_avatar_url == message.senderAvatarUrl &&
+            existing.content == message.content &&
+            existing.created_at_ms == message.createdAtMs &&
+            existing.delivery_state == message.deliveryState.name
+        ) {
+            return
+        }
         queries.upsertMessage(
             message_id = message.messageId,
             channel_kind = message.channelKind,
@@ -107,6 +122,90 @@ class AccountCacheRepository(
             delivery_state = message.deliveryState.name,
             raw_json = null,
         )
+    }
+
+    /**
+     * Atomically upserts a batch of messages in a single SQLite transaction,
+     * skipping identical rows so repeated syncs never cause duplicate writes or disk churn.
+     */
+    fun upsertMessages(slotId: AccountSlotId, messages: List<CachedMessageModel>) {
+        if (messages.isEmpty()) return
+        val db = databaseManager.openAccountDatabase(slotId)
+        val queries = db.accountCacheQueries
+        db.transaction {
+            for (message in messages) {
+                val existing = queries.selectMessageById(message.messageId).executeAsOneOrNull()
+                if (existing != null &&
+                    existing.channel_kind == message.channelKind &&
+                    existing.channel_id == message.channelId &&
+                    existing.client_message_id == message.clientMessageId &&
+                    existing.sender_id == message.senderId &&
+                    existing.sender_name == message.senderName &&
+                    existing.sender_avatar_url == message.senderAvatarUrl &&
+                    existing.content == message.content &&
+                    existing.created_at_ms == message.createdAtMs &&
+                    existing.delivery_state == message.deliveryState.name
+                ) {
+                    continue
+                }
+                queries.upsertMessage(
+                    message_id = message.messageId,
+                    channel_kind = message.channelKind,
+                    channel_id = message.channelId,
+                    client_message_id = message.clientMessageId,
+                    sender_id = message.senderId,
+                    sender_name = message.senderName,
+                    sender_avatar_url = message.senderAvatarUrl,
+                    content = message.content,
+                    attachments_json = null,
+                    created_at_ms = message.createdAtMs,
+                    delivery_state = message.deliveryState.name,
+                    raw_json = null,
+                )
+            }
+        }
+    }
+
+    /**
+     * Removes any persisted PENDING/FAILED rows in [channelKind]/[channelId] that match the
+     * newly confirmed [confirmedMessages] (by `clientMessageId` or, when unavailable, by
+     * matching content + sender within 5 minutes). Returns the deleted pending message IDs.
+     */
+    fun reconcilePendingMessages(
+        slotId: AccountSlotId,
+        channelKind: String,
+        channelId: String,
+        confirmedMessages: List<CachedMessageModel>,
+    ): Set<String> {
+        if (confirmedMessages.isEmpty()) return emptySet()
+        val db = databaseManager.openAccountDatabase(slotId)
+        val queries = db.accountCacheQueries
+        val pendingRows = queries.selectPendingMessagesByChannel(channelKind, channelId).executeAsList()
+        if (pendingRows.isEmpty()) return emptySet()
+
+        val deletedIds = linkedSetOf<String>()
+        val remainingConfirmed = confirmedMessages.toMutableList()
+        db.transaction {
+            for (pending in pendingRows) {
+                val matchIdx = remainingConfirmed.indexOfFirst { conf ->
+                    val clientMatch = !pending.client_message_id.isNullOrBlank() &&
+                        pending.client_message_id == conf.clientMessageId
+                    val contentMatch = pending.content == conf.content &&
+                        (
+                            (!pending.sender_id.isNullOrBlank() && pending.sender_id == conf.senderId) ||
+                                pending.sender_name == conf.senderName
+                            ) &&
+                        kotlin.math.abs(pending.created_at_ms - conf.createdAtMs) <= 5L * 60L * 1000L
+                    clientMatch || contentMatch
+                }
+                if (matchIdx >= 0) {
+                    queries.deleteMessageById(pending.message_id)
+                    deletedIds += pending.message_id
+                    remainingConfirmed.removeAt(matchIdx)
+                }
+            }
+        }
+        return deletedIds
     }
 
     fun deleteMessage(slotId: AccountSlotId, messageId: String) {
@@ -142,22 +241,59 @@ class AccountCacheRepository(
         return queries.selectMessagesByChannel(channelKind, channelId, limit)
             .executeAsList()
             .asReversed()
-            .map { row ->
-                CachedMessageModel(
-                    messageId = row.message_id,
-                    channelKind = row.channel_kind,
-                    channelId = row.channel_id,
-                    clientMessageId = row.client_message_id,
-                    senderId = row.sender_id,
-                    senderName = row.sender_name,
-                    senderAvatarUrl = row.sender_avatar_url,
-                    content = row.content,
-                    createdAtMs = row.created_at_ms,
-                    deliveryState = runCatching { DeliveryState.valueOf(row.delivery_state) }
-                        .getOrDefault(DeliveryState.SENT),
-                )
-            }
+            .map { it.toCachedMessageModel() }
     }
+
+    /**
+     * Returns cached messages strictly older than [beforeTimestampMs], ordered oldest first.
+     */
+    fun getMessagesBefore(
+        slotId: AccountSlotId,
+        channelKind: String,
+        channelId: String,
+        beforeTimestampMs: Long,
+        limit: Long = 100L,
+    ): List<CachedMessageModel> {
+        val queries = databaseManager.openAccountDatabase(slotId).accountCacheQueries
+        return queries.selectMessagesBefore(channelKind, channelId, beforeTimestampMs, limit)
+            .executeAsList()
+            .asReversed()
+            .map { it.toCachedMessageModel() }
+    }
+
+    fun hasMessagesBefore(
+        slotId: AccountSlotId,
+        channelKind: String,
+        channelId: String,
+        beforeTimestampMs: Long,
+    ): Boolean {
+        val queries = databaseManager.openAccountDatabase(slotId).accountCacheQueries
+        return queries.countMessagesBefore(channelKind, channelId, beforeTimestampMs).executeAsOne() > 0L
+    }
+
+    fun getLatestSentTimestamp(
+        slotId: AccountSlotId,
+        channelKind: String,
+        channelId: String,
+    ): Long? {
+        val queries = databaseManager.openAccountDatabase(slotId).accountCacheQueries
+        return queries.selectLatestSentTimestamp(channelKind, channelId).executeAsOneOrNull()?.latest_ts
+    }
+
+    private fun moe.asahinahotaru.twilight.light.storage.account.Cached_message.toCachedMessageModel(): CachedMessageModel =
+        CachedMessageModel(
+            messageId = message_id,
+            channelKind = channel_kind,
+            channelId = channel_id,
+            clientMessageId = client_message_id,
+            senderId = sender_id,
+            senderName = sender_name,
+            senderAvatarUrl = sender_avatar_url,
+            content = content,
+            createdAtMs = created_at_ms,
+            deliveryState = runCatching { DeliveryState.valueOf(delivery_state) }
+                .getOrDefault(DeliveryState.SENT),
+        )
 
     fun getDmConversations(slotId: AccountSlotId): List<CachedDmConversationModel> {
         val queries = databaseManager.openAccountDatabase(slotId).accountCacheQueries
@@ -258,6 +394,10 @@ class AccountCacheRepository(
         fun roomMessageId(roomId: String, timestamp: Long): String = "room_${roomId}_$timestamp"
         fun managedMessageId(roomId: String, seq: Long): String = "managed_${roomId}_$seq"
         fun dmMessageId(conversationId: String, seq: Long): String = "dm_${conversationId}_$seq"
+        fun extractManagedSeq(roomId: String, messageId: String): Long? =
+            messageId.removePrefix("managed_${roomId}_").takeIf { it != messageId }?.toLongOrNull()
+        fun extractDmSeq(conversationId: String, messageId: String): Long? =
+            messageId.removePrefix("dm_${conversationId}_").takeIf { it != messageId }?.toLongOrNull()
         fun nakoMessageId(personaId: String, timestamp: Long, suffix: String): String =
             "nako_${personaId}_${timestamp}_$suffix"
         fun pendingMessageId(clientMessageId: String): String = "pending_$clientMessageId"

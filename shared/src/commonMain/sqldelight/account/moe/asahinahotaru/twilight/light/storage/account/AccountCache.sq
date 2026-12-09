@@ -74,8 +74,26 @@ WHERE channel_kind = ? AND channel_id = ? AND created_at_ms < ?
 ORDER BY created_at_ms DESC
 LIMIT ?;
 
+countMessagesBefore:
+SELECT COUNT(*) FROM cached_message
+WHERE channel_kind = ? AND channel_id = ? AND created_at_ms < ?;
+
+selectLatestSentTimestamp:
+SELECT MAX(created_at_ms) AS latest_ts FROM cached_message
+WHERE channel_kind = ? AND channel_id = ? AND delivery_state = 'SENT';
+
+selectPendingMessagesByChannel:
+SELECT * FROM cached_message
+WHERE channel_kind = ? AND channel_id = ? AND delivery_state != 'SENT';
+
+selectMessageById:
+SELECT * FROM cached_message WHERE message_id = ?;
+
 selectMessageByClientId:
 SELECT * FROM cached_message WHERE client_message_id = ?;
+
+deletePendingByClientId:
+DELETE FROM cached_message WHERE client_message_id = ? AND delivery_state != 'SENT';
 
 upsertMessage:
 INSERT OR REPLACE INTO cached_message(
