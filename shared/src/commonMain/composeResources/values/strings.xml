@@ -511,4 +511,21 @@
     <string name="settings_group_network_system">Network, Storage &amp; System</string>
     <string name="settings_proxy_type">Proxy Protocol</string>
     <string name="settings_voice_devices_section">Audio Devices</string>
+    <string name="action_open">Open</string>
+    <string name="action_clear">Clear</string>
+    <string name="action_forward">Forward</string>
+    <string name="image_zoom_in">Zoom in</string>
+    <string name="image_zoom_out">Zoom out</string>
+    <string name="image_rotate">Rotate</string>
+    <string name="image_reset_view">Reset view</string>
+    <string name="image_download">Download</string>
+    <string name="window_minimize">Minimize</string>
+    <string name="window_maximize">Maximize</string>
+    <string name="window_restore">Restore</string>
+    <string name="audio_play">Play</string>
+    <string name="audio_pause">Pause</string>
+    <string name="settings_font_scale_label">Text Scale</string>
+    <string name="alert_sound_volume_label">Alert Volume</string>
+    <string name="settings_embedded_audio_volume_label">Embedded Audio Volume</string>
+    <string name="voice_master_volume_label">Master Output Volume</string>
 </resources>
