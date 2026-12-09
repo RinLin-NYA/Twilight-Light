@@ -14,6 +14,7 @@ import moe.asahinahotaru.twilight.light.auth.model.AccountSlotId
 import moe.asahinahotaru.twilight.light.auth.model.AccountType
 import moe.asahinahotaru.twilight.light.config.OfficialServerPresets
 import moe.asahinahotaru.twilight.light.config.ServerProfile
+import moe.asahinahotaru.twilight.light.core.network.NetworkProxyConfig
 import moe.asahinahotaru.twilight.light.core.network.TwilightJson
 import moe.asahinahotaru.twilight.light.protocol.alerts.AlertPreferences
 import moe.asahinahotaru.twilight.light.protocol.alerts.ChatDisplayPreferences
@@ -311,6 +312,34 @@ class AppMetaRepository(
         setSetting(KEY_CHANNEL_CACHE_LIMIT, normalized.toString())
     }
 
+    fun getNetworkProxyConfig(): NetworkProxyConfig {
+        val raw = getSetting(KEY_NETWORK_PROXY) ?: return NetworkProxyConfig()
+        return runCatching {
+            TwilightJson.decodeFromString(NetworkProxyConfig.serializer(), raw)
+        }.getOrDefault(NetworkProxyConfig())
+    }
+
+    fun setNetworkProxyConfig(config: NetworkProxyConfig) {
+        setSetting(
+            KEY_NETWORK_PROXY,
+            TwilightJson.encodeToString(NetworkProxyConfig.serializer(), config),
+        )
+    }
+
+    fun getDeveloperMode(): Boolean = getSetting(KEY_DEVELOPER_MODE) == "true"
+
+    fun setDeveloperMode(enabled: Boolean) = setSetting(KEY_DEVELOPER_MODE, enabled.toString())
+
+    fun getDesktopCustomTitleBar(): Boolean = getSetting(KEY_DESKTOP_CUSTOM_TITLE_BAR) == "true"
+
+    fun setDesktopCustomTitleBar(enabled: Boolean) =
+        setSetting(KEY_DESKTOP_CUSTOM_TITLE_BAR, enabled.toString())
+
+    fun getDesktopMinimizeToTray(): Boolean = getSetting(KEY_DESKTOP_MINIMIZE_TO_TRAY) == "true"
+
+    fun setDesktopMinimizeToTray(enabled: Boolean) =
+        setSetting(KEY_DESKTOP_MINIMIZE_TO_TRAY, enabled.toString())
+
     fun resetUserPreferencesToDefaults() {
         listOf(
             KEY_THEME_MODE,
@@ -393,6 +422,10 @@ class AppMetaRepository(
         private const val KEY_CHAT_DISPLAY_PREFERENCES = "chat_display_preferences"
         private const val KEY_VOICE_AUDIO_PREFERENCES = "voice_audio_preferences"
         private const val KEY_CHANNEL_CACHE_LIMIT = "channel_cache_limit"
+        private const val KEY_NETWORK_PROXY = "network_proxy_config"
+        private const val KEY_DEVELOPER_MODE = "developer_mode"
+        private const val KEY_DESKTOP_CUSTOM_TITLE_BAR = "desktop_custom_title_bar"
+        private const val KEY_DESKTOP_MINIMIZE_TO_TRAY = "desktop_minimize_to_tray"
         private const val KEY_GUEST_NICKNAME_GLOBAL = "guest_nickname"
         private const val KEY_GUEST_NICKNAME_PREFIX = "guest_nickname:"
         private const val LEGACY_DEFAULT_GUEST_NICKNAME = "TwilightGuest"

@@ -51,10 +51,12 @@ import moe.asahinahotaru.twilight.light.protocol.alerts.AlertLevel
 import moe.asahinahotaru.twilight.light.protocol.chatroom.RoomConnectionState
 import moe.asahinahotaru.twilight.light.ui.components.UserAvatar
 import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
+import moe.asahinahotaru.twilight.light.ui.kit.copyTextToPlatformClipboard
 import moe.asahinahotaru.twilight.light.ui.kit.handCursor
 import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightColors
 import org.jetbrains.compose.resources.stringResource
 import twilight_light.shared.generated.resources.Res
+import twilight_light.shared.generated.resources.chat_action_copy_channel_id
 import twilight_light.shared.generated.resources.alert_level_all
 import twilight_light.shared.generated.resources.alert_level_default
 import twilight_light.shared.generated.resources.alert_level_mentions
@@ -388,6 +390,27 @@ fun ChannelHeaderBar(
                         store.openSettings(SettingsTab.NOTIFICATIONS_PRESENCE)
                     },
                 )
+                if (state.developerMode) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = stringResource(Res.string.chat_action_copy_channel_id),
+                                color = colors.accent,
+                            )
+                        },
+                        onClick = {
+                            showBellMenu = false
+                            val rawId = when (state.workspaceSection) {
+                                WorkspaceSection.PUBLIC_ROOMS -> state.activeRoomId
+                                WorkspaceSection.MANAGED_ROOMS -> state.activeManagedRoomId.orEmpty()
+                                WorkspaceSection.DIRECT_MESSAGES -> state.activeDmId.orEmpty()
+                            }
+                            if (rawId.isNotBlank()) {
+                                copyTextToPlatformClipboard(rawId)
+                            }
+                        },
+                    )
+                }
             }
         }
 

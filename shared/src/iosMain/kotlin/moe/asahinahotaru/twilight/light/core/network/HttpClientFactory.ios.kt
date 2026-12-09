@@ -12,4 +12,5 @@ package moe.asahinahotaru.twilight.light.core.network
 import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.engine.darwin.Darwin
 
-actual fun createPlatformHttpEngine(): HttpClientEngine = Darwin.create()
+actual fun createPlatformHttpEngine(proxyConfig: NetworkProxyConfig): HttpClientEngine =
+    Darwin.create()

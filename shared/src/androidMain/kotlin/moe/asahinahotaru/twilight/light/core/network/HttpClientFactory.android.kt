@@ -11,5 +11,18 @@ package moe.asahinahotaru.twilight.light.core.network
 
 import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.engine.okhttp.OkHttp
+import java.net.InetSocketAddress
+import java.net.Proxy
 
-actual fun createPlatformHttpEngine(): HttpClientEngine = OkHttp.create()
+actual fun createPlatformHttpEngine(proxyConfig: NetworkProxyConfig): HttpClientEngine =
+    OkHttp.create {
+        if (proxyConfig.enabled && proxyConfig.isValid()) {
+            val proxyType = when (proxyConfig.type) {
+                NetworkProxyType.HTTP -> Proxy.Type.HTTP
+                NetworkProxyType.SOCKS5 -> Proxy.Type.SOCKS
+            }
+            config {
+                proxy(Proxy(proxyType, InetSocketAddress(proxyConfig.host.trim(), proxyConfig.port)))
+            }
+        }
+    }

@@ -82,6 +82,7 @@ fun TwilightMainScreen(
     store: TwilightAppStore,
     platformInfo: PlatformInfo,
     isDragOverFiles: Boolean = false,
+    topWindowBar: (@Composable () -> Unit)? = null,
 ) {
     LaunchedEffect(store) {
         store.start()
@@ -119,7 +120,7 @@ fun TwilightMainScreen(
                 reduceMotion = state.reduceMotion,
             ) {
                 val colors = LocalTwilightColors.current
-                Box(
+                Column(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(colors.frameBg)
@@ -146,6 +147,10 @@ fun TwilightMainScreen(
                             }
                         },
                 ) {
+                    if (topWindowBar != null) {
+                        topWindowBar()
+                    }
+                    Box(modifier = Modifier.weight(1f).fillMaxSize()) {
                     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                         val useDesktopLayout = if (platformInfo.isMobile) {
                             maxWidth >= 840.dp
@@ -170,8 +175,8 @@ fun TwilightMainScreen(
                         }
                     }
 
-                    // Full-screen Discord-style dual-pane Settings overlay
-                    AnimatedVisibility(
+                    // Full-screen MD3E Settings overlay
+                    androidx.compose.animation.AnimatedVisibility(
                         visible = state.showSettingsDialog,
                         enter = fadeIn(),
                         exit = fadeOut(),
@@ -360,6 +365,7 @@ fun TwilightMainScreen(
                                 .statusBarsPadding()
                                 .padding(top = 56.dp, end = 16.dp),
                         )
+                    }
                     }
                 }
             }

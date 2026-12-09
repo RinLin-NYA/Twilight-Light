@@ -22,6 +22,7 @@ import org.koin.mp.KoinPlatformTools
 @Preview
 fun App(
     isDragOverFiles: Boolean = false,
+    topWindowBar: (@Composable () -> Unit)? = null,
 ) {
     initTwilightKoin()
     val koin = remember { KoinPlatformTools.defaultContext().get() }
@@ -32,5 +33,6 @@ fun App(
         store = store,
         platformInfo = platformInfo,
         isDragOverFiles = isDragOverFiles,
+        topWindowBar = topWindowBar,
     )
 }

@@ -88,6 +88,9 @@ import twilight_light.shared.generated.resources.density_cozy
 import twilight_light.shared.generated.resources.nav_settings
 import twilight_light.shared.generated.resources.settings_auto_load_history
 import twilight_light.shared.generated.resources.settings_auto_space_cjk
+import twilight_light.shared.generated.resources.settings_desktop_custom_titlebar
+import twilight_light.shared.generated.resources.settings_dev_mode
+import twilight_light.shared.generated.resources.settings_export_section
 import twilight_light.shared.generated.resources.settings_fold_long_messages
 import twilight_light.shared.generated.resources.settings_group_communication
 import twilight_light.shared.generated.resources.settings_group_personal
@@ -95,10 +98,12 @@ import twilight_light.shared.generated.resources.settings_group_platform
 import twilight_light.shared.generated.resources.settings_language_section
 import twilight_light.shared.generated.resources.settings_member_list_style_title
 import twilight_light.shared.generated.resources.settings_nako_section
+import twilight_light.shared.generated.resources.settings_proxy_section
 import twilight_light.shared.generated.resources.settings_reduce_motion_title
 import twilight_light.shared.generated.resources.settings_remember_reading_pos
 import twilight_light.shared.generated.resources.settings_reset_defaults
 import twilight_light.shared.generated.resources.settings_room_visibility_section
+import twilight_light.shared.generated.resources.settings_runtime_logs
 import twilight_light.shared.generated.resources.settings_search_empty
 import twilight_light.shared.generated.resources.settings_search_placeholder
 import twilight_light.shared.generated.resources.settings_send_shortcut_section
@@ -946,6 +951,41 @@ private fun rememberSettingsSearchCatalog(): List<SettingsSearchEntry> {
             title = stringResource(Res.string.storage_local_cache_section),
             description = stringResource(Res.string.settings_tab_connection_storage),
             keywords = listOf("cache", "sqlite", "clear", "storage", "缓存", "清理", "存储"),
+        ),
+        SettingsSearchEntry(
+            id = "proxy",
+            tab = SettingsTab.CONNECTION_STORAGE,
+            title = stringResource(Res.string.settings_proxy_section),
+            description = stringResource(Res.string.settings_tab_connection_storage),
+            keywords = listOf("proxy", "http", "socks5", "network", "代理", "网络"),
+        ),
+        SettingsSearchEntry(
+            id = "export",
+            tab = SettingsTab.CONNECTION_STORAGE,
+            title = stringResource(Res.string.settings_export_section),
+            description = stringResource(Res.string.settings_tab_connection_storage),
+            keywords = listOf("export", "markdown", "json", "history", "导出", "记录"),
+        ),
+        SettingsSearchEntry(
+            id = "dev-mode",
+            tab = SettingsTab.ADVANCED_ABOUT,
+            title = stringResource(Res.string.settings_dev_mode),
+            description = stringResource(Res.string.settings_tab_advanced_about),
+            keywords = listOf("developer", "id", "copy", "debug", "开发者", "复制"),
+        ),
+        SettingsSearchEntry(
+            id = "runtime-logs",
+            tab = SettingsTab.ADVANCED_ABOUT,
+            title = stringResource(Res.string.settings_runtime_logs),
+            description = stringResource(Res.string.settings_tab_advanced_about),
+            keywords = listOf("log", "diagnostics", "error", "日志", "诊断"),
+        ),
+        SettingsSearchEntry(
+            id = "desktop-window",
+            tab = SettingsTab.ADVANCED_ABOUT,
+            title = stringResource(Res.string.settings_desktop_custom_titlebar),
+            description = stringResource(Res.string.settings_tab_advanced_about),
+            keywords = listOf("window", "titlebar", "frameless", "tray", "桌面", "无边框", "托盘"),
         ),
         SettingsSearchEntry(
             id = "reset-defaults",

@@ -10,10 +10,20 @@
 package moe.asahinahotaru.twilight.light
 
 import moe.asahinahotaru.twilight.light.config.OfficialServerPresets
+import moe.asahinahotaru.twilight.light.core.export.ChatHistoryExporter
+import moe.asahinahotaru.twilight.light.core.export.ExportFormat
+import moe.asahinahotaru.twilight.light.core.logging.LogLevel
+import moe.asahinahotaru.twilight.light.core.logging.TwilightLogBuffer
 import moe.asahinahotaru.twilight.light.core.media.SoundCue
 import moe.asahinahotaru.twilight.light.core.media.SoundPcmSynthesizer
+import moe.asahinahotaru.twilight.light.core.network.NetworkProxyConfig
+import moe.asahinahotaru.twilight.light.core.network.NetworkProxyType
 import moe.asahinahotaru.twilight.light.core.network.TwilightJson
 import moe.asahinahotaru.twilight.light.core.text.CjkAutoSpacer
+import moe.asahinahotaru.twilight.light.domain.state.ChannelNavEntry
+import moe.asahinahotaru.twilight.light.domain.state.ChannelNavigationHistory
+import moe.asahinahotaru.twilight.light.domain.state.WorkspaceSection
+import moe.asahinahotaru.twilight.light.storage.repository.DeliveryState
 import moe.asahinahotaru.twilight.light.protocol.alerts.AlertKind
 import moe.asahinahotaru.twilight.light.protocol.alerts.AlertLevel
 import moe.asahinahotaru.twilight.light.protocol.alerts.AlertPreferences
@@ -448,5 +458,68 @@ class ProtocolParityTest {
         )
         val encodedVoice = TwilightJson.encodeToString(VoiceAudioPreferences.serializer(), voicePrefs)
         assertEquals(voicePrefs, TwilightJson.decodeFromString(VoiceAudioPreferences.serializer(), encodedVoice))
+    }
+
+    @Test
+    fun proxyLogRedactionExportAndChannelHistory() {
+        // Proxy validation & serialization
+        assertFalse(NetworkProxyConfig(enabled = true, host = "", port = 7890).isValid())
+        assertFalse(NetworkProxyConfig(enabled = true, host = "127.0.0.1", port = 0).isValid())
+        val validProxy = NetworkProxyConfig(enabled = true, type = NetworkProxyType.SOCKS5, host = "127.0.0.1", port = 1080)
+        assertTrue(validProxy.isValid())
+        val encodedProxy = TwilightJson.encodeToString(NetworkProxyConfig.serializer(), validProxy)
+        assertEquals(validProxy, TwilightJson.decodeFromString(NetworkProxyConfig.serializer(), encodedProxy))
+
+        // Log buffer secret redaction
+        val redacted = TwilightLogBuffer.redactSecrets("Auth failed: Bearer eyJhbGciOiJIUzI1NiJ9.abc token=secret123")
+        assertFalse(redacted.contains("eyJhbGci"))
+        assertFalse(redacted.contains("secret123"))
+        assertTrue(redacted.contains("[REDACTED]"))
+        TwilightLogBuffer.clear()
+        TwilightLogBuffer.append(LogLevel.WARN, "Test", "Bearer xyz123", timestampMs = 1_700_000_000_000L)
+        assertEquals(1, TwilightLogBuffer.entries.value.size)
+        assertFalse(TwilightLogBuffer.exportAsText().contains("xyz123"))
+        TwilightLogBuffer.clear()
+
+        // Chat history export (Markdown & JSON)
+        val sampleMsgs = listOf(
+            CachedMessageModel(
+                messageId = "room_general_1",
+                channelKind = "ROOM",
+                channelId = "general",
+                clientMessageId = null,
+                senderId = "u1",
+                senderName = "Kanade",
+                senderAvatarUrl = null,
+                content = "Hello Nightcord!",
+                createdAtMs = 1_700_000_000_000L,
+                deliveryState = DeliveryState.SENT,
+            ),
+        )
+        val md = ChatHistoryExporter.export(ExportFormat.MARKDOWN, "Nightcord", "general", sampleMsgs, 1_700_000_100_000L)
+        assertTrue(md.contains("# general"))
+        assertTrue(md.contains("Kanade"))
+        assertTrue(md.contains("Hello Nightcord!"))
+        val json = ChatHistoryExporter.export(ExportFormat.JSON, "Nightcord", "general", sampleMsgs, 1_700_000_100_000L)
+        assertTrue(json.contains("\"messageCount\":1"))
+        assertTrue(json.contains("Hello Nightcord!"))
+        assertEquals("twilight_general_history.md", ChatHistoryExporter.buildSuggestedFileName("general", ExportFormat.MARKDOWN))
+
+        // Channel navigation back/forward history
+        val nav = ChannelNavigationHistory()
+        val r1 = ChannelNavEntry(WorkspaceSection.PUBLIC_ROOMS, "r1")
+        val r2 = ChannelNavEntry(WorkspaceSection.PUBLIC_ROOMS, "r2")
+        val r3 = ChannelNavEntry(WorkspaceSection.DIRECT_MESSAGES, "dm1")
+        nav.record(r1)
+        nav.record(r2)
+        assertTrue(nav.canGoBack)
+        assertFalse(nav.canGoForward)
+        assertEquals(r1, nav.back())
+        assertFalse(nav.canGoBack)
+        assertTrue(nav.canGoForward)
+        nav.record(r3)
+        assertFalse(nav.canGoForward)
+        assertEquals(r1, nav.back())
+        assertEquals(r3, nav.forward())
     }
 }

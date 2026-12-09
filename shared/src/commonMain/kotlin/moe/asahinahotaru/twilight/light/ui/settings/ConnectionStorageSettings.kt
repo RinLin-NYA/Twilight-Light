@@ -17,11 +17,15 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -39,6 +43,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.SingletonImageLoader
 import coil3.compose.LocalPlatformContext
+import moe.asahinahotaru.twilight.light.core.export.ExportFormat
+import moe.asahinahotaru.twilight.light.core.network.NetworkProxyConfig
+import moe.asahinahotaru.twilight.light.core.network.NetworkProxyType
 import moe.asahinahotaru.twilight.light.domain.state.TwilightAppStore
 import moe.asahinahotaru.twilight.light.domain.state.TwilightUiState
 import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
@@ -49,6 +56,16 @@ import twilight_light.shared.generated.resources.server_menu_add
 import twilight_light.shared.generated.resources.server_menu_edit
 import twilight_light.shared.generated.resources.settings_cache_limit_title
 import twilight_light.shared.generated.resources.settings_cache_limit_unlimited
+import twilight_light.shared.generated.resources.settings_export_desc
+import twilight_light.shared.generated.resources.settings_export_json
+import twilight_light.shared.generated.resources.settings_export_markdown
+import twilight_light.shared.generated.resources.settings_export_section
+import twilight_light.shared.generated.resources.settings_proxy_apply_reconnect
+import twilight_light.shared.generated.resources.settings_proxy_enable
+import twilight_light.shared.generated.resources.settings_proxy_enable_desc
+import twilight_light.shared.generated.resources.settings_proxy_host
+import twilight_light.shared.generated.resources.settings_proxy_port
+import twilight_light.shared.generated.resources.settings_proxy_section
 import twilight_light.shared.generated.resources.settings_server_active_badge
 import twilight_light.shared.generated.resources.settings_server_switch
 import twilight_light.shared.generated.resources.settings_servers_section
@@ -237,6 +254,106 @@ internal fun ConnectionStorageSettingsContent(
                     shape = CircleShape,
                 ) {
                     Text(stringResource(Res.string.storage_clear_all_cache))
+                }
+            }
+        }
+    }
+
+    // 3. Network Proxy (HTTP / SOCKS5)
+    var proxyEnabled by remember(state.networkProxyConfig) { mutableStateOf(state.networkProxyConfig.enabled) }
+    var proxyType by remember(state.networkProxyConfig) { mutableStateOf(state.networkProxyConfig.type) }
+    var proxyHost by remember(state.networkProxyConfig) { mutableStateOf(state.networkProxyConfig.host) }
+    var proxyPort by remember(state.networkProxyConfig) { mutableStateOf(state.networkProxyConfig.port.toString()) }
+    val parsedPort = proxyPort.trim().toIntOrNull()
+    val candidateProxy = NetworkProxyConfig(
+        enabled = proxyEnabled,
+        type = proxyType,
+        host = proxyHost.trim(),
+        port = parsedPort ?: 7890,
+    )
+    val canApplyProxy = !proxyEnabled || (proxyHost.trim().isNotEmpty() && parsedPort != null && parsedPort in 1..65535)
+
+    ExpressiveSettingsGroup(title = stringResource(Res.string.settings_proxy_section)) {
+        ExpressiveSwitchItem(
+            title = stringResource(Res.string.settings_proxy_enable),
+            description = stringResource(Res.string.settings_proxy_enable_desc),
+            checked = proxyEnabled,
+            onCheckedChange = { enabled ->
+                proxyEnabled = enabled
+                if (!enabled && state.networkProxyConfig.enabled) {
+                    store.saveNetworkProxyConfig(candidateProxy.copy(enabled = false), reconnectNow = true)
+                }
+            },
+            position = if (proxyEnabled) ExpressivePosition.TOP else ExpressivePosition.SINGLE,
+        )
+        if (proxyEnabled) {
+            ExpressiveSettingsItem(position = ExpressivePosition.MIDDLE) {
+                ExpressiveConnectedButtonGroup(
+                    options = listOf(
+                        NetworkProxyType.HTTP to "HTTP",
+                        NetworkProxyType.SOCKS5 to "SOCKS5",
+                    ),
+                    selected = proxyType,
+                    onSelect = { proxyType = it },
+                )
+            }
+            ExpressiveSettingsItem(position = ExpressivePosition.BOTTOM) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedTextField(
+                        value = proxyHost,
+                        onValueChange = { proxyHost = it },
+                        label = { Text(stringResource(Res.string.settings_proxy_host)) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = proxyPort,
+                        onValueChange = { input -> proxyPort = input.filter { it.isDigit() }.take(5) },
+                        label = { Text(stringResource(Res.string.settings_proxy_port)) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.width(104.dp),
+                    )
+                }
+                Button(
+                    enabled = canApplyProxy,
+                    onClick = { store.saveNetworkProxyConfig(candidateProxy, reconnectNow = true) },
+                    shape = CircleShape,
+                ) {
+                    Text(stringResource(Res.string.settings_proxy_apply_reconnect))
+                }
+            }
+        }
+    }
+
+    // 4. Current Channel Chat History Export (Markdown / JSON)
+    ExpressiveSettingsGroup(
+        title = stringResource(Res.string.settings_export_section),
+        subtitle = stringResource(Res.string.settings_export_desc),
+    ) {
+        ExpressiveSettingsItem(position = ExpressivePosition.SINGLE) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilledTonalButton(
+                    enabled = !state.exportBusy,
+                    onClick = { store.exportCurrentChannelHistory(ExportFormat.MARKDOWN) },
+                    shape = CircleShape,
+                ) {
+                    Text(stringResource(Res.string.settings_export_markdown))
+                }
+                OutlinedButton(
+                    enabled = !state.exportBusy,
+                    onClick = { store.exportCurrentChannelHistory(ExportFormat.JSON) },
+                    shape = CircleShape,
+                ) {
+                    Text(stringResource(Res.string.settings_export_json))
                 }
             }
         }

@@ -9,18 +9,43 @@
  */
 package moe.asahinahotaru.twilight.light
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.window.WindowDraggableArea
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.WindowPosition
+import androidx.compose.ui.window.WindowScope
 import androidx.compose.ui.window.WindowState
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
@@ -31,7 +56,18 @@ import moe.asahinahotaru.twilight.light.core.platform.PickedFile
 import moe.asahinahotaru.twilight.light.di.getTwilightAppStore
 import moe.asahinahotaru.twilight.light.di.getTwilightMetaRepository
 import moe.asahinahotaru.twilight.light.di.initTwilightKoin
+import moe.asahinahotaru.twilight.light.domain.state.TwilightAppStore
+import moe.asahinahotaru.twilight.light.domain.state.TwilightUiState
+import moe.asahinahotaru.twilight.light.domain.state.WorkspaceSection
 import moe.asahinahotaru.twilight.light.storage.repository.DesktopWindowBounds
+import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
+import moe.asahinahotaru.twilight.light.ui.kit.handCursor
+import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightColors
+import java.awt.MenuItem
+import java.awt.PopupMenu
+import java.awt.RenderingHints
+import java.awt.SystemTray
+import java.awt.TrayIcon
 import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.Transferable
 import java.awt.dnd.DnDConstants
@@ -40,11 +76,13 @@ import java.awt.dnd.DropTargetDragEvent
 import java.awt.dnd.DropTargetDropEvent
 import java.awt.dnd.DropTargetEvent
 import java.awt.dnd.DropTargetListener
+import java.awt.image.BufferedImage
 import java.io.File
 import java.net.URI
 import java.nio.file.Files
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import javax.swing.SwingUtilities
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -60,6 +98,7 @@ fun main() {
 
     application {
         val store = remember { getTwilightAppStore() }
+        val appState by store.state.collectAsState()
         val initialPlacement = if (savedBounds?.maximized == true) {
             WindowPlacement.Maximized
         } else {
@@ -85,6 +124,69 @@ fun main() {
             size = initialSize,
         )
         var isDragOverFiles by remember { mutableStateOf(false) }
+        var windowVisible by remember { mutableStateOf(true) }
+
+        fun shutdownApp() {
+            try {
+                metaRepository.setDesktopWindowBounds(captureWindowBounds(windowState))
+            } catch (_: Exception) {
+                // Best-effort persistence on exit
+            }
+            store.close()
+            exitApplication()
+        }
+
+        val traySupported = remember { runCatching { SystemTray.isSupported() }.getOrDefault(false) }
+        DisposableEffect(appState.desktopMinimizeToTray, traySupported) {
+            if (!appState.desktopMinimizeToTray || !traySupported) {
+                onDispose {}
+            } else {
+                val tray = runCatching { SystemTray.getSystemTray() }.getOrNull()
+                val icon = if (tray != null) {
+                    val popup = PopupMenu().apply {
+                        add(
+                            MenuItem("Show Twilight Light").apply {
+                                addActionListener {
+                                    SwingUtilities.invokeLater { windowVisible = true }
+                                }
+                            },
+                        )
+                        addSeparator()
+                        add(
+                            MenuItem("Quit").apply {
+                                addActionListener {
+                                    SwingUtilities.invokeLater { shutdownApp() }
+                                }
+                            },
+                        )
+                    }
+                    TrayIcon(createDesktopTrayImage(), "Twilight Light", popup).apply {
+                        isImageAutoSize = true
+                        addActionListener {
+                            SwingUtilities.invokeLater { windowVisible = true }
+                        }
+                    }
+                } else {
+                    null
+                }
+                if (tray != null && icon != null) {
+                    try {
+                        tray.add(icon)
+                    } catch (_: Exception) {
+                        // Best-effort tray icon registration
+                    }
+                }
+                onDispose {
+                    if (tray != null && icon != null) {
+                        try {
+                            tray.remove(icon)
+                        } catch (_: Exception) {
+                            // Best-effort tray icon removal
+                        }
+                    }
+                }
+            }
+        }
 
         // Debounced persistence of window bounds while resizing/moving
         LaunchedEffect(windowState) {
@@ -100,70 +202,227 @@ fun main() {
                 }
         }
 
-        Window(
-            onCloseRequest = {
-                try {
-                    metaRepository.setDesktopWindowBounds(captureWindowBounds(windowState))
-                } catch (_: Exception) {
-                    // Best-effort persistence on exit
-                }
-                store.close()
-                exitApplication()
-            },
-            title = "Twilight Light",
-            state = windowState,
-        ) {
-            DisposableEffect(window) {
-                val listener = object : DropTargetListener {
-                    override fun dragEnter(dtde: DropTargetDragEvent) {
-                        if (hasSupportedFileFlavor(dtde.transferable)) {
-                            dtde.acceptDrag(DnDConstants.ACTION_COPY)
-                            isDragOverFiles = true
-                        } else {
-                            dtde.rejectDrag()
+        val useCustomTitleBar = appState.desktopCustomTitleBar
+        key(useCustomTitleBar) {
+            Window(
+                onCloseRequest = {
+                    if (appState.desktopMinimizeToTray && traySupported) {
+                        windowVisible = false
+                    } else {
+                        shutdownApp()
+                    }
+                },
+                visible = windowVisible,
+                undecorated = useCustomTitleBar,
+                title = "Twilight Light",
+                state = windowState,
+            ) {
+                DisposableEffect(window) {
+                    val listener = object : DropTargetListener {
+                        override fun dragEnter(dtde: DropTargetDragEvent) {
+                            if (hasSupportedFileFlavor(dtde.transferable)) {
+                                dtde.acceptDrag(DnDConstants.ACTION_COPY)
+                                isDragOverFiles = true
+                            } else {
+                                dtde.rejectDrag()
+                            }
+                        }
+
+                        override fun dragOver(dtde: DropTargetDragEvent) {
+                            if (hasSupportedFileFlavor(dtde.transferable)) {
+                                dtde.acceptDrag(DnDConstants.ACTION_COPY)
+                                isDragOverFiles = true
+                            } else {
+                                dtde.rejectDrag()
+                            }
+                        }
+
+                        override fun dropActionChanged(dtde: DropTargetDragEvent) = Unit
+
+                        override fun dragExit(dte: DropTargetEvent) {
+                            isDragOverFiles = false
+                        }
+
+                        override fun drop(dtde: DropTargetDropEvent) {
+                            isDragOverFiles = false
+                            if (!hasSupportedFileFlavor(dtde.transferable)) {
+                                dtde.rejectDrop()
+                                return
+                            }
+                            dtde.acceptDrop(DnDConstants.ACTION_COPY)
+                            val droppedFiles = extractDroppedFiles(dtde.transferable)
+                            dtde.dropComplete(droppedFiles.isNotEmpty())
+                            val firstFile = droppedFiles.firstOrNull { it.isFile && it.canRead() } ?: return
+                            if (firstFile.length() > MAX_DROP_FILE_BYTES) return
+                            val picked = readDroppedFile(firstFile) ?: return
+                            store.uploadExternalFile(picked)
                         }
                     }
-
-                    override fun dragOver(dtde: DropTargetDragEvent) {
-                        if (hasSupportedFileFlavor(dtde.transferable)) {
-                            dtde.acceptDrag(DnDConstants.ACTION_COPY)
-                            isDragOverFiles = true
-                        } else {
-                            dtde.rejectDrag()
-                        }
-                    }
-
-                    override fun dropActionChanged(dtde: DropTargetDragEvent) = Unit
-
-                    override fun dragExit(dte: DropTargetEvent) {
-                        isDragOverFiles = false
-                    }
-
-                    override fun drop(dtde: DropTargetDropEvent) {
-                        isDragOverFiles = false
-                        if (!hasSupportedFileFlavor(dtde.transferable)) {
-                            dtde.rejectDrop()
-                            return
-                        }
-                        dtde.acceptDrop(DnDConstants.ACTION_COPY)
-                        val droppedFiles = extractDroppedFiles(dtde.transferable)
-                        dtde.dropComplete(droppedFiles.isNotEmpty())
-                        val firstFile = droppedFiles.firstOrNull { it.isFile && it.canRead() } ?: return
-                        if (firstFile.length() > MAX_DROP_FILE_BYTES) return
-                        val picked = readDroppedFile(firstFile) ?: return
-                        store.uploadExternalFile(picked)
+                    val previous = window.dropTarget
+                    window.dropTarget = DropTarget(window, DnDConstants.ACTION_COPY, listener, true)
+                    onDispose {
+                        window.dropTarget = previous
                     }
                 }
-                val previous = window.dropTarget
-                window.dropTarget = DropTarget(window, DnDConstants.ACTION_COPY, listener, true)
-                onDispose {
-                    window.dropTarget = previous
+
+                val customBarSlot: (@Composable () -> Unit)? = if (useCustomTitleBar) {
+                    {
+                        DesktopCustomTitleBar(
+                            state = appState,
+                            store = store,
+                            isMaximized = windowState.placement == WindowPlacement.Maximized,
+                            onMinimize = { windowState.isMinimized = true },
+                            onToggleMaximize = {
+                                windowState.placement = if (windowState.placement == WindowPlacement.Maximized) {
+                                    WindowPlacement.Floating
+                                } else {
+                                    WindowPlacement.Maximized
+                                }
+                            },
+                            onClose = {
+                                if (appState.desktopMinimizeToTray && traySupported) {
+                                    windowVisible = false
+                                } else {
+                                    shutdownApp()
+                                }
+                            },
+                        )
+                    }
+                } else {
+                    null
                 }
+
+                App(
+                    isDragOverFiles = isDragOverFiles,
+                    topWindowBar = customBarSlot,
+                )
             }
-
-            App(isDragOverFiles = isDragOverFiles)
         }
     }
+}
+
+@Composable
+private fun WindowScope.DesktopCustomTitleBar(
+    state: TwilightUiState,
+    store: TwilightAppStore,
+    isMaximized: Boolean,
+    onMinimize: () -> Unit,
+    onToggleMaximize: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val colors = LocalTwilightColors.current
+    val channelLabel = when (state.workspaceSection) {
+        WorkspaceSection.PUBLIC_ROOMS -> "# ${state.activeRoom.name}"
+        WorkspaceSection.MANAGED_ROOMS -> state.activeManagedRoom?.let { "# ${it.name}" } ?: "Rooms"
+        WorkspaceSection.DIRECT_MESSAGES -> state.activeDmConversation?.peer?.displayName?.ifBlank { "DM" } ?: "DMs"
+    }
+
+    WindowDraggableArea(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(38.dp)
+                .background(colors.frameBg)
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            // Left: Browser-style Back / Forward channel history pills
+            TitleBarCircleButton(
+                enabled = state.canNavigateBack,
+                onClick = store::navigateChannelBack,
+            ) {
+                Icon(
+                    imageVector = TwilightIcons.ArrowBack,
+                    contentDescription = "Back",
+                    tint = if (state.canNavigateBack) colors.textPrimary else colors.textMuted.copy(alpha = 0.4f),
+                    modifier = Modifier.size(15.dp),
+                )
+            }
+            TitleBarCircleButton(
+                enabled = state.canNavigateForward,
+                onClick = store::navigateChannelForward,
+            ) {
+                Icon(
+                    imageVector = TwilightIcons.ArrowBack,
+                    contentDescription = "Forward",
+                    tint = if (state.canNavigateForward) colors.textPrimary else colors.textMuted.copy(alpha = 0.4f),
+                    modifier = Modifier.size(15.dp).rotate(180f),
+                )
+            }
+
+            // Center: Active server + channel title
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "${state.activeServer.name}  ·  $channelLabel",
+                    color = colors.textSecondary,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            // Right: Window controls
+            TitleBarCircleButton(onClick = onMinimize) {
+                Text("—", color = colors.textSecondary, style = MaterialTheme.typography.labelMedium)
+            }
+            TitleBarCircleButton(onClick = onToggleMaximize) {
+                Text(
+                    text = if (isMaximized) "❐" else "□",
+                    color = colors.textSecondary,
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            }
+            TitleBarCircleButton(
+                containerColor = colors.danger.copy(alpha = 0.14f),
+                onClick = onClose,
+            ) {
+                Icon(
+                    imageVector = TwilightIcons.Close,
+                    contentDescription = "Close",
+                    tint = colors.danger,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TitleBarCircleButton(
+    enabled: Boolean = true,
+    containerColor: Color = Color.Transparent,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val colors = LocalTwilightColors.current
+    Box(
+        modifier = Modifier
+            .size(28.dp)
+            .clip(CircleShape)
+            .background(if (containerColor == Color.Transparent) colors.elevatedBg.copy(alpha = 0.5f) else containerColor)
+            .then(if (enabled) Modifier.handCursor().clickable(onClick = onClick) else Modifier),
+        contentAlignment = Alignment.Center,
+    ) {
+        content()
+    }
+}
+
+private fun createDesktopTrayImage(): BufferedImage {
+    val size = 24
+    val image = BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB)
+    val g = image.createGraphics()
+    g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+    g.color = java.awt.Color(0x7B, 0x6C, 0xE6)
+    g.fillOval(2, 2, size - 4, size - 4)
+    g.color = java.awt.Color.WHITE
+    g.fillOval(8, 8, size - 16, size - 16)
+    g.dispose()
+    return image
 }
 
 private fun captureWindowBounds(windowState: WindowState): DesktopWindowBounds {

@@ -18,9 +18,26 @@ import io.ktor.client.request.header
 import io.ktor.http.HttpHeaders
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import moe.asahinahotaru.twilight.light.config.ServerProfile
 import moe.asahinahotaru.twilight.light.core.platform.PlatformInfo
+
+@Serializable
+enum class NetworkProxyType {
+    HTTP,
+    SOCKS5,
+}
+
+@Serializable
+data class NetworkProxyConfig(
+    val enabled: Boolean = false,
+    val type: NetworkProxyType = NetworkProxyType.HTTP,
+    val host: String = "",
+    val port: Int = 7890,
+) {
+    fun isValid(): Boolean = host.trim().isNotEmpty() && port in 1..65535
+}
 
 @OptIn(ExperimentalSerializationApi::class)
 val TwilightJson: Json = Json {
@@ -31,17 +48,20 @@ val TwilightJson: Json = Json {
 }
 
 /**
- * Creates a platform-configured Ktor [HttpClient] wired with pluggable [ServerProfile.origin]
- * and consistent mobile/desktop User-Agent headers.
+ * Creates a platform-configured Ktor [HttpClient] wired with pluggable [ServerProfile.origin],
+ * optional HTTP/SOCKS5 [NetworkProxyConfig], and consistent mobile/desktop User-Agent headers.
  */
-expect fun createPlatformHttpEngine(): HttpClientEngine
+expect fun createPlatformHttpEngine(
+    proxyConfig: NetworkProxyConfig = NetworkProxyConfig(),
+): HttpClientEngine
 
 object HttpClientFactory {
     fun create(
         serverProfile: ServerProfile,
         platformInfo: PlatformInfo,
-        engine: HttpClientEngine = createPlatformHttpEngine(),
-    ): HttpClient = HttpClient(engine) {
+        engine: HttpClientEngine? = null,
+        proxyConfig: NetworkProxyConfig = NetworkProxyConfig(),
+    ): HttpClient = HttpClient(engine ?: createPlatformHttpEngine(proxyConfig)) {
         install(ContentNegotiation) {
             json(TwilightJson)
         }

@@ -35,9 +35,14 @@ import moe.asahinahotaru.twilight.light.auth.oauth.OAuthException
 import moe.asahinahotaru.twilight.light.auth.oauth.SekaiPassOAuthService
 import moe.asahinahotaru.twilight.light.config.OfficialServerPresets
 import moe.asahinahotaru.twilight.light.config.ServerProfile
+import moe.asahinahotaru.twilight.light.core.export.ChatHistoryExporter
+import moe.asahinahotaru.twilight.light.core.export.ExportFormat
+import moe.asahinahotaru.twilight.light.core.export.saveExportedTextFile
+import moe.asahinahotaru.twilight.light.core.logging.TwilightLogBuffer
 import moe.asahinahotaru.twilight.light.core.media.PlatformSoundEffects
 import moe.asahinahotaru.twilight.light.core.media.SoundCue
 import moe.asahinahotaru.twilight.light.core.network.HttpClientFactory
+import moe.asahinahotaru.twilight.light.core.network.NetworkProxyConfig
 import moe.asahinahotaru.twilight.light.core.platform.PickedFile
 import moe.asahinahotaru.twilight.light.core.platform.PlatformClipboardMedia
 import moe.asahinahotaru.twilight.light.core.platform.PlatformFilePicker
@@ -128,6 +133,50 @@ enum class SettingsTab {
     ADVANCED_ABOUT,
 }
 
+data class ChannelNavEntry(
+    val section: WorkspaceSection,
+    val channelId: String,
+)
+
+class ChannelNavigationHistory(
+    private val maxSize: Int = 50,
+) {
+    private val entries = mutableListOf<ChannelNavEntry>()
+    private var cursor: Int = -1
+
+    val canGoBack: Boolean get() = cursor > 0
+    val canGoForward: Boolean get() = cursor in 0 until entries.lastIndex
+
+    fun record(entry: ChannelNavEntry) {
+        if (cursor in entries.indices && entries[cursor] == entry) return
+        while (entries.size - 1 > cursor) {
+            entries.removeAt(entries.lastIndex)
+        }
+        entries += entry
+        if (entries.size > maxSize) {
+            entries.removeAt(0)
+        }
+        cursor = entries.lastIndex
+    }
+
+    fun back(): ChannelNavEntry? {
+        if (!canGoBack) return null
+        cursor -= 1
+        return entries[cursor]
+    }
+
+    fun forward(): ChannelNavEntry? {
+        if (!canGoForward) return null
+        cursor += 1
+        return entries[cursor]
+    }
+
+    fun clear() {
+        entries.clear()
+        cursor = -1
+    }
+}
+
 data class NakoStreamingState(
     val persona: NakoPersona,
     val targetChannelKind: String,
@@ -204,6 +253,13 @@ data class TwilightUiState(
     val chatDisplayPreferences: ChatDisplayPreferences = ChatDisplayPreferences(),
     val voiceAudioPreferences: VoiceAudioPreferences = VoiceAudioPreferences(),
     val channelCacheLimit: Int = 2000,
+    val networkProxyConfig: NetworkProxyConfig = NetworkProxyConfig(),
+    val developerMode: Boolean = false,
+    val desktopCustomTitleBar: Boolean = false,
+    val desktopMinimizeToTray: Boolean = false,
+    val canNavigateBack: Boolean = false,
+    val canNavigateForward: Boolean = false,
+    val exportBusy: Boolean = false,
     val inboxAlerts: List<InboxAlertItem> = emptyList(),
     val activeAlertToast: InboxAlertItem? = null,
     val showInboxDialog: Boolean = false,
@@ -340,6 +396,8 @@ class TwilightAppStore(
     private var managedOldestSeq: Long = Long.MAX_VALUE
     private var dmOldestSeq: Long = Long.MAX_VALUE
     private var dmLatestSeq: Long = 0L
+    private val channelNavHistory = ChannelNavigationHistory()
+    private var navigatingHistory = false
     private var started = false
 
     fun start() {
@@ -365,7 +423,12 @@ class TwilightAppStore(
         val chatDisplayPrefs = metaRepository.getChatDisplayPreferences()
         val voiceAudioPrefs = metaRepository.getVoiceAudioPreferences()
         val channelCacheLimit = metaRepository.getChannelCacheLimit()
+        val proxyConfig = metaRepository.getNetworkProxyConfig()
+        val developerMode = metaRepository.getDeveloperMode()
+        val desktopCustomTitleBar = metaRepository.getDesktopCustomTitleBar()
+        val desktopMinimizeToTray = metaRepository.getDesktopMinimizeToTray()
 
+        TwilightLogBuffer.info("App", "Starting Twilight Light on ${platformInfo.displayName}")
         voiceController.setOutputVolume(voiceAudioPrefs.defaultOutputVolume)
         voiceController.selectInputDevice(voiceAudioPrefs.preferredInputDeviceId)
         voiceController.selectOutputDevice(voiceAudioPrefs.preferredOutputDeviceId)
@@ -389,6 +452,10 @@ class TwilightAppStore(
                 chatDisplayPreferences = chatDisplayPrefs,
                 voiceAudioPreferences = voiceAudioPrefs,
                 channelCacheLimit = channelCacheLimit,
+                networkProxyConfig = proxyConfig,
+                developerMode = developerMode,
+                desktopCustomTitleBar = desktopCustomTitleBar,
+                desktopMinimizeToTray = desktopMinimizeToTray,
             )
         }
         val savedAccountKey = metaRepository.getActiveAccountKey(activeServer.id)
@@ -626,6 +693,133 @@ class TwilightAppStore(
     fun setChannelCacheLimit(limit: Int) {
         metaRepository.setChannelCacheLimit(limit)
         _state.update { it.copy(channelCacheLimit = metaRepository.getChannelCacheLimit()) }
+    }
+
+    fun saveNetworkProxyConfig(config: NetworkProxyConfig, reconnectNow: Boolean = true) {
+        val sanitized = config.copy(
+            host = config.host.trim(),
+            port = config.port.coerceIn(1, 65535),
+        )
+        metaRepository.setNetworkProxyConfig(sanitized)
+        _state.update { it.copy(networkProxyConfig = sanitized) }
+        TwilightLogBuffer.info(
+            "Network",
+            if (sanitized.enabled && sanitized.isValid()) {
+                "Updated proxy to ${sanitized.type.name}://${sanitized.host}:${sanitized.port}"
+            } else {
+                "Disabled custom network proxy"
+            },
+        )
+        if (reconnectNow) {
+            val current = _state.value
+            activateAccountSession(current.activeServer, current.activeSlot)
+        }
+    }
+
+    fun setDeveloperMode(enabled: Boolean) {
+        metaRepository.setDeveloperMode(enabled)
+        _state.update { it.copy(developerMode = enabled) }
+    }
+
+    fun setDesktopCustomTitleBar(enabled: Boolean) {
+        metaRepository.setDesktopCustomTitleBar(enabled)
+        _state.update { it.copy(desktopCustomTitleBar = enabled) }
+    }
+
+    fun setDesktopMinimizeToTray(enabled: Boolean) {
+        metaRepository.setDesktopMinimizeToTray(enabled)
+        _state.update { it.copy(desktopMinimizeToTray = enabled) }
+    }
+
+    fun exportCurrentChannelHistory(format: ExportFormat) {
+        val current = _state.value
+        if (current.exportBusy) return
+        val tuple = activeChannelTuple(current) ?: return
+        val channelTitle = when (current.workspaceSection) {
+            WorkspaceSection.PUBLIC_ROOMS -> current.activeRoom.name
+            WorkspaceSection.MANAGED_ROOMS -> current.activeManagedRoom?.name ?: tuple.second
+            WorkspaceSection.DIRECT_MESSAGES -> current.activeDmConversation?.peer?.displayName?.ifBlank { tuple.second }
+                ?: tuple.second
+        }
+        _state.update { it.copy(exportBusy = true) }
+        rootScope.launch {
+            try {
+                val allMessages = cacheRepository.getAllMessagesByChannelAsc(
+                    slotId = current.activeSlot,
+                    channelKind = tuple.first,
+                    channelId = tuple.second,
+                )
+                val now = Clock.System.now().toEpochMilliseconds()
+                val content = ChatHistoryExporter.export(
+                    format = format,
+                    serverName = current.activeServer.name,
+                    channelTitle = channelTitle,
+                    messages = allMessages,
+                    exportedAtMs = now,
+                )
+                val fileName = ChatHistoryExporter.buildSuggestedFileName(channelTitle, format)
+                val savedPath = saveExportedTextFile(fileName, format.mimeType, content)
+                if (savedPath != null) {
+                    TwilightLogBuffer.info("Export", "Exported ${allMessages.size} messages to $savedPath")
+                    _state.update {
+                        it.copy(
+                            exportBusy = false,
+                            statusBanner = "Exported ${allMessages.size} messages to $savedPath",
+                        )
+                    }
+                } else {
+                    _state.update { it.copy(exportBusy = false) }
+                }
+            } catch (e: Exception) {
+                TwilightLogBuffer.error("Export", "Failed to export history: ${e.message}")
+                _state.update {
+                    it.copy(
+                        exportBusy = false,
+                        statusBanner = e.message ?: "Failed to export chat history",
+                    )
+                }
+            }
+        }
+    }
+
+    private fun recordChannelNavigation(section: WorkspaceSection, channelId: String) {
+        if (navigatingHistory || channelId.isBlank()) return
+        channelNavHistory.record(ChannelNavEntry(section, channelId))
+        _state.update {
+            it.copy(
+                canNavigateBack = channelNavHistory.canGoBack,
+                canNavigateForward = channelNavHistory.canGoForward,
+            )
+        }
+    }
+
+    fun navigateChannelBack() {
+        val target = channelNavHistory.back() ?: return
+        navigateToChannelEntry(target)
+    }
+
+    fun navigateChannelForward() {
+        val target = channelNavHistory.forward() ?: return
+        navigateToChannelEntry(target)
+    }
+
+    private fun navigateToChannelEntry(target: ChannelNavEntry) {
+        navigatingHistory = true
+        try {
+            when (target.section) {
+                WorkspaceSection.PUBLIC_ROOMS -> selectRoom(target.channelId)
+                WorkspaceSection.MANAGED_ROOMS -> selectManagedRoom(target.channelId)
+                WorkspaceSection.DIRECT_MESSAGES -> selectDmConversation(target.channelId)
+            }
+        } finally {
+            navigatingHistory = false
+            _state.update {
+                it.copy(
+                    canNavigateBack = channelNavHistory.canGoBack,
+                    canNavigateForward = channelNavHistory.canGoForward,
+                )
+            }
+        }
     }
 
     fun resetDefaultPreferences() {
@@ -958,6 +1152,7 @@ class TwilightAppStore(
             AccountCacheRepository.CHANNEL_ROOM,
             normalized,
         )
+        recordChannelNavigation(WorkspaceSection.PUBLIC_ROOMS, normalized)
         _state.update {
             it.copy(
                 workspaceSection = WorkspaceSection.PUBLIC_ROOMS,
@@ -1216,6 +1411,7 @@ class TwilightAppStore(
             AccountCacheRepository.CHANNEL_MANAGED_ROOM,
             roomId,
         )
+        recordChannelNavigation(WorkspaceSection.MANAGED_ROOMS, roomId)
         _state.update {
             it.copy(
                 workspaceSection = WorkspaceSection.MANAGED_ROOMS,
@@ -1957,6 +2153,7 @@ class TwilightAppStore(
             AccountCacheRepository.CHANNEL_DM,
             conversationId,
         )
+        recordChannelNavigation(WorkspaceSection.DIRECT_MESSAGES, conversationId)
         _state.update {
             it.copy(
                 workspaceSection = WorkspaceSection.DIRECT_MESSAGES,
@@ -3266,7 +3463,14 @@ class TwilightAppStore(
         }
 
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val client = HttpClientFactory.create(server, platformInfo)
+        val client = HttpClientFactory.create(
+            serverProfile = server,
+            platformInfo = platformInfo,
+            proxyConfig = _state.value.networkProxyConfig,
+        )
+        TwilightLogBuffer.info("Session", "Activating session on ${server.name} (${resolvedSlot.accountKey})")
+        channelNavHistory.clear()
+        recordChannelNavigation(WorkspaceSection.PUBLIC_ROOMS, initialRoomId)
         val pubWs = ChatRoomSocketClient(scope, platformInfo)
         val mgdWs = ManagedRoomSocketClient(scope)
         val inbWs = UserInboxSocketClient(scope)

@@ -132,6 +132,7 @@ import twilight_light.shared.generated.resources.Res
 import twilight_light.shared.generated.resources.action_close
 import twilight_light.shared.generated.resources.action_copy_text
 import twilight_light.shared.generated.resources.action_mention
+import twilight_light.shared.generated.resources.chat_action_copy_message_id
 import twilight_light.shared.generated.resources.chat_action_view_profile
 import twilight_light.shared.generated.resources.chat_empty_timeline
 import twilight_light.shared.generated.resources.chat_load_older
@@ -457,6 +458,7 @@ fun MessageTimeline(
                     currentUserId = currentUserId,
                     currentDisplayName = currentDisplayName,
                     isTouchPlatform = isTouchPlatform,
+                    developerMode = state.developerMode,
                     lookupReply = { ts -> messagesByTs[ts] },
                     lookupReplyBySeq = { seq -> messagesBySeq[seq] },
                     isHighlighted = message.messageId == highlightedMessageId,
@@ -596,6 +598,7 @@ private fun DiscordMessageRow(
     currentUserId: String?,
     currentDisplayName: String,
     isTouchPlatform: Boolean,
+    developerMode: Boolean,
     lookupReply: (Long) -> CachedMessageModel?,
     lookupReplyBySeq: (Long) -> CachedMessageModel?,
     isHighlighted: Boolean,
@@ -1014,6 +1017,18 @@ private fun DiscordMessageRow(
                             onMentionUser(message.senderId.orEmpty(), message.senderName)
                         },
                     )
+                    if (developerMode) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(Res.string.chat_action_copy_message_id), color = colors.accent) },
+                            leadingIcon = {
+                                Icon(TwilightIcons.ContentCopy, null, tint = colors.accent, modifier = Modifier.size(18.dp))
+                            },
+                            onClick = {
+                                showContextMenu = false
+                                copyTextToPlatformClipboard(message.messageId)
+                            },
+                        )
+                    }
                 }
             }
         } else if (showContextMenu) {
@@ -1102,12 +1117,27 @@ private fun DiscordMessageRow(
                         MessageSheetActionCard(
                             icon = TwilightIcons.People,
                             label = stringResource(Res.string.chat_action_view_profile),
-                            shape = RoundedCornerShape(topStart = 5.dp, topEnd = 5.dp, bottomStart = 20.dp, bottomEnd = 20.dp),
+                            shape = if (developerMode) {
+                                RoundedCornerShape(5.dp)
+                            } else {
+                                RoundedCornerShape(topStart = 5.dp, topEnd = 5.dp, bottomStart = 20.dp, bottomEnd = 20.dp)
+                            },
                             onClick = {
                                 showContextMenu = false
                                 onOpenProfile(message)
                             },
                         )
+                        if (developerMode) {
+                            MessageSheetActionCard(
+                                icon = TwilightIcons.ContentCopy,
+                                label = stringResource(Res.string.chat_action_copy_message_id),
+                                shape = RoundedCornerShape(topStart = 5.dp, topEnd = 5.dp, bottomStart = 20.dp, bottomEnd = 20.dp),
+                                onClick = {
+                                    showContextMenu = false
+                                    copyTextToPlatformClipboard(message.messageId)
+                                },
+                            )
+                        }
                     }
                 }
             }
