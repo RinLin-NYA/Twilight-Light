@@ -10,10 +10,15 @@
 package moe.asahinahotaru.twilight.light.ui.sidebar
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -59,6 +64,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -74,6 +80,7 @@ import moe.asahinahotaru.twilight.light.protocol.voice.VoiceMemberSnapshot
 import moe.asahinahotaru.twilight.light.ui.components.UserAvatar
 import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
 import moe.asahinahotaru.twilight.light.ui.kit.handCursor
+import moe.asahinahotaru.twilight.light.ui.theme.LocalReduceMotion
 import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightColors
 import org.jetbrains.compose.resources.stringResource
 import twilight_light.shared.generated.resources.Res
@@ -126,9 +133,10 @@ fun ChannelSidebar(
 
     Surface(
         modifier = modifier.fillMaxHeight(),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(20.dp),
         color = colors.sidebarBg,
         tonalElevation = 0.dp,
+        border = if (colors.isAmoled) BorderStroke(1.dp, colors.divider.copy(alpha = 0.45f)) else null,
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             // Top 48dp header (clickable server dropdown menu when in Server mode)
@@ -258,12 +266,12 @@ fun ChannelSidebar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 10.dp)
-                    .padding(bottom = 8.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(colors.frameBg.copy(alpha = 0.7f))
+                    .padding(bottom = 10.dp)
+                    .clip(CircleShape)
+                    .background(colors.elevatedBg.copy(alpha = 0.85f))
                     .handCursor()
                     .clickable { store.setShowQuickSwitcher(true) }
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -599,9 +607,9 @@ private fun DirectMessagesSidebarContent(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 2.dp, vertical = 4.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(colors.frameBg.copy(alpha = 0.7f))
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                    .clip(CircleShape)
+                    .background(colors.elevatedBg.copy(alpha = 0.85f))
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -765,15 +773,15 @@ private fun DirectMessagesSidebarContent(
                     val active = dmFilter == key
                     Text(
                         text = if (count > 0) "$label ($count)" else label,
-                        color = if (active) colors.textPrimary else colors.textMuted,
+                        color = if (active) colors.onSelected else colors.textMuted,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
+                            .clip(CircleShape)
                             .background(if (active) colors.selectedBg else Color.Transparent)
                             .handCursor()
                             .clickable { dmFilter = key }
-                            .padding(horizontal = 7.dp, vertical = 4.dp),
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
                     )
                 }
             }
@@ -791,26 +799,29 @@ private fun DirectMessagesSidebarContent(
         if (dmsExpanded) {
             items(displayedDms, key = { "dm:${it.id}" }) { conv ->
                 val selected = conv.id == state.activeDmId
+                val reduceMotion = LocalReduceMotion.current
                 val interactionSource = remember { MutableInteractionSource() }
                 val isHovered by interactionSource.collectIsHoveredAsState()
+                val rowBg by animateColorAsState(
+                    targetValue = when {
+                        selected -> colors.selectedBg
+                        isHovered -> colors.hoverBg
+                        else -> Color.Transparent
+                    },
+                    animationSpec = if (reduceMotion) snap() else tween(140),
+                )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(
-                            when {
-                                selected -> colors.selectedBg
-                                isHovered -> colors.hoverBg
-                                else -> Color.Transparent
-                            },
-                        )
+                        .clip(CircleShape)
+                        .background(rowBg)
                         .hoverable(interactionSource)
                         .handCursor()
                         .clickable {
                             store.selectDmConversation(conv.id)
                             onCloseMobileDrawer?.invoke()
                         }
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
@@ -824,7 +835,7 @@ private fun DirectMessagesSidebarContent(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = conv.peer.displayName.ifBlank { conv.peer.id },
-                            color = if (selected) colors.textPrimary else colors.textSecondary,
+                            color = if (selected) colors.onSelected else colors.textSecondary,
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                             maxLines = 1,
@@ -982,31 +993,38 @@ private fun CategoryHeaderRow(
     onAction: (() -> Unit)? = null,
 ) {
     val colors = LocalTwilightColors.current
+    val reduceMotion = LocalReduceMotion.current
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 90f else 0f,
+        animationSpec = if (reduceMotion) snap() else tween(180),
+    )
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(6.dp))
+            .clip(CircleShape)
             .handCursor()
             .clickable(onClick = onToggle)
-            .padding(horizontal = 6.dp, vertical = 5.dp),
+            .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
             modifier = Modifier.weight(1f),
         ) {
             Icon(
-                imageVector = if (expanded) TwilightIcons.ExpandMore else TwilightIcons.ChevronRight,
+                imageVector = TwilightIcons.ChevronRight,
                 contentDescription = null,
                 tint = colors.textMuted,
-                modifier = Modifier.size(14.dp),
+                modifier = Modifier
+                    .size(14.dp)
+                    .rotate(chevronRotation),
             )
             Text(
-                text = title.uppercase(),
+                text = title,
                 color = colors.textMuted,
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1033,36 +1051,56 @@ private fun ChannelEntryRow(
     onClick: () -> Unit,
 ) {
     val colors = LocalTwilightColors.current
+    val reduceMotion = LocalReduceMotion.current
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
+
+    val bgColor by animateColorAsState(
+        targetValue = when {
+            selected -> colors.selectedBg
+            isHovered -> colors.hoverBg
+            else -> Color.Transparent
+        },
+        animationSpec = if (reduceMotion) snap() else tween(140),
+    )
+    val contentTint by animateColorAsState(
+        targetValue = when {
+            selected -> colors.onSelected
+            isHovered -> colors.textPrimary
+            else -> colors.textSecondary
+        },
+        animationSpec = if (reduceMotion) snap() else tween(140),
+    )
+    val iconTint by animateColorAsState(
+        targetValue = when {
+            selected -> colors.onSelected
+            isHovered -> colors.textPrimary
+            else -> colors.textMuted
+        },
+        animationSpec = if (reduceMotion) snap() else tween(140),
+    )
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .background(
-                when {
-                    selected -> colors.selectedBg
-                    isHovered -> colors.hoverBg
-                    else -> Color.Transparent
-                },
-            )
+            .clip(CircleShape)
+            .background(bgColor)
             .hoverable(interactionSource)
             .handCursor()
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 7.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(9.dp),
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = if (selected || isHovered) colors.textPrimary else colors.textMuted,
+            tint = iconTint,
             modifier = Modifier.size(17.dp),
         )
         Text(
             text = label,
-            color = if (selected) colors.textPrimary else if (isHovered) colors.textPrimary else colors.textSecondary,
+            color = contentTint,
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             maxLines = 1,

@@ -10,7 +10,9 @@
 package moe.asahinahotaru.twilight.light.ui.baseplate
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -47,6 +49,7 @@ import moe.asahinahotaru.twilight.light.ui.members.MemberSidebar
 import moe.asahinahotaru.twilight.light.ui.sidebar.AccountAndVoiceDock
 import moe.asahinahotaru.twilight.light.ui.sidebar.ChannelSidebar
 import moe.asahinahotaru.twilight.light.ui.sidebar.ServerRail
+import moe.asahinahotaru.twilight.light.ui.theme.LocalReduceMotion
 import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightColors
 import moe.asahinahotaru.twilight.light.ui.theme.PlatformBackHandler
 import kotlin.math.abs
@@ -66,6 +69,7 @@ fun MobileBaseplate(
     isTouchPlatform: Boolean,
 ) {
     val colors = LocalTwilightColors.current
+    val reduceMotion = LocalReduceMotion.current
     val density = LocalDensity.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -85,7 +89,11 @@ fun MobileBaseplate(
 
         // 0f = center chat, +leftWidthPx = left nav open, -rightWidthPx = right members open
         val offsetX = remember { Animatable(0f) }
-        val springSpec = spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
+        val springSpec: AnimationSpec<Float> = if (reduceMotion) {
+            snap()
+        } else {
+            spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
+        }
 
         fun openLeft() {
             focusManager.clearFocus(force = true)
@@ -191,6 +199,7 @@ fun MobileBaseplate(
                 MemberSidebar(
                     onlineMembers = state.onlineMembers,
                     offlineMembers = state.offlineMembers,
+                    memberListStyle = state.memberListStyle,
                     onMentionMember = { member ->
                         store.openProfileCard(member)
                         closeToCenter()

@@ -100,8 +100,11 @@ import moe.asahinahotaru.twilight.light.storage.repository.CachedDmConversationM
 import moe.asahinahotaru.twilight.light.storage.repository.CachedMessageModel
 import moe.asahinahotaru.twilight.light.storage.repository.CachedRoomModel
 import moe.asahinahotaru.twilight.light.storage.repository.DeliveryState
+import moe.asahinahotaru.twilight.light.ui.theme.DEFAULT_CUSTOM_SEED_ARGB
+import moe.asahinahotaru.twilight.light.ui.theme.MemberListStyle
 import moe.asahinahotaru.twilight.light.ui.theme.MessageDensity
 import moe.asahinahotaru.twilight.light.ui.theme.ThemeMode
+import moe.asahinahotaru.twilight.light.ui.theme.ThemePaletteStyle
 import moe.asahinahotaru.twilight.light.ui.theme.ThemePreset
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -145,6 +148,12 @@ data class TwilightUiState(
     val workspaceSection: WorkspaceSection = WorkspaceSection.PUBLIC_ROOMS,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val themePreset: ThemePreset = ThemePreset.TWILIGHT_DARK,
+    val themePaletteStyle: ThemePaletteStyle = ThemePaletteStyle.TONAL_SPOT,
+    val customSeedColorArgb: Long = DEFAULT_CUSTOM_SEED_ARGB,
+    val amoledPureBlack: Boolean = false,
+    val fontScale: Float = 1.0f,
+    val reduceMotion: Boolean = false,
+    val memberListStyle: MemberListStyle = MemberListStyle.EXPRESSIVE_CARDS,
     val messageDensity: MessageDensity = MessageDensity.COZY,
     val appLanguage: AppLanguage = AppLanguage.SYSTEM,
     val uiScaleOverride: Float? = null,
@@ -336,6 +345,12 @@ class TwilightAppStore(
         val activeServer = servers.firstOrNull { it.id == savedServerId } ?: servers.first()
         val themeMode = metaRepository.getThemeMode()
         val theme = metaRepository.getThemePreset()
+        val paletteStyle = metaRepository.getThemePaletteStyle()
+        val customSeedArgb = metaRepository.getCustomSeedColorArgb()
+        val amoledPureBlack = metaRepository.getAmoledPureBlack()
+        val fontScale = metaRepository.getFontScale()
+        val reduceMotion = metaRepository.getReduceMotion()
+        val memberListStyle = metaRepository.getMemberListStyle()
         val messageDensity = metaRepository.getMessageDensity()
         val appLanguage = metaRepository.getAppLanguage()
         val uiScale = metaRepository.getUiScaleOverride()
@@ -348,6 +363,12 @@ class TwilightAppStore(
                 activeServer = activeServer,
                 themeMode = themeMode,
                 themePreset = theme,
+                themePaletteStyle = paletteStyle,
+                customSeedColorArgb = customSeedArgb,
+                amoledPureBlack = amoledPureBlack,
+                fontScale = fontScale,
+                reduceMotion = reduceMotion,
+                memberListStyle = memberListStyle,
                 messageDensity = messageDensity,
                 appLanguage = appLanguage,
                 uiScaleOverride = uiScale,
@@ -503,9 +524,43 @@ class TwilightAppStore(
     }
 
     fun setThemePreset(preset: ThemePreset) {
-        val normalized = if (preset == ThemePreset.LIGHT) ThemePreset.TWILIGHT_DARK else preset
+        val normalized = when (preset) {
+            ThemePreset.LIGHT, ThemePreset.PURE_BLACK -> ThemePreset.TWILIGHT_DARK
+            else -> preset
+        }
         metaRepository.setThemePreset(normalized)
         _state.update { it.copy(themePreset = normalized) }
+    }
+
+    fun setThemePaletteStyle(style: ThemePaletteStyle) {
+        metaRepository.setThemePaletteStyle(style)
+        _state.update { it.copy(themePaletteStyle = style) }
+    }
+
+    fun setCustomSeedColorArgb(argb: Long) {
+        metaRepository.setCustomSeedColorArgb(argb)
+        _state.update { it.copy(customSeedColorArgb = argb) }
+    }
+
+    fun setAmoledPureBlack(enabled: Boolean) {
+        metaRepository.setAmoledPureBlack(enabled)
+        _state.update { it.copy(amoledPureBlack = enabled) }
+    }
+
+    fun setFontScale(scale: Float) {
+        val clamped = scale.coerceIn(0.85f, 1.40f)
+        metaRepository.setFontScale(clamped)
+        _state.update { it.copy(fontScale = clamped) }
+    }
+
+    fun setReduceMotion(enabled: Boolean) {
+        metaRepository.setReduceMotion(enabled)
+        _state.update { it.copy(reduceMotion = enabled) }
+    }
+
+    fun setMemberListStyle(style: MemberListStyle) {
+        metaRepository.setMemberListStyle(style)
+        _state.update { it.copy(memberListStyle = style) }
     }
 
     fun setMessageDensity(density: MessageDensity) {

@@ -9,6 +9,9 @@
  */
 package moe.asahinahotaru.twilight.light.ui.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -31,7 +34,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -52,13 +54,15 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
 import moe.asahinahotaru.twilight.light.ui.kit.handCursor
+import moe.asahinahotaru.twilight.light.ui.theme.LocalReduceMotion
 import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightColors
 import org.jetbrains.compose.resources.stringResource
 import twilight_light.shared.generated.resources.Res
 import twilight_light.shared.generated.resources.action_close
 
 /**
- * Unified Discord-style surface-ladder modal shell shared by all form and action dialogs.
+ * Unified Material 3 Expressive modal dialog shell (28dp rounded tonal surface,
+ * clean divider-free header/body separation, and pill footer controls).
  */
 @Composable
 fun TwilightModalDialog(
@@ -70,7 +74,7 @@ fun TwilightModalDialog(
     dismissOnClickOutside: Boolean = true,
     minWidth: Dp = 340.dp,
     maxWidth: Dp = 520.dp,
-    maxBodyHeight: Dp = 480.dp,
+    maxBodyHeight: Dp = 500.dp,
     footer: (@Composable RowScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -89,44 +93,48 @@ fun TwilightModalDialog(
                 .padding(horizontal = 20.dp, vertical = 24.dp)
                 .widthIn(min = minWidth, max = maxWidth)
                 .fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(28.dp),
             color = colors.elevatedBg,
-            border = BorderStroke(1.dp, colors.divider),
-            shadowElevation = 14.dp,
+            border = if (colors.isAmoled) {
+                BorderStroke(1.dp, colors.divider.copy(alpha = 0.65f))
+            } else {
+                BorderStroke(1.dp, colors.divider.copy(alpha = 0.35f))
+            },
+            shadowElevation = 12.dp,
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                // Header
+                // Expressive Header
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 20.dp, end = 14.dp, top = 16.dp, bottom = 14.dp),
+                        .padding(start = 24.dp, end = 18.dp, top = 22.dp, bottom = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     if (headerIcon != null) {
                         Box(
                             modifier = Modifier
-                                .size(36.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(colors.accentMuted),
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(colors.primaryContainer),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
                                 imageVector = headerIcon,
                                 contentDescription = null,
-                                tint = colors.accent,
+                                tint = colors.onPrimaryContainer,
                                 modifier = Modifier.size(20.dp),
                             )
                         }
                     }
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
                         Text(
                             text = title,
                             color = colors.textPrimary,
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -134,7 +142,7 @@ fun TwilightModalDialog(
                         if (!subtitle.isNullOrBlank()) {
                             Text(
                                 text = subtitle,
-                                color = colors.textMuted,
+                                color = colors.textSecondary,
                                 style = MaterialTheme.typography.bodySmall,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
@@ -142,21 +150,24 @@ fun TwilightModalDialog(
                         }
                     }
                     if (dismissOnClickOutside || dismissOnBackPress) {
-                        Icon(
-                            imageVector = TwilightIcons.Close,
-                            contentDescription = stringResource(Res.string.action_close),
-                            tint = colors.textSecondary,
+                        Box(
                             modifier = Modifier
-                                .size(30.dp)
-                                .clip(RoundedCornerShape(8.dp))
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(colors.highestBg.copy(alpha = 0.8f))
                                 .handCursor()
-                                .clickable(onClick = onDismiss)
-                                .padding(5.dp),
-                        )
+                                .clickable(onClick = onDismiss),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = TwilightIcons.Close,
+                                contentDescription = stringResource(Res.string.action_close),
+                                tint = colors.textSecondary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                     }
                 }
-
-                HorizontalDivider(color = colors.divider)
 
                 // Scrollable Body
                 Column(
@@ -164,19 +175,17 @@ fun TwilightModalDialog(
                         .fillMaxWidth()
                         .heightIn(max = maxBodyHeight)
                         .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 20.dp, vertical = 16.dp),
+                        .padding(horizontal = 24.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     content = content,
                 )
 
-                // Footer
+                // Soft Tonal Footer
                 if (footer != null) {
-                    HorizontalDivider(color = colors.divider)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(colors.sidebarBg.copy(alpha = 0.55f))
-                            .padding(horizontal = 18.dp, vertical = 12.dp),
+                            .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 18.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         content = footer,
@@ -188,7 +197,8 @@ fun TwilightModalDialog(
 }
 
 /**
- * Clean single-choice descriptive option card used in room creation, visibility consent, and settings.
+ * Material 3 Expressive single-choice descriptive option card used in room creation,
+ * visibility consent, and forms.
  */
 @Composable
 fun ModalOptionCard(
@@ -202,51 +212,74 @@ fun ModalOptionCard(
     badge: String? = null,
 ) {
     val colors = LocalTwilightColors.current
+    val reduceMotion = LocalReduceMotion.current
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
 
-    val bg = when {
+    val targetBg = when {
         selected -> colors.selectedBg
-        isHovered && enabled -> colors.hoverBg
+        isHovered && enabled -> colors.highestBg
         else -> colors.sidebarBg
     }
-    val border = if (selected) colors.accent else colors.divider
+    val bg by animateColorAsState(
+        targetValue = targetBg,
+        animationSpec = if (reduceMotion) snap() else tween(140),
+    )
+    val contentPrimary = if (selected) colors.onSelected else colors.textPrimary
+    val contentSecondary = if (selected) colors.onSelected.copy(alpha = 0.82f) else colors.textSecondary
+    val shape = RoundedCornerShape(18.dp)
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(shape)
             .hoverable(interactionSource, enabled = enabled)
             .then(if (enabled) Modifier.handCursor().clickable(onClick = onClick) else Modifier),
-        shape = RoundedCornerShape(10.dp),
+        shape = shape,
         color = bg,
-        border = BorderStroke(if (selected) 1.5.dp else 1.dp, border),
+        border = if (selected) {
+            BorderStroke(1.5.dp, colors.accent.copy(alpha = 0.65f))
+        } else if (colors.isAmoled) {
+            BorderStroke(1.dp, colors.divider.copy(alpha = 0.5f))
+        } else {
+            null
+        },
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Radio dot
+            // Expressive Radio / Check indicator
             Box(
                 modifier = Modifier
-                    .size(18.dp)
+                    .size(20.dp)
                     .clip(CircleShape)
+                    .background(if (selected) colors.accent else Color.Transparent)
                     .border(
-                        width = if (selected) 5.dp else 1.5.dp,
+                        width = if (selected) 0.dp else 1.5.dp,
                         color = if (selected) colors.accent else colors.textMuted,
                         shape = CircleShape,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (selected) {
+                    Icon(
+                        imageVector = TwilightIcons.Check,
+                        contentDescription = null,
+                        tint = colors.onAccent,
+                        modifier = Modifier.size(12.dp),
                     )
-                    .background(if (selected) colors.onAccent else Color.Transparent),
-            )
+                }
+            }
             if (leadingIcon != null) {
                 Icon(
                     imageVector = leadingIcon,
                     contentDescription = null,
-                    tint = if (selected) colors.accent else colors.textSecondary,
-                    modifier = Modifier.size(18.dp),
+                    tint = if (selected) colors.onSelected else colors.textSecondary,
+                    modifier = Modifier.size(19.dp),
                 )
             }
             Column(
@@ -259,7 +292,7 @@ fun ModalOptionCard(
                 ) {
                     Text(
                         text = title,
-                        color = if (enabled) colors.textPrimary else colors.textMuted,
+                        color = if (enabled) contentPrimary else colors.textMuted,
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                         maxLines = 1,
@@ -268,19 +301,19 @@ fun ModalOptionCard(
                     if (!badge.isNullOrBlank()) {
                         Text(
                             text = badge,
-                            color = colors.accent,
+                            color = colors.onPrimaryContainer,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(colors.accentMuted)
-                                .padding(horizontal = 5.dp, vertical = 1.dp),
+                                .clip(CircleShape)
+                                .background(colors.primaryContainer)
+                                .padding(horizontal = 7.dp, vertical = 2.dp),
                         )
                     }
                 }
                 Text(
                     text = description,
-                    color = colors.textMuted,
+                    color = contentSecondary,
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
@@ -289,7 +322,7 @@ fun ModalOptionCard(
 }
 
 /**
- * Segmented pill tab bar for multi-tab modals (e.g., Join Room / Join by Invite).
+ * Full-pill Material 3 Expressive segmented tab bar for multi-tab modals.
  */
 @Composable
 fun ModalTabBar(
@@ -299,37 +332,38 @@ fun ModalTabBar(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalTwilightColors.current
+    val reduceMotion = LocalReduceMotion.current
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(colors.frameBg.copy(alpha = 0.7f))
-            .border(1.dp, colors.divider, RoundedCornerShape(10.dp))
-            .padding(3.dp),
+            .clip(CircleShape)
+            .background(colors.sidebarBg)
+            .padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         tabs.forEachIndexed { idx, label ->
             val selected = idx == selectedIndex
+            val bg by animateColorAsState(
+                targetValue = if (selected) colors.selectedBg else Color.Transparent,
+                animationSpec = if (reduceMotion) snap() else tween(160),
+            )
+            val fg by animateColorAsState(
+                targetValue = if (selected) colors.onSelected else colors.textSecondary,
+                animationSpec = if (reduceMotion) snap() else tween(160),
+            )
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (selected) colors.selectedBg else Color.Transparent)
-                    .then(
-                        if (selected) {
-                            Modifier.border(1.dp, colors.accent.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
-                        } else {
-                            Modifier
-                        },
-                    )
+                    .clip(CircleShape)
+                    .background(bg)
                     .handCursor()
                     .clickable { onSelect(idx) }
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = label,
-                    color = if (selected) colors.textPrimary else colors.textSecondary,
+                    color = fg,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                     maxLines = 1,

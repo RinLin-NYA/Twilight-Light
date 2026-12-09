@@ -10,7 +10,10 @@
 package moe.asahinahotaru.twilight.light.ui.sidebar
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -54,6 +57,7 @@ import moe.asahinahotaru.twilight.light.domain.state.TwilightUiState
 import moe.asahinahotaru.twilight.light.ui.components.UserAvatar
 import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
 import moe.asahinahotaru.twilight.light.ui.kit.handCursor
+import moe.asahinahotaru.twilight.light.ui.theme.LocalReduceMotion
 import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightColors
 import org.jetbrains.compose.resources.stringResource
 import twilight_light.shared.generated.resources.Res
@@ -81,11 +85,13 @@ fun AccountAndVoiceDock(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalTwilightColors.current
+    val reduceMotion = LocalReduceMotion.current
     val voice = state.voice
     val showVoicePanel = voice.joined
 
     val accountTopRadius by animateDpAsState(
-        targetValue = if (showVoicePanel) 6.dp else 18.dp,
+        targetValue = if (showVoicePanel) 6.dp else 22.dp,
+        animationSpec = if (reduceMotion) snap() else tween(180),
     )
 
     Box(modifier = modifier.fillMaxWidth()) {
@@ -120,13 +126,13 @@ fun AccountAndVoiceDock(
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(
-                        topStart = 18.dp,
-                        topEnd = 18.dp,
+                        topStart = 22.dp,
+                        topEnd = 22.dp,
                         bottomStart = 6.dp,
                         bottomEnd = 6.dp,
                     ),
                     color = colors.highestBg,
-                    border = BorderStroke(1.dp, colors.divider),
+                    border = BorderStroke(1.dp, colors.divider.copy(alpha = 0.65f)),
                     shadowElevation = 4.dp,
                 ) {
                     Column(
@@ -226,11 +232,11 @@ fun AccountAndVoiceDock(
                 shape = RoundedCornerShape(
                     topStart = accountTopRadius,
                     topEnd = accountTopRadius,
-                    bottomStart = 18.dp,
-                    bottomEnd = 18.dp,
+                    bottomStart = 22.dp,
+                    bottomEnd = 22.dp,
                 ),
                 color = colors.elevatedBg,
-                border = BorderStroke(1.dp, colors.divider),
+                border = BorderStroke(1.dp, colors.divider.copy(alpha = 0.65f)),
                 shadowElevation = 6.dp,
             ) {
                 Row(
@@ -246,12 +252,12 @@ fun AccountAndVoiceDock(
                     Row(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(CircleShape)
                             .background(if (profileHovered) colors.hoverBg else Color.Transparent)
                             .hoverable(profileInteraction)
                             .handCursor()
                             .clickable { store.setShowAccountSwitcherDialog(true) }
-                            .padding(horizontal = 5.dp, vertical = 4.dp),
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -291,50 +297,70 @@ fun AccountAndVoiceDock(
                         }
                     }
 
-                    // Mic quick button
-                    DockIconButton(
-                        icon = if (voice.joined && voice.microphone) TwilightIcons.Mic else TwilightIcons.MicOff,
-                        contentDescription = if (voice.microphone) {
-                            stringResource(Res.string.voice_mic_on)
-                        } else {
-                            stringResource(Res.string.voice_mic_off)
-                        },
-                        tint = when {
-                            voice.joined && voice.microphone -> colors.online
-                            voice.joined -> colors.danger
-                            else -> colors.textMuted
-                        },
-                        activeBg = if (voice.joined && voice.microphone) colors.online.copy(alpha = 0.16f) else null,
-                        enabled = !voice.micBusy && (voice.joined || voice.available),
-                        onClick = {
-                            if (voice.joined) {
-                                store.toggleVoiceMicrophone()
-                            } else if (voice.available) {
-                                store.joinVoice()
-                            }
-                        },
-                    )
+                    // Connected MD3E quick-action control group (Mic / Deafen / Settings)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        DockIconButton(
+                            icon = if (voice.joined && voice.microphone) TwilightIcons.Mic else TwilightIcons.MicOff,
+                            contentDescription = if (voice.microphone) {
+                                stringResource(Res.string.voice_mic_on)
+                            } else {
+                                stringResource(Res.string.voice_mic_off)
+                            },
+                            tint = when {
+                                voice.joined && voice.microphone -> colors.online
+                                voice.joined -> colors.danger
+                                else -> colors.textSecondary
+                            },
+                            activeBg = when {
+                                voice.joined && voice.microphone -> colors.online.copy(alpha = 0.18f)
+                                voice.joined -> colors.danger.copy(alpha = 0.16f)
+                                else -> null
+                            },
+                            shape = RoundedCornerShape(
+                                topStart = 14.dp,
+                                bottomStart = 14.dp,
+                                topEnd = 5.dp,
+                                bottomEnd = 5.dp,
+                            ),
+                            enabled = !voice.micBusy && (voice.joined || voice.available),
+                            onClick = {
+                                if (voice.joined) {
+                                    store.toggleVoiceMicrophone()
+                                } else if (voice.available) {
+                                    store.joinVoice()
+                                }
+                            },
+                        )
 
-                    // Deafen / Output mute quick button
-                    DockIconButton(
-                        icon = if (voice.outputMuted) TwilightIcons.HeadsetOff else TwilightIcons.Headphones,
-                        contentDescription = if (voice.outputMuted) {
-                            stringResource(Res.string.voice_output_muted)
-                        } else {
-                            stringResource(Res.string.voice_output_on)
-                        },
-                        tint = if (voice.outputMuted) colors.danger else colors.textSecondary,
-                        activeBg = if (voice.outputMuted) colors.danger.copy(alpha = 0.16f) else null,
-                        onClick = store::toggleVoiceOutputMute,
-                    )
+                        DockIconButton(
+                            icon = if (voice.outputMuted) TwilightIcons.HeadsetOff else TwilightIcons.Headphones,
+                            contentDescription = if (voice.outputMuted) {
+                                stringResource(Res.string.voice_output_muted)
+                            } else {
+                                stringResource(Res.string.voice_output_on)
+                            },
+                            tint = if (voice.outputMuted) colors.danger else colors.textSecondary,
+                            activeBg = if (voice.outputMuted) colors.danger.copy(alpha = 0.16f) else null,
+                            shape = RoundedCornerShape(5.dp),
+                            onClick = store::toggleVoiceOutputMute,
+                        )
 
-                    // Settings gear button -> Full-screen Settings
-                    DockIconButton(
-                        icon = TwilightIcons.Settings,
-                        contentDescription = stringResource(Res.string.nav_settings),
-                        tint = colors.textSecondary,
-                        onClick = { store.openSettings() },
-                    )
+                        DockIconButton(
+                            icon = TwilightIcons.Settings,
+                            contentDescription = stringResource(Res.string.nav_settings),
+                            tint = colors.textSecondary,
+                            shape = RoundedCornerShape(
+                                topStart = 5.dp,
+                                bottomStart = 5.dp,
+                                topEnd = 14.dp,
+                                bottomEnd = 14.dp,
+                            ),
+                            onClick = { store.openSettings() },
+                        )
+                    }
                 }
             }
         }
@@ -347,23 +373,29 @@ private fun DockIconButton(
     contentDescription: String?,
     tint: Color,
     activeBg: Color? = null,
+    shape: RoundedCornerShape = CircleShape,
     enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     val colors = LocalTwilightColors.current
+    val reduceMotion = LocalReduceMotion.current
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
 
-    val bg = when {
+    val targetBg = when {
         activeBg != null -> activeBg
-        isHovered && enabled -> colors.hoverBg
-        else -> Color.Transparent
+        isHovered && enabled -> colors.highestBg
+        else -> colors.highestBg.copy(alpha = 0.55f)
     }
+    val bg by animateColorAsState(
+        targetValue = targetBg,
+        animationSpec = if (reduceMotion) snap() else tween(140),
+    )
 
     Box(
         modifier = Modifier
             .size(32.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .clip(shape)
             .background(bg)
             .hoverable(interactionSource)
             .then(if (enabled) Modifier.handCursor() else Modifier)
@@ -374,7 +406,7 @@ private fun DockIconButton(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = if (enabled) tint else tint.copy(alpha = 0.4f),
-            modifier = Modifier.size(18.dp),
+            modifier = Modifier.size(17.dp),
         )
     }
 }

@@ -97,18 +97,15 @@ fun TwilightMainScreen(
     }
     val scrollRegistry = remember { TimelineScrollRegistry() }
     val baseDensity = LocalDensity.current
-    val effectiveDensity = remember(baseDensity, state.uiScaleOverride, platformInfo.isMobile) {
+    val effectiveDensity = remember(baseDensity, state.uiScaleOverride, state.fontScale, platformInfo.isMobile) {
         val override = state.uiScaleOverride
-        if (override != null) {
-            val targetDensity = if (platformInfo.isMobile) {
-                baseDensity.density * override
-            } else {
-                override
-            }
-            Density(density = targetDensity, fontScale = baseDensity.fontScale)
+        val targetDensity = if (override != null) {
+            if (platformInfo.isMobile) baseDensity.density * override else override
         } else {
-            baseDensity
+            baseDensity.density
         }
+        val targetFontScale = (baseDensity.fontScale * state.fontScale).coerceIn(0.65f, 2.2f)
+        Density(density = targetDensity, fontScale = targetFontScale)
     }
 
     ProvideAppLocale(language = state.appLanguage) {
@@ -116,6 +113,10 @@ fun TwilightMainScreen(
             TwilightTheme(
                 preset = state.themePreset,
                 themeMode = state.themeMode,
+                paletteStyle = state.themePaletteStyle,
+                customSeedArgb = state.customSeedColorArgb,
+                amoledPureBlack = state.amoledPureBlack,
+                reduceMotion = state.reduceMotion,
             ) {
                 val colors = LocalTwilightColors.current
                 Box(

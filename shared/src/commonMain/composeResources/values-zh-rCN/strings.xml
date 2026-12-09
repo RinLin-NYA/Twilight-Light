@@ -395,4 +395,23 @@
     <string name="settings_summary_voice_muted">输出已静音</string>
     <string name="settings_summary_voice_volume">输出音量 %1$d%</string>
     <string name="settings_summary_dnd_active">免打扰已开启</string>
+    <string name="theme_nightcord_indigo">靛蓝</string>
+    <string name="theme_nightcord_plum">梅紫</string>
+    <string name="theme_custom_seed">自定义主题色</string>
+    <string name="theme_palette_style_title">调色风格</string>
+    <string name="palette_style_tonal">柔和</string>
+    <string name="palette_style_vibrant">鲜明</string>
+    <string name="palette_style_expressive">表现力</string>
+    <string name="palette_style_neutral">中性</string>
+    <string name="palette_style_monochrome">极简单色</string>
+    <string name="theme_custom_seed_title">种子颜色</string>
+    <string name="theme_custom_seed_hex_label">十六进制色值（如 #7B6CE6）</string>
+    <string name="theme_amoled_title">AMOLED 纯黑背景</string>
+    <string name="theme_amoled_desc">深色模式下使用纯黑底层画布，同时保留卡片层次感。</string>
+    <string name="settings_member_list_style_title">成员列表样式</string>
+    <string name="member_list_style_cards">分段卡片</string>
+    <string name="member_list_style_classic">经典紧凑</string>
+    <string name="settings_font_scale_title">字体缩放（%1$d%）</string>
+    <string name="settings_reduce_motion_title">减少动态效果</string>
+    <string name="settings_reduce_motion_desc">减弱界面弹簧与转场动画，切换状态时立即响应。</string>
 </resources>

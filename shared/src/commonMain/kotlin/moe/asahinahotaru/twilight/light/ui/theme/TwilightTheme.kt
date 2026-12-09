@@ -9,19 +9,30 @@
  */
 package moe.asahinahotaru.twilight.light.ui.theme
 
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.MotionScheme
+import androidx.compose.material3.Shapes
+import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.materialkolor.PaletteStyle
+import com.materialkolor.dynamiccolor.ColorSpec
+import com.materialkolor.material3.dynamicColorScheme
+import com.materialkolor.material3.ktx.animateColorScheme
 
 enum class ThemeMode {
     SYSTEM,
@@ -30,12 +41,50 @@ enum class ThemeMode {
 }
 
 enum class ThemePreset {
+    /** Twilight signature gray-purple palette (aligned with Nightcord gray-purple). */
     TWILIGHT_DARK,
+
+    /** Nightcord indigo-inspired palette. */
+    NIGHTCORD_INDIGO,
+
+    /** Nightcord plum-orchid-inspired palette. */
+    NIGHTCORD_PLUM,
+
+    /** Cool neutral slate-ash palette. */
     ASH,
+
+    /** Deep charcoal high-contrast onyx palette. */
     ONYX,
+
+    /** Legacy pure-black preset (migrated transparently to AMOLED pure-black mode). */
     PURE_BLACK,
+
+    /** Legacy light preset (migrated transparently to ThemeMode.LIGHT). */
     LIGHT,
+
+    /** Android 12+ Material You dynamic color scheme with clean fallback. */
     MONET_DYNAMIC,
+
+    /** User-chosen custom seed color combined with ThemePaletteStyle. */
+    CUSTOM_SEED,
+}
+
+enum class ThemePaletteStyle {
+    TONAL_SPOT,
+    VIBRANT,
+    EXPRESSIVE,
+    NEUTRAL,
+    MONOCHROME,
+}
+
+enum class MemberListStyle {
+    EXPRESSIVE_CARDS,
+    CLASSIC_COMPACT,
+}
+
+enum class MessageDensity {
+    COZY,
+    COMPACT,
 }
 
 fun resolveDarkTheme(mode: ThemeMode, systemDark: Boolean): Boolean = when (mode) {
@@ -44,21 +93,127 @@ fun resolveDarkTheme(mode: ThemeMode, systemDark: Boolean): Boolean = when (mode
     ThemeMode.DARK -> true
 }
 
-enum class MessageDensity {
-    COZY,
-    COMPACT,
+const val DEFAULT_CUSTOM_SEED_ARGB: Long = 0xFF7B6CE6L
+
+val PresetCustomSeedColors: List<Long> = listOf(
+    0xFF7B6CE6L, // Twilight Violet
+    0xFF5364D8L, // Nightcord Indigo
+    0xFFA463C6L, // Plum Orchid
+    0xFF3E8EE0L, // Sky Cerulean
+    0xFF289D8FL, // Teal Mint
+    0xFF4CA66BL, // Forest Sage
+    0xFFD98834L, // Amber Dusk
+    0xFFD65A7AL, // Rose Petal
+)
+
+fun parseHexColorArgb(raw: String): Long? {
+    val cleaned = raw.trim().removePrefix("#").removePrefix("0x").removePrefix("0X")
+    val rgb = when (cleaned.length) {
+        6 -> cleaned.toLongOrNull(16)?.let { 0xFF000000L or it }
+        8 -> cleaned.toLongOrNull(16)
+        else -> null
+    }
+    return rgb
+}
+
+fun formatHexColor(argb: Long): String {
+    val rgb = (argb and 0x00FFFFFFL).toString(16).uppercase().padStart(6, '0')
+    return "#$rgb"
+}
+
+private fun ThemePaletteStyle.toMaterialKolorStyle(): PaletteStyle = when (this) {
+    ThemePaletteStyle.TONAL_SPOT -> PaletteStyle.TonalSpot
+    ThemePaletteStyle.VIBRANT -> PaletteStyle.Vibrant
+    ThemePaletteStyle.EXPRESSIVE -> PaletteStyle.Expressive
+    ThemePaletteStyle.NEUTRAL -> PaletteStyle.Neutral
+    ThemePaletteStyle.MONOCHROME -> PaletteStyle.Monochrome
 }
 
 /**
- * Material 3 multi-tier surface ladder and semantic color tokens for Twilight Light.
- *
- * Surface order (dark modes, lowest -> highest):
- * `frameBg` (outer shell & server rail) -> `sidebarBg` (16dp channel/member cards) ->
- * `chatBg` (16dp chat canvas) -> `elevatedBg` (composer capsule & popups) -> `highestBg` (docks & active chips).
+ * Generates an authentic Material 3 (2025 spec) ColorScheme for any Twilight Light preset,
+ * palette style, dark/light polarity, and optional AMOLED pure-black flattening.
+ */
+fun generateTwilightColorScheme(
+    preset: ThemePreset,
+    darkTheme: Boolean,
+    paletteStyle: ThemePaletteStyle = ThemePaletteStyle.TONAL_SPOT,
+    customSeedArgb: Long = DEFAULT_CUSTOM_SEED_ARGB,
+    amoledPureBlack: Boolean = false,
+): ColorScheme {
+    val effectiveAmoled = darkTheme && (amoledPureBlack || preset == ThemePreset.PURE_BLACK)
+    val seedColor = when (preset) {
+        ThemePreset.TWILIGHT_DARK, ThemePreset.LIGHT, ThemePreset.PURE_BLACK, ThemePreset.MONET_DYNAMIC ->
+            Color(0xFF7B6CE6)
+        ThemePreset.NIGHTCORD_INDIGO -> Color(0xFF5364D8)
+        ThemePreset.NIGHTCORD_PLUM -> Color(0xFFA463C6)
+        ThemePreset.ASH -> Color(0xFF767B91)
+        ThemePreset.ONYX -> Color(0xFF8C7DF5)
+        ThemePreset.CUSTOM_SEED -> Color(customSeedArgb.toInt())
+    }
+    val effectiveStyle = when (preset) {
+        ThemePreset.ASH -> PaletteStyle.Neutral
+        ThemePreset.ONYX -> PaletteStyle.Neutral
+        else -> paletteStyle.toMaterialKolorStyle()
+    }
+    val contrastLevel = when (preset) {
+        ThemePreset.ONYX -> 0.25
+        else -> 0.0
+    }
+    val generated = dynamicColorScheme(
+        seedColor = seedColor,
+        isDark = darkTheme,
+        isAmoled = effectiveAmoled,
+        style = effectiveStyle,
+        contrastLevel = contrastLevel,
+        specVersion = ColorSpec.SpecVersion.SPEC_2025,
+    )
+    return if (effectiveAmoled) {
+        applyAmoledSurfaces(generated)
+    } else if (preset == ThemePreset.ASH && darkTheme) {
+        // Subtle cool-slate surface lift so Ash remains visibly softer than Twilight/Onyx
+        generated.copy(
+            surfaceContainerLowest = blendToward(generated.surfaceContainerLowest, Color(0xFF23252C), 0.35f),
+            surfaceContainerLow = blendToward(generated.surfaceContainerLow, Color(0xFF2B2D35), 0.35f),
+            surface = blendToward(generated.surface, Color(0xFF32353E), 0.32f),
+            background = blendToward(generated.background, Color(0xFF32353E), 0.32f),
+            surfaceContainer = blendToward(generated.surfaceContainer, Color(0xFF2E3039), 0.32f),
+            surfaceContainerHigh = blendToward(generated.surfaceContainerHigh, Color(0xFF3A3D47), 0.30f),
+            surfaceContainerHighest = blendToward(generated.surfaceContainerHighest, Color(0xFF444854), 0.28f),
+        )
+    } else {
+        generated
+    }
+}
+
+private fun applyAmoledSurfaces(scheme: ColorScheme): ColorScheme = scheme.copy(
+    background = Color.Black,
+    surface = Color.Black,
+    surfaceDim = Color.Black,
+    surfaceContainerLowest = Color.Black,
+    surfaceContainerLow = Color(0xFF0A0A0D),
+    surfaceContainer = Color(0xFF101015),
+    surfaceContainerHigh = Color(0xFF17181F),
+    surfaceContainerHighest = Color(0xFF22232D),
+)
+
+private fun blendToward(base: Color, target: Color, fraction: Float): Color {
+    val f = fraction.coerceIn(0f, 1f)
+    val inv = 1f - f
+    return Color(
+        red = base.red * inv + target.red * f,
+        green = base.green * inv + target.green * f,
+        blue = base.blue * inv + target.blue * f,
+        alpha = base.alpha,
+    )
+}
+
+/**
+ * Semantic Material 3 surface-ladder tokens derived directly from the active [ColorScheme].
  */
 @Immutable
 data class TwilightColorTokens(
     val isDark: Boolean,
+    val isAmoled: Boolean,
     val frameBg: Color,
     val railBg: Color,
     val sidebarBg: Color,
@@ -67,6 +222,11 @@ data class TwilightColorTokens(
     val highestBg: Color,
     val hoverBg: Color,
     val selectedBg: Color,
+    val onSelected: Color,
+    val primaryContainer: Color,
+    val onPrimaryContainer: Color,
+    val tertiaryContainer: Color,
+    val onTertiaryContainer: Color,
     val divider: Color,
     val accent: Color,
     val onAccent: Color,
@@ -82,296 +242,116 @@ data class TwilightColorTokens(
     val danger: Color,
 )
 
-private val TwilightDarkTokens = TwilightColorTokens(
-    isDark = true,
-    frameBg = Color(0xFF101118),
-    railBg = Color(0xFF101118),
-    sidebarBg = Color(0xFF171923),
-    chatBg = Color(0xFF1D202C),
-    elevatedBg = Color(0xFF252938),
-    highestBg = Color(0xFF2E3347),
-    hoverBg = Color(0x14ECEEF6),
-    selectedBg = Color(0x248B7CF6),
-    divider = Color(0xFF2D3245),
-    accent = Color(0xFF8B7CF6),
-    onAccent = Color(0xFFFFFFFF),
-    accentMuted = Color(0x338B7CF6),
-    textPrimary = Color(0xFFECEEF6),
-    textSecondary = Color(0xFFB6BCCE),
-    textMuted = Color(0xFF7F86A0),
-    mentionBg = Color(0x26F59E0B),
-    mentionBar = Color(0xFFF59E0B),
-    online = Color(0xFF23A55A),
-    idle = Color(0xFFF0B232),
-    dnd = Color(0xFFF23F43),
-    danger = Color(0xFFED4245),
+fun tokensFromColorScheme(
+    scheme: ColorScheme,
+    isDark: Boolean,
+    isAmoled: Boolean = false,
+): TwilightColorTokens = TwilightColorTokens(
+    isDark = isDark,
+    isAmoled = isAmoled,
+    frameBg = if (isAmoled && isDark) Color.Black else scheme.surfaceContainerLowest,
+    railBg = if (isAmoled && isDark) Color.Black else scheme.surfaceContainerLowest,
+    sidebarBg = scheme.surfaceContainerLow,
+    chatBg = if (isAmoled && isDark) Color.Black else scheme.surface,
+    elevatedBg = scheme.surfaceContainerHigh,
+    highestBg = scheme.surfaceContainerHighest,
+    hoverBg = scheme.onSurface.copy(alpha = if (isDark) 0.08f else 0.06f),
+    selectedBg = scheme.secondaryContainer,
+    onSelected = scheme.onSecondaryContainer,
+    primaryContainer = scheme.primaryContainer,
+    onPrimaryContainer = scheme.onPrimaryContainer,
+    tertiaryContainer = scheme.tertiaryContainer,
+    onTertiaryContainer = scheme.onTertiaryContainer,
+    divider = scheme.outlineVariant,
+    accent = scheme.primary,
+    onAccent = scheme.onPrimary,
+    accentMuted = scheme.primaryContainer,
+    textPrimary = scheme.onSurface,
+    textSecondary = scheme.onSurfaceVariant,
+    textMuted = scheme.outline,
+    mentionBg = if (isDark) Color(0x28F59E0B) else Color(0x22D97706),
+    mentionBar = if (isDark) Color(0xFFF59E0B) else Color(0xFFD97706),
+    online = if (isDark) Color(0xFF34C770) else Color(0xFF1F9A52),
+    idle = if (isDark) Color(0xFFF0B232) else Color(0xFFD99316),
+    dnd = scheme.error,
+    danger = scheme.error,
 )
 
-private val AshTokens = TwilightColorTokens(
-    isDark = true,
-    frameBg = Color(0xFF1E1F24),
-    railBg = Color(0xFF1E1F24),
-    sidebarBg = Color(0xFF26272D),
-    chatBg = Color(0xFF2F3138),
-    elevatedBg = Color(0xFF383A42),
-    highestBg = Color(0xFF41444E),
-    hoverBg = Color(0x14F2F3F5),
-    selectedBg = Color(0x268B7CF6),
-    divider = Color(0xFF3E4049),
-    accent = Color(0xFF8B7CF6),
-    onAccent = Color(0xFFFFFFFF),
-    accentMuted = Color(0x338B7CF6),
-    textPrimary = Color(0xFFF2F3F5),
-    textSecondary = Color(0xFFB8BDC7),
-    textMuted = Color(0xFF848994),
-    mentionBg = Color(0x26F0B232),
-    mentionBar = Color(0xFFF0B232),
-    online = Color(0xFF23A55A),
-    idle = Color(0xFFF0B232),
-    dnd = Color(0xFFF23F43),
-    danger = Color(0xFFED4245),
-)
-
-private val OnyxTokens = TwilightColorTokens(
-    isDark = true,
-    frameBg = Color(0xFF0A0B0E),
-    railBg = Color(0xFF0A0B0E),
-    sidebarBg = Color(0xFF111217),
-    chatBg = Color(0xFF16171D),
-    elevatedBg = Color(0xFF1E2028),
-    highestBg = Color(0xFF272A34),
-    hoverBg = Color(0x14EEF0F6),
-    selectedBg = Color(0x268B7CF6),
-    divider = Color(0xFF242731),
-    accent = Color(0xFF9385F8),
-    onAccent = Color(0xFFFFFFFF),
-    accentMuted = Color(0x339385F8),
-    textPrimary = Color(0xFFECEEF6),
-    textSecondary = Color(0xFFAAB0C2),
-    textMuted = Color(0xFF71778A),
-    mentionBg = Color(0x26F59E0B),
-    mentionBar = Color(0xFFF59E0B),
-    online = Color(0xFF23A55A),
-    idle = Color(0xFFF0B232),
-    dnd = Color(0xFFF23F43),
-    danger = Color(0xFFED4245),
-)
-
-private val PureBlackTokens = TwilightColorTokens(
-    isDark = true,
-    frameBg = Color(0xFF000000),
-    railBg = Color(0xFF000000),
-    sidebarBg = Color(0xFF08080A),
-    chatBg = Color(0xFF000000),
-    elevatedBg = Color(0xFF131317),
-    highestBg = Color(0xFF1C1C22),
-    hoverBg = Color(0x18FFFFFF),
-    selectedBg = Color(0x2B8B7CF6),
-    divider = Color(0xFF1E1E24),
-    accent = Color(0xFF9689FA),
-    onAccent = Color(0xFFFFFFFF),
-    accentMuted = Color(0x339689FA),
-    textPrimary = Color(0xFFF3F4F8),
-    textSecondary = Color(0xFFA7ACBA),
-    textMuted = Color(0xFF6E7382),
-    mentionBg = Color(0x29F59E0B),
-    mentionBar = Color(0xFFF59E0B),
-    online = Color(0xFF23A55A),
-    idle = Color(0xFFF0B232),
-    dnd = Color(0xFFF23F43),
-    danger = Color(0xFFED4245),
-)
-
-private val LightTokens = TwilightColorTokens(
-    isDark = false,
-    frameBg = Color(0xFFE5E7F0),
-    railBg = Color(0xFFE5E7F0),
-    sidebarBg = Color(0xFFF1F2F8),
-    chatBg = Color(0xFFFCFCFF),
-    elevatedBg = Color(0xFFFFFFFF),
-    highestBg = Color(0xFFE8EAF3),
-    hoverBg = Color(0x0E1B1E28),
-    selectedBg = Color(0x1E6B5CE7),
-    divider = Color(0xFFD8DCE8),
-    accent = Color(0xFF6B5CE7),
-    onAccent = Color(0xFFFFFFFF),
-    accentMuted = Color(0x1F6B5CE7),
-    textPrimary = Color(0xFF1B1E28),
-    textSecondary = Color(0xFF4F566B),
-    textMuted = Color(0xFF7B8296),
-    mentionBg = Color(0x22D97706),
-    mentionBar = Color(0xFFD97706),
-    online = Color(0xFF23A55A),
-    idle = Color(0xFFD99316),
-    dnd = Color(0xFFDA373C),
-    danger = Color(0xFFD93036),
-)
-
-private val AshLightTokens = TwilightColorTokens(
-    isDark = false,
-    frameBg = Color(0xFFE6E8EC),
-    railBg = Color(0xFFE6E8EC),
-    sidebarBg = Color(0xFFF2F3F5),
-    chatBg = Color(0xFFFAFAFC),
-    elevatedBg = Color(0xFFFFFFFF),
-    highestBg = Color(0xFFE9EBEE),
-    hoverBg = Color(0x0E1E1F22),
-    selectedBg = Color(0x1F5865F2),
-    divider = Color(0xFFD6D9DF),
-    accent = Color(0xFF5865F2),
-    onAccent = Color(0xFFFFFFFF),
-    accentMuted = Color(0x1F5865F2),
-    textPrimary = Color(0xFF1E1F22),
-    textSecondary = Color(0xFF4E5058),
-    textMuted = Color(0xFF7A7E87),
-    mentionBg = Color(0x22D97706),
-    mentionBar = Color(0xFFD97706),
-    online = Color(0xFF23A55A),
-    idle = Color(0xFFD99316),
-    dnd = Color(0xFFDA373C),
-    danger = Color(0xFFD93036),
-)
-
-private val OnyxLightTokens = TwilightColorTokens(
-    isDark = false,
-    frameBg = Color(0xFFDFE2EA),
-    railBg = Color(0xFFDFE2EA),
-    sidebarBg = Color(0xFFECEEF4),
-    chatBg = Color(0xFFF7F8FB),
-    elevatedBg = Color(0xFFFFFFFF),
-    highestBg = Color(0xFFE2E5EE),
-    hoverBg = Color(0x0F141720),
-    selectedBg = Color(0x1E6557E5),
-    divider = Color(0xFFCFD4E0),
-    accent = Color(0xFF6557E5),
-    onAccent = Color(0xFFFFFFFF),
-    accentMuted = Color(0x1E6557E5),
-    textPrimary = Color(0xFF141720),
-    textSecondary = Color(0xFF454B5E),
-    textMuted = Color(0xFF70778C),
-    mentionBg = Color(0x22D97706),
-    mentionBar = Color(0xFFD97706),
-    online = Color(0xFF23A55A),
-    idle = Color(0xFFD99316),
-    dnd = Color(0xFFDA373C),
-    danger = Color(0xFFD93036),
-)
-
-private val PureLightTokens = TwilightColorTokens(
-    isDark = false,
-    frameBg = Color(0xFFF0F1F5),
-    railBg = Color(0xFFF0F1F5),
-    sidebarBg = Color(0xFFF8F9FB),
-    chatBg = Color(0xFFFFFFFF),
-    elevatedBg = Color(0xFFFFFFFF),
-    highestBg = Color(0xFFECEDF2),
-    hoverBg = Color(0x0F0F1117),
-    selectedBg = Color(0x1E6B5CE7),
-    divider = Color(0xFFDCDEE6),
-    accent = Color(0xFF6B5CE7),
-    onAccent = Color(0xFFFFFFFF),
-    accentMuted = Color(0x1E6B5CE7),
-    textPrimary = Color(0xFF0F1117),
-    textSecondary = Color(0xFF424754),
-    textMuted = Color(0xFF6D7382),
-    mentionBg = Color(0x22D97706),
-    mentionBar = Color(0xFFD97706),
-    online = Color(0xFF1F9A52),
-    idle = Color(0xFFD99316),
-    dnd = Color(0xFFDA373C),
-    danger = Color(0xFFD93036),
-)
-
-fun previewTokensFor(preset: ThemePreset, darkTheme: Boolean = true): TwilightColorTokens = when (preset) {
-    ThemePreset.TWILIGHT_DARK -> if (darkTheme) TwilightDarkTokens else LightTokens
-    ThemePreset.ASH -> if (darkTheme) AshTokens else AshLightTokens
-    ThemePreset.ONYX -> if (darkTheme) OnyxTokens else OnyxLightTokens
-    ThemePreset.PURE_BLACK -> if (darkTheme) PureBlackTokens else PureLightTokens
-    ThemePreset.LIGHT -> LightTokens
-    ThemePreset.MONET_DYNAMIC -> if (darkTheme) TwilightDarkTokens else LightTokens
-}
-
-private fun monetTokensFrom(scheme: ColorScheme, isDark: Boolean): TwilightColorTokens =
-    TwilightColorTokens(
-        isDark = isDark,
-        frameBg = scheme.surfaceContainerLowest,
-        railBg = scheme.surfaceContainerLowest,
-        sidebarBg = scheme.surfaceContainerLow,
-        chatBg = scheme.surface,
-        elevatedBg = scheme.surfaceContainerHigh,
-        highestBg = scheme.surfaceContainerHighest,
-        hoverBg = scheme.onSurface.copy(alpha = 0.08f),
-        selectedBg = scheme.primary.copy(alpha = 0.16f),
-        divider = scheme.outlineVariant,
-        accent = scheme.primary,
-        onAccent = scheme.onPrimary,
-        accentMuted = scheme.primaryContainer,
-        textPrimary = scheme.onSurface,
-        textSecondary = scheme.onSurfaceVariant,
-        textMuted = scheme.outline,
-        mentionBg = if (isDark) Color(0x26F59E0B) else Color(0x22D97706),
-        mentionBar = if (isDark) Color(0xFFF59E0B) else Color(0xFFD97706),
-        online = if (isDark) Color(0xFF23A55A) else Color(0xFF1E8E4E),
-        idle = if (isDark) Color(0xFFF0B232) else Color(0xFFD99316),
-        dnd = scheme.error,
-        danger = scheme.error,
+fun previewTokensFor(
+    preset: ThemePreset,
+    darkTheme: Boolean = true,
+    paletteStyle: ThemePaletteStyle = ThemePaletteStyle.TONAL_SPOT,
+    customSeedArgb: Long = DEFAULT_CUSTOM_SEED_ARGB,
+    amoledPureBlack: Boolean = false,
+): TwilightColorTokens {
+    val effectiveDark = if (preset == ThemePreset.LIGHT) false else darkTheme
+    val effectiveAmoled = effectiveDark && (amoledPureBlack || preset == ThemePreset.PURE_BLACK)
+    val scheme = generateTwilightColorScheme(
+        preset = preset,
+        darkTheme = effectiveDark,
+        paletteStyle = paletteStyle,
+        customSeedArgb = customSeedArgb,
+        amoledPureBlack = effectiveAmoled,
     )
-
-private fun TwilightColorTokens.toMaterialColorScheme(): ColorScheme =
-    if (isDark) {
-        darkColorScheme(
-            primary = accent,
-            onPrimary = onAccent,
-            primaryContainer = accentMuted,
-            background = chatBg,
-            onBackground = textPrimary,
-            surface = chatBg,
-            onSurface = textPrimary,
-            surfaceVariant = elevatedBg,
-            onSurfaceVariant = textSecondary,
-            surfaceContainerLowest = frameBg,
-            surfaceContainerLow = sidebarBg,
-            surfaceContainer = frameBg,
-            surfaceContainerHigh = elevatedBg,
-            surfaceContainerHighest = highestBg,
-            outline = textMuted,
-            outlineVariant = divider,
-            error = danger,
-        )
-    } else {
-        lightColorScheme(
-            primary = accent,
-            onPrimary = onAccent,
-            primaryContainer = accentMuted,
-            background = chatBg,
-            onBackground = textPrimary,
-            surface = chatBg,
-            onSurface = textPrimary,
-            surfaceVariant = elevatedBg,
-            onSurfaceVariant = textSecondary,
-            surfaceContainerLowest = frameBg,
-            surfaceContainerLow = sidebarBg,
-            surfaceContainer = frameBg,
-            surfaceContainerHigh = elevatedBg,
-            surfaceContainerHighest = highestBg,
-            outline = textMuted,
-            outlineVariant = divider,
-            error = danger,
-        )
-    }
-
-val LocalTwilightColors = staticCompositionLocalOf { TwilightDarkTokens }
-
-@Composable
-private fun animateToken(target: Color): Color {
-    val value by animateColorAsState(targetValue = target, animationSpec = tween(durationMillis = 180))
-    return value
+    return tokensFromColorScheme(scheme = scheme, isDark = effectiveDark, isAmoled = effectiveAmoled)
 }
 
+private val DefaultFallbackTokens: TwilightColorTokens = previewTokensFor(
+    preset = ThemePreset.TWILIGHT_DARK,
+    darkTheme = true,
+)
+
+val LocalTwilightColors = staticCompositionLocalOf { DefaultFallbackTokens }
+
+val LocalReduceMotion = staticCompositionLocalOf { false }
+
+val TwilightShapes = Shapes(
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(18.dp),
+    large = RoundedCornerShape(24.dp),
+    extraLarge = RoundedCornerShape(28.dp),
+)
+
+private val BaseTypography = Typography()
+
+val TwilightTypography = Typography(
+    displayLarge = BaseTypography.displayLarge.copy(fontWeight = FontWeight.Bold),
+    displayMedium = BaseTypography.displayMedium.copy(fontWeight = FontWeight.Bold),
+    displaySmall = BaseTypography.displaySmall.copy(fontWeight = FontWeight.Bold),
+    headlineLarge = BaseTypography.headlineLarge.copy(fontWeight = FontWeight.Bold),
+    headlineMedium = BaseTypography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+    headlineSmall = BaseTypography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
+    titleLarge = BaseTypography.titleLarge.copy(fontWeight = FontWeight.Bold),
+    titleMedium = BaseTypography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+    titleSmall = BaseTypography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+    bodyLarge = BaseTypography.bodyLarge,
+    bodyMedium = BaseTypography.bodyMedium,
+    bodySmall = BaseTypography.bodySmall,
+    labelLarge = BaseTypography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+    labelMedium = BaseTypography.labelMedium.copy(fontWeight = FontWeight.Medium),
+    labelSmall = BaseTypography.labelSmall,
+)
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+private object InstantMotionScheme : MotionScheme {
+    override fun <T> defaultSpatialSpec(): FiniteAnimationSpec<T> = snap()
+    override fun <T> fastSpatialSpec(): FiniteAnimationSpec<T> = snap()
+    override fun <T> slowSpatialSpec(): FiniteAnimationSpec<T> = snap()
+    override fun <T> defaultEffectsSpec(): FiniteAnimationSpec<T> = snap()
+    override fun <T> fastEffectsSpec(): FiniteAnimationSpec<T> = snap()
+    override fun <T> slowEffectsSpec(): FiniteAnimationSpec<T> = snap()
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun TwilightTheme(
     preset: ThemePreset = ThemePreset.TWILIGHT_DARK,
     themeMode: ThemeMode = ThemeMode.SYSTEM,
+    paletteStyle: ThemePaletteStyle = ThemePaletteStyle.TONAL_SPOT,
+    customSeedArgb: Long = DEFAULT_CUSTOM_SEED_ARGB,
+    amoledPureBlack: Boolean = false,
+    reduceMotion: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val systemDark = isSystemInDarkTheme()
@@ -380,41 +360,61 @@ fun TwilightTheme(
     } else {
         resolveDarkTheme(themeMode, systemDark)
     }
+    val effectiveAmoled = effectiveDark && (amoledPureBlack || preset == ThemePreset.PURE_BLACK)
+
     val dynamicScheme = if (preset == ThemePreset.MONET_DYNAMIC) {
-        platformDynamicColorScheme(darkTheme = effectiveDark)
+        platformDynamicColorScheme(darkTheme = effectiveDark)?.let { scheme ->
+            if (effectiveAmoled) applyAmoledSurfaces(scheme) else scheme
+        }
     } else {
         null
     }
 
-    val targetTokens = when (preset) {
-        ThemePreset.MONET_DYNAMIC -> if (dynamicScheme != null) {
-            monetTokensFrom(dynamicScheme, effectiveDark)
-        } else {
-            previewTokensFor(ThemePreset.TWILIGHT_DARK, darkTheme = effectiveDark)
-        }
-        else -> previewTokensFor(preset, darkTheme = effectiveDark)
+    val targetScheme = remember(
+        preset,
+        effectiveDark,
+        paletteStyle,
+        customSeedArgb,
+        effectiveAmoled,
+        dynamicScheme?.primary?.toArgb(),
+        dynamicScheme?.surface?.toArgb(),
+    ) {
+        dynamicScheme ?: generateTwilightColorScheme(
+            preset = preset,
+            darkTheme = effectiveDark,
+            paletteStyle = paletteStyle,
+            customSeedArgb = customSeedArgb,
+            amoledPureBlack = effectiveAmoled,
+        )
     }
 
-    ConfigureSystemBars(isDark = targetTokens.isDark)
+    ConfigureSystemBars(isDark = effectiveDark)
 
-    val animatedTokens = targetTokens.copy(
-        frameBg = animateToken(targetTokens.frameBg),
-        railBg = animateToken(targetTokens.railBg),
-        sidebarBg = animateToken(targetTokens.sidebarBg),
-        chatBg = animateToken(targetTokens.chatBg),
-        elevatedBg = animateToken(targetTokens.elevatedBg),
-        highestBg = animateToken(targetTokens.highestBg),
-        divider = animateToken(targetTokens.divider),
-        accent = animateToken(targetTokens.accent),
-        textPrimary = animateToken(targetTokens.textPrimary),
-        textSecondary = animateToken(targetTokens.textSecondary),
+    val animatedScheme = if (reduceMotion) {
+        targetScheme
+    } else {
+        animateColorScheme(
+            colorScheme = targetScheme,
+            animationSpec = { tween(durationMillis = 200) },
+        )
+    }
+
+    val tokens = tokensFromColorScheme(
+        scheme = animatedScheme,
+        isDark = effectiveDark,
+        isAmoled = effectiveAmoled,
     )
+    val motionScheme = if (reduceMotion) InstantMotionScheme else MotionScheme.expressive()
 
-    val colorScheme = dynamicScheme ?: animatedTokens.toMaterialColorScheme()
-
-    CompositionLocalProvider(LocalTwilightColors provides animatedTokens) {
-        MaterialTheme(
-            colorScheme = colorScheme,
+    CompositionLocalProvider(
+        LocalTwilightColors provides tokens,
+        LocalReduceMotion provides reduceMotion,
+    ) {
+        MaterialExpressiveTheme(
+            colorScheme = animatedScheme,
+            motionScheme = motionScheme,
+            shapes = TwilightShapes,
+            typography = TwilightTypography,
             content = content,
         )
     }

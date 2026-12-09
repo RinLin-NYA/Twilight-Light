@@ -42,8 +42,12 @@ import moe.asahinahotaru.twilight.light.storage.repository.CachedMessageModel
 import moe.asahinahotaru.twilight.light.ui.components.MessageSearchEngine
 import moe.asahinahotaru.twilight.light.ui.settings.ExpressivePosition
 import moe.asahinahotaru.twilight.light.ui.settings.expressivePositionFor
+import androidx.compose.ui.graphics.Color
 import moe.asahinahotaru.twilight.light.ui.theme.ThemeMode
+import moe.asahinahotaru.twilight.light.ui.theme.ThemePaletteStyle
 import moe.asahinahotaru.twilight.light.ui.theme.ThemePreset
+import moe.asahinahotaru.twilight.light.ui.theme.formatHexColor
+import moe.asahinahotaru.twilight.light.ui.theme.parseHexColorArgb
 import moe.asahinahotaru.twilight.light.ui.theme.previewTokensFor
 import moe.asahinahotaru.twilight.light.ui.theme.resolveDarkTheme
 import kotlin.test.Test
@@ -366,14 +370,32 @@ class ProtocolParityTest {
 
         for (preset in listOf(
             ThemePreset.TWILIGHT_DARK,
+            ThemePreset.NIGHTCORD_INDIGO,
+            ThemePreset.NIGHTCORD_PLUM,
             ThemePreset.ASH,
             ThemePreset.ONYX,
             ThemePreset.PURE_BLACK,
             ThemePreset.MONET_DYNAMIC,
+            ThemePreset.CUSTOM_SEED,
         )) {
             assertTrue(previewTokensFor(preset, darkTheme = true).isDark)
             assertFalse(previewTokensFor(preset, darkTheme = false).isDark)
         }
+
+        val amoledTokens = previewTokensFor(
+            preset = ThemePreset.NIGHTCORD_INDIGO,
+            darkTheme = true,
+            paletteStyle = ThemePaletteStyle.EXPRESSIVE,
+            amoledPureBlack = true,
+        )
+        assertTrue(amoledTokens.isAmoled)
+        assertEquals(Color.Black, amoledTokens.chatBg)
+        assertEquals(Color.Black, amoledTokens.frameBg)
+
+        val customSeed = parseHexColorArgb("#289d8f")
+        assertEquals(0xFF289D8FL, customSeed)
+        assertEquals("#289D8F", formatHexColor(0xFF289D8FL))
+        assertEquals(null, parseHexColorArgb("not-a-color"))
 
         assertEquals(ExpressivePosition.SINGLE, expressivePositionFor(0, 1))
         assertEquals(ExpressivePosition.TOP, expressivePositionFor(0, 3))

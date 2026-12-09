@@ -395,4 +395,23 @@
     <string name="settings_summary_voice_muted">Output muted</string>
     <string name="settings_summary_voice_volume">Output %1$d%</string>
     <string name="settings_summary_dnd_active">Do Not Disturb active</string>
+    <string name="theme_nightcord_indigo">Indigo</string>
+    <string name="theme_nightcord_plum">Plum Orchid</string>
+    <string name="theme_custom_seed">Custom Color</string>
+    <string name="theme_palette_style_title">Palette Style</string>
+    <string name="palette_style_tonal">Tonal</string>
+    <string name="palette_style_vibrant">Vibrant</string>
+    <string name="palette_style_expressive">Expressive</string>
+    <string name="palette_style_neutral">Neutral</string>
+    <string name="palette_style_monochrome">Monochrome</string>
+    <string name="theme_custom_seed_title">Seed Color</string>
+    <string name="theme_custom_seed_hex_label">Hex Color (e.g. #7B6CE6)</string>
+    <string name="theme_amoled_title">AMOLED Pure Black</string>
+    <string name="theme_amoled_desc">Use pure black surfaces in dark mode while keeping cards elevated.</string>
+    <string name="settings_member_list_style_title">Member List Style</string>
+    <string name="member_list_style_cards">Expressive Cards</string>
+    <string name="member_list_style_classic">Classic Compact</string>
+    <string name="settings_font_scale_title">Text Scale (%1$d%)</string>
+    <string name="settings_reduce_motion_title">Reduce Motion</string>
+    <string name="settings_reduce_motion_desc">Minimize spring and transition animations across the interface.</string>
 </resources>

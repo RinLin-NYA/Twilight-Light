@@ -20,8 +20,11 @@ import moe.asahinahotaru.twilight.light.protocol.alerts.ChatDisplayPreferences
 import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatRoomProtocol
 import moe.asahinahotaru.twilight.light.storage.DatabaseManager
 import moe.asahinahotaru.twilight.light.storage.meta.Server_profile
+import moe.asahinahotaru.twilight.light.ui.theme.DEFAULT_CUSTOM_SEED_ARGB
+import moe.asahinahotaru.twilight.light.ui.theme.MemberListStyle
 import moe.asahinahotaru.twilight.light.ui.theme.MessageDensity
 import moe.asahinahotaru.twilight.light.ui.theme.ThemeMode
+import moe.asahinahotaru.twilight.light.ui.theme.ThemePaletteStyle
 import moe.asahinahotaru.twilight.light.ui.theme.ThemePreset
 
 enum class AppLanguage(val tag: String?) {
@@ -162,10 +165,51 @@ class AppMetaRepository(
         val raw = getSetting(KEY_THEME_PRESET) ?: return ThemePreset.TWILIGHT_DARK
         if (raw == "DISCORD_DARK") return ThemePreset.ASH
         if (raw == ThemePreset.LIGHT.name) return ThemePreset.TWILIGHT_DARK
+        if (raw == ThemePreset.PURE_BLACK.name) return ThemePreset.TWILIGHT_DARK
         return runCatching { ThemePreset.valueOf(raw) }.getOrDefault(ThemePreset.TWILIGHT_DARK)
     }
 
     fun setThemePreset(preset: ThemePreset) = setSetting(KEY_THEME_PRESET, preset.name)
+
+    fun getThemePaletteStyle(): ThemePaletteStyle {
+        val raw = getSetting(KEY_THEME_PALETTE_STYLE) ?: return ThemePaletteStyle.TONAL_SPOT
+        return runCatching { ThemePaletteStyle.valueOf(raw) }.getOrDefault(ThemePaletteStyle.TONAL_SPOT)
+    }
+
+    fun setThemePaletteStyle(style: ThemePaletteStyle) = setSetting(KEY_THEME_PALETTE_STYLE, style.name)
+
+    fun getCustomSeedColorArgb(): Long {
+        val raw = getSetting(KEY_CUSTOM_SEED_COLOR) ?: return DEFAULT_CUSTOM_SEED_ARGB
+        return raw.toLongOrNull() ?: DEFAULT_CUSTOM_SEED_ARGB
+    }
+
+    fun setCustomSeedColorArgb(argb: Long) = setSetting(KEY_CUSTOM_SEED_COLOR, argb.toString())
+
+    fun getAmoledPureBlack(): Boolean {
+        val raw = getSetting(KEY_AMOLED_PURE_BLACK)
+        if (raw != null) return raw == "true"
+        // Migrate legacy PURE_BLACK preset installs transparently
+        return getSetting(KEY_THEME_PRESET) == ThemePreset.PURE_BLACK.name
+    }
+
+    fun setAmoledPureBlack(enabled: Boolean) = setSetting(KEY_AMOLED_PURE_BLACK, enabled.toString())
+
+    fun getFontScale(): Float =
+        getSetting(KEY_FONT_SCALE)?.toFloatOrNull()?.coerceIn(0.85f, 1.40f) ?: 1.0f
+
+    fun setFontScale(scale: Float) =
+        setSetting(KEY_FONT_SCALE, scale.coerceIn(0.85f, 1.40f).toString())
+
+    fun getReduceMotion(): Boolean = getSetting(KEY_REDUCE_MOTION) == "true"
+
+    fun setReduceMotion(enabled: Boolean) = setSetting(KEY_REDUCE_MOTION, enabled.toString())
+
+    fun getMemberListStyle(): MemberListStyle {
+        val raw = getSetting(KEY_MEMBER_LIST_STYLE) ?: return MemberListStyle.EXPRESSIVE_CARDS
+        return runCatching { MemberListStyle.valueOf(raw) }.getOrDefault(MemberListStyle.EXPRESSIVE_CARDS)
+    }
+
+    fun setMemberListStyle(style: MemberListStyle) = setSetting(KEY_MEMBER_LIST_STYLE, style.name)
 
     fun getMessageDensity(): MessageDensity {
         val raw = getSetting(KEY_MESSAGE_DENSITY) ?: return MessageDensity.COZY
@@ -281,6 +325,12 @@ class AppMetaRepository(
         private const val KEY_ACTIVE_ACCOUNT_PREFIX = "active_account:"
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_THEME_PRESET = "theme_preset"
+        private const val KEY_THEME_PALETTE_STYLE = "theme_palette_style"
+        private const val KEY_CUSTOM_SEED_COLOR = "custom_seed_color"
+        private const val KEY_AMOLED_PURE_BLACK = "amoled_pure_black"
+        private const val KEY_FONT_SCALE = "font_scale"
+        private const val KEY_REDUCE_MOTION = "reduce_motion"
+        private const val KEY_MEMBER_LIST_STYLE = "member_list_style"
         private const val KEY_MESSAGE_DENSITY = "message_density"
         private const val KEY_APP_LANGUAGE = "app_language"
         private const val KEY_UI_SCALE_OVERRIDE = "ui_scale_override"

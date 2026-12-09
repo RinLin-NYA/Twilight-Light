@@ -10,9 +10,12 @@
 package moe.asahinahotaru.twilight.light.ui.settings
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -53,6 +56,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
 import moe.asahinahotaru.twilight.light.ui.kit.handCursor
+import moe.asahinahotaru.twilight.light.ui.theme.LocalReduceMotion
 import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightColors
 
 /**
@@ -79,7 +83,12 @@ fun expressiveAnimatedShape(
     outerRadius: Dp = 22.dp,
     innerRadius: Dp = 4.dp,
 ): RoundedCornerShape {
-    val spec = spring<Dp>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)
+    val reduceMotion = LocalReduceMotion.current
+    val spec: AnimationSpec<Dp> = if (reduceMotion) {
+        snap()
+    } else {
+        spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)
+    }
     val topTarget = if (selected || position == ExpressivePosition.SINGLE || position == ExpressivePosition.TOP) {
         outerRadius
     } else {
@@ -208,6 +217,11 @@ fun ExpressiveSettingsItem(
         shape = shape,
         color = animatedBg,
         tonalElevation = 0.dp,
+        border = if (colors.isAmoled && !selected) {
+            BorderStroke(0.75.dp, colors.divider.copy(alpha = 0.45f))
+        } else {
+            null
+        },
     ) {
         Column(
             modifier = Modifier
@@ -277,7 +291,7 @@ fun ExpressiveCategoryRow(
             ) {
                 Text(
                     text = title,
-                    color = colors.textPrimary,
+                    color = if (selected) colors.onSelected else colors.textPrimary,
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -285,7 +299,7 @@ fun ExpressiveCategoryRow(
                 )
                 Text(
                     text = subtitle,
-                    color = if (selected) colors.textPrimary.copy(alpha = 0.78f) else colors.textSecondary,
+                    color = if (selected) colors.onSelected.copy(alpha = 0.8f) else colors.textSecondary,
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -351,17 +365,13 @@ fun ExpressiveSwitchItem(
                 checked = checked,
                 onCheckedChange = if (enabled) onCheckedChange else null,
                 enabled = enabled,
-                thumbContent = if (checked) {
-                    {
-                        Icon(
-                            imageVector = TwilightIcons.Check,
-                            contentDescription = null,
-                            tint = colors.accent,
-                            modifier = Modifier.size(14.dp),
-                        )
-                    }
-                } else {
-                    null
+                thumbContent = {
+                    Icon(
+                        imageVector = if (checked) TwilightIcons.Check else TwilightIcons.Close,
+                        contentDescription = null,
+                        tint = if (checked) colors.accent else colors.elevatedBg,
+                        modifier = Modifier.size(13.dp),
+                    )
                 },
                 colors = SwitchDefaults.colors(
                     checkedThumbColor = colors.onAccent,
@@ -405,14 +415,14 @@ fun ExpressiveRadioItem(
             ) {
                 Text(
                     text = title,
-                    color = colors.textPrimary,
+                    color = if (selected) colors.onSelected else colors.textPrimary,
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 )
                 if (!description.isNullOrBlank()) {
                     Text(
                         text = description,
-                        color = colors.textSecondary,
+                        color = if (selected) colors.onSelected.copy(alpha = 0.8f) else colors.textSecondary,
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
@@ -455,7 +465,12 @@ fun <T> ExpressiveConnectedButtonGroup(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalTwilightColors.current
-    val spec = spring<Dp>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)
+    val reduceMotion = LocalReduceMotion.current
+    val spec: AnimationSpec<Dp> = if (reduceMotion) {
+        snap()
+    } else {
+        spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)
+    }
 
     Row(
         modifier = modifier.fillMaxWidth(),

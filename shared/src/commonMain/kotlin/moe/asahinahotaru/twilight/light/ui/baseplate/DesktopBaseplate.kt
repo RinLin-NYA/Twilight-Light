@@ -10,12 +10,17 @@
 package moe.asahinahotaru.twilight.light.ui.baseplate
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
@@ -36,6 +41,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
@@ -70,6 +76,7 @@ import moe.asahinahotaru.twilight.light.ui.members.MemberSidebar
 import moe.asahinahotaru.twilight.light.ui.sidebar.AccountAndVoiceDock
 import moe.asahinahotaru.twilight.light.ui.sidebar.ChannelSidebar
 import moe.asahinahotaru.twilight.light.ui.sidebar.ServerRail
+import moe.asahinahotaru.twilight.light.ui.theme.LocalReduceMotion
 import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightColors
 import org.jetbrains.compose.resources.stringResource
 import twilight_light.shared.generated.resources.Res
@@ -199,6 +206,7 @@ fun DesktopBaseplate(
                     MemberSidebar(
                         onlineMembers = state.onlineMembers,
                         offlineMembers = state.offlineMembers,
+                        memberListStyle = state.memberListStyle,
                         onMentionMember = { member ->
                             store.openProfileCard(member)
                         },
@@ -234,6 +242,7 @@ fun DesktopBaseplate(
             MemberSidebar(
                 onlineMembers = state.onlineMembers,
                 offlineMembers = state.offlineMembers,
+                memberListStyle = state.memberListStyle,
                 onMentionMember = { member ->
                     store.openProfileCard(member)
                     mediumMembersOverlayOpen = false
@@ -261,9 +270,14 @@ internal fun ChatCardSurface(
 
     Surface(
         modifier = modifier,
-        shape = if (isCompact) RoundedCornerShape(0.dp) else RoundedCornerShape(16.dp),
+        shape = if (isCompact) RoundedCornerShape(0.dp) else RoundedCornerShape(20.dp),
         color = colors.chatBg,
         tonalElevation = 0.dp,
+        border = if (!isCompact && colors.isAmoled) {
+            BorderStroke(1.dp, colors.divider.copy(alpha = 0.45f))
+        } else {
+            null
+        },
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             ChannelHeaderBar(
@@ -431,12 +445,36 @@ private fun PaneResizeHandle(
     onReset: () -> Unit,
 ) {
     val colors = LocalTwilightColors.current
+    val reduceMotion = LocalReduceMotion.current
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
+    var isDragging by remember { mutableStateOf(false) }
+    val active = isHovered || isDragging
+
+    val pillWidth by animateDpAsState(
+        targetValue = if (isDragging) 5.dp else 4.dp,
+        animationSpec = if (reduceMotion) snap() else tween(140),
+    )
+    val pillHeight by animateDpAsState(
+        targetValue = when {
+            isDragging -> 56.dp
+            isHovered -> 44.dp
+            else -> 28.dp
+        },
+        animationSpec = if (reduceMotion) snap() else tween(160),
+    )
+    val pillColor by animateColorAsState(
+        targetValue = when {
+            isDragging -> colors.accent
+            isHovered -> colors.accent.copy(alpha = 0.78f)
+            else -> colors.divider.copy(alpha = 0.45f)
+        },
+        animationSpec = if (reduceMotion) snap() else tween(160),
+    )
 
     Box(
         modifier = Modifier
-            .width(10.dp)
+            .width(12.dp)
             .fillMaxHeight()
             .hoverable(interactionSource)
             .horizontalResizeCursor()
@@ -446,21 +484,17 @@ private fun PaneResizeHandle(
             .draggable(
                 orientation = Orientation.Horizontal,
                 state = rememberDraggableState(onDelta = onDeltaPx),
+                onDragStarted = { isDragging = true },
+                onDragStopped = { isDragging = false },
             ),
         contentAlignment = Alignment.Center,
     ) {
-        AnimatedVisibility(
-            visible = isHovered,
-            enter = fadeIn(),
-            exit = fadeOut(),
-        ) {
-            Box(
-                modifier = Modifier
-                    .width(4.dp)
-                    .height(42.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(colors.accent.copy(alpha = 0.7f)),
-            )
-        }
+        Box(
+            modifier = Modifier
+                .width(if (active) pillWidth else 3.dp)
+                .height(pillHeight)
+                .clip(CircleShape)
+                .background(pillColor),
+        )
     }
 }

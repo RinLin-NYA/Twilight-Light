@@ -12,7 +12,9 @@ package moe.asahinahotaru.twilight.light.ui.sidebar
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -56,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import moe.asahinahotaru.twilight.light.config.ServerProfile
 import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
 import moe.asahinahotaru.twilight.light.ui.kit.handCursor
+import moe.asahinahotaru.twilight.light.ui.theme.LocalReduceMotion
 import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightColors
 import org.jetbrains.compose.resources.stringResource
 import twilight_light.shared.generated.resources.Res
@@ -213,12 +216,20 @@ private fun RailIconSlot(
     content: @Composable (isHovered: Boolean) -> Unit,
 ) {
     val colors = LocalTwilightColors.current
+    val reduceMotion = LocalReduceMotion.current
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
 
+    val dpSpec = if (reduceMotion) {
+        snap<Dp>()
+    } else {
+        spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium)
+    }
+    val colorSpec = if (reduceMotion) snap<Color>() else tween(160)
+
     val cornerRadius by animateDpAsState(
-        targetValue = if (selected || isHovered) 15.dp else 24.dp,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        targetValue = if (selected || isHovered) 16.dp else 24.dp,
+        animationSpec = dpSpec,
     )
     val indicatorHeight by animateDpAsState(
         targetValue = when {
@@ -226,10 +237,11 @@ private fun RailIconSlot(
             isHovered && showIndicatorOnHover -> 18.dp
             else -> 0.dp
         },
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        animationSpec = dpSpec,
     )
     val bgColor by animateColorAsState(
         targetValue = if (selected || isHovered) selectedContainer else idleContainer,
+        animationSpec = colorSpec,
     )
 
     Box(
