@@ -9,16 +9,8 @@
  */
 package moe.asahinahotaru.twilight.light.ui.members
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.hoverable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,14 +26,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,9 +43,12 @@ import androidx.compose.ui.unit.dp
 import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatUserProfile
 import moe.asahinahotaru.twilight.light.ui.components.UserAvatar
 import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightIconButton
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightIconButtonStyle
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightSegmentedListItem
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightStatusBadge
 import moe.asahinahotaru.twilight.light.ui.kit.handCursor
-import moe.asahinahotaru.twilight.light.ui.theme.LocalReduceMotion
-import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightColors
+import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightExtendedColors
 import moe.asahinahotaru.twilight.light.ui.theme.MemberListStyle
 import org.jetbrains.compose.resources.stringResource
 import twilight_light.shared.generated.resources.Res
@@ -66,9 +60,10 @@ import twilight_light.shared.generated.resources.members_online_header
 import twilight_light.shared.generated.resources.nav_members
 
 /**
- * Material 3 Expressive member roster card supporting both connected segmented cards
- * ([MemberListStyle.EXPRESSIVE_CARDS]) and classic compact rows ([MemberListStyle.CLASSIC_COMPACT]).
+ * Material 3 Expressive member roster card supporting native [TwilightSegmentedListItem]
+ * ([MemberListStyle.EXPRESSIVE_CARDS]) and classic compact pill rows ([MemberListStyle.CLASSIC_COMPACT]).
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun MemberSidebar(
     onlineMembers: List<ChatUserProfile>,
@@ -78,60 +73,52 @@ fun MemberSidebar(
     onCloseOverlay: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    val colors = LocalTwilightColors.current
+    val colorScheme = MaterialTheme.colorScheme
     val useCards = memberListStyle == MemberListStyle.EXPRESSIVE_CARDS
 
     Surface(
         modifier = modifier.fillMaxHeight(),
-        shape = RoundedCornerShape(20.dp),
-        color = colors.sidebarBg,
+        shape = MaterialTheme.shapes.large,
+        color = colorScheme.surfaceContainerLow,
+        contentColor = colorScheme.onSurface,
         tonalElevation = 0.dp,
-        border = if (colors.isAmoled) BorderStroke(1.dp, colors.divider.copy(alpha = 0.45f)) else null,
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             if (onCloseOverlay != null) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(52.dp)
-                        .padding(horizontal = 16.dp),
+                        .height(48.dp)
+                        .padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
                         text = "${stringResource(Res.string.nav_members)} (${onlineMembers.size})",
-                        color = colors.textPrimary,
+                        color = colorScheme.onSurface,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                     )
-                    Box(
-                        modifier = Modifier
-                            .size(30.dp)
-                            .clip(CircleShape)
-                            .background(colors.elevatedBg)
-                            .handCursor()
-                            .clickable(onClick = onCloseOverlay),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = TwilightIcons.Close,
-                            contentDescription = stringResource(Res.string.action_close),
-                            tint = colors.textSecondary,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
+                    TwilightIconButton(
+                        onClick = onCloseOverlay,
+                        icon = TwilightIcons.Close,
+                        contentDescription = stringResource(Res.string.action_close),
+                        style = TwilightIconButtonStyle.TONAL,
+                        compact = true,
+                    )
                 }
+                HorizontalDivider(color = colorScheme.outlineVariant.copy(alpha = 0.6f))
             }
 
             LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(if (useCards) 2.dp else 1.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(if (useCards) ListItemDefaults.SegmentedGap else 2.dp),
             ) {
                 item(key = "header-online") {
                     Text(
                         text = stringResource(Res.string.members_online_header, onlineMembers.size),
-                        color = colors.accent,
+                        color = colorScheme.primary,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
@@ -145,8 +132,8 @@ fun MemberSidebar(
                         member = member,
                         online = true,
                         useCard = useCards,
-                        isFirst = idx == 0,
-                        isLast = idx == onlineMembers.lastIndex,
+                        index = idx,
+                        count = onlineMembers.size,
                         onClick = { onMentionMember(member) },
                     )
                 }
@@ -156,7 +143,7 @@ fun MemberSidebar(
                         Spacer(modifier = Modifier.height(12.dp))
                         Text(
                             text = stringResource(Res.string.members_offline_header, offlineMembers.size),
-                            color = colors.textMuted,
+                            color = colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
@@ -170,8 +157,8 @@ fun MemberSidebar(
                             member = member,
                             online = false,
                             useCard = useCards,
-                            isFirst = idx == 0,
-                            isLast = idx == offlineMembers.lastIndex,
+                            index = idx,
+                            count = offlineMembers.size,
                             onClick = { onMentionMember(member) },
                         )
                     }
@@ -186,122 +173,142 @@ private fun MemberEntryRow(
     member: ChatUserProfile,
     online: Boolean,
     useCard: Boolean,
-    isFirst: Boolean,
-    isLast: Boolean,
+    index: Int,
+    count: Int,
     onClick: () -> Unit,
 ) {
-    val colors = LocalTwilightColors.current
-    val reduceMotion = LocalReduceMotion.current
-    val interactionSource = remember { MutableInteractionSource() }
-    val isHovered by interactionSource.collectIsHoveredAsState()
-
+    val colorScheme = MaterialTheme.colorScheme
+    val extended = LocalTwilightExtendedColors.current
     val label = member.displayName.ifBlank { member.id }
 
-    val rowShape = if (useCard) {
-        val topRadius = if (isFirst) 18.dp else 5.dp
-        val bottomRadius = if (isLast) 18.dp else 5.dp
-        RoundedCornerShape(
-            topStart = topRadius,
-            topEnd = topRadius,
-            bottomStart = bottomRadius,
-            bottomEnd = bottomRadius,
+    if (useCard) {
+        val cardColor = if (online) colorScheme.surfaceContainer else colorScheme.surfaceContainer.copy(alpha = 0.65f)
+        TwilightSegmentedListItem(
+            index = index,
+            count = count,
+            onClick = onClick,
+            containerColor = cardColor,
+            contentColor = if (online) colorScheme.onSurface else colorScheme.onSurfaceVariant,
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+            leadingContent = {
+                MemberAvatarWithDot(
+                    label = label,
+                    avatarUrl = member.avatarUrl,
+                    online = online,
+                    cutoutColor = colorScheme.surfaceContainer,
+                )
+            },
+            headlineContent = {
+                MemberLabelRow(
+                    label = label,
+                    member = member,
+                    online = online,
+                    extendedOnline = extended.online,
+                )
+            },
         )
     } else {
-        CircleShape
-    }
-
-    val targetBg = when {
-        useCard && isHovered -> colors.highestBg
-        useCard -> colors.elevatedBg.copy(alpha = if (online) 0.92f else 0.58f)
-        isHovered -> colors.hoverBg
-        else -> Color.Transparent
-    }
-    val animatedBg by animateColorAsState(
-        targetValue = targetBg,
-        animationSpec = if (reduceMotion) snap() else tween(140),
-    )
-
-    val statusBorderColor = if (useCard) colors.elevatedBg else colors.sidebarBg
-
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(rowShape)
-            .hoverable(interactionSource)
-            .handCursor()
-            .clickable(onClick = onClick),
-        shape = rowShape,
-        color = animatedBg,
-        border = if (useCard && colors.isAmoled) {
-            BorderStroke(0.75.dp, colors.divider.copy(alpha = 0.45f))
-        } else {
-            null
-        },
-    ) {
-        Row(
+        Surface(
+            onClick = onClick,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(
-                    horizontal = if (useCard) 11.dp else 9.dp,
-                    vertical = if (useCard) 8.dp else 6.dp,
-                ),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                .handCursor(),
+            shape = CircleShape,
+            color = Color.Transparent,
+            contentColor = if (online) colorScheme.onSurface else colorScheme.onSurfaceVariant,
         ) {
-            Box(modifier = Modifier.size(32.dp)) {
-                UserAvatar(
-                    displayName = label,
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                MemberAvatarWithDot(
+                    label = label,
                     avatarUrl = member.avatarUrl,
-                    size = 32.dp,
-                    containerColor = if (online) colors.primaryContainer else colors.highestBg,
-                    contentColor = if (online) colors.onPrimaryContainer else colors.textMuted,
-                    contentAlpha = if (online) 1f else 0.58f,
+                    online = online,
+                    cutoutColor = colorScheme.surfaceContainerLow,
                 )
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .size(10.dp)
-                        .clip(CircleShape)
-                        .background(if (online) colors.online else colors.textMuted)
-                        .border(2.dp, statusBorderColor, CircleShape),
+                MemberLabelRow(
+                    label = label,
+                    member = member,
+                    online = online,
+                    extendedOnline = extended.online,
+                    modifier = Modifier.weight(1f),
                 )
             }
+        }
+    }
+}
 
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    Text(
-                        text = label,
-                        color = if (online) colors.textPrimary else colors.textMuted,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = if (online) FontWeight.Medium else FontWeight.Normal,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    if (!member.authenticated) {
-                        Text(
-                            text = stringResource(Res.string.member_guest_badge),
-                            color = colors.textSecondary,
-                            style = MaterialTheme.typography.labelSmall,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(colors.highestBg)
-                                .padding(horizontal = 6.dp, vertical = 1.dp),
-                        )
-                    }
-                    if (member.isMobile && online) {
-                        Text(
-                            text = stringResource(Res.string.member_mobile_badge),
-                            color = colors.online,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                }
-            }
+@Composable
+private fun MemberAvatarWithDot(
+    label: String,
+    avatarUrl: String?,
+    online: Boolean,
+    cutoutColor: Color,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val extended = LocalTwilightExtendedColors.current
+    Box(modifier = Modifier.size(32.dp)) {
+        UserAvatar(
+            displayName = label,
+            avatarUrl = avatarUrl,
+            size = 32.dp,
+            containerColor = if (online) colorScheme.primaryContainer else colorScheme.surfaceContainerHighest,
+            contentColor = if (online) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant,
+            contentAlpha = if (online) 1f else 0.58f,
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .size(10.dp)
+                .clip(CircleShape)
+                .background(if (online) extended.online else colorScheme.outline)
+                .border(2.dp, cutoutColor, CircleShape),
+        )
+    }
+}
+
+@Composable
+private fun MemberLabelRow(
+    label: String,
+    member: ChatUserProfile,
+    online: Boolean,
+    extendedOnline: Color,
+    modifier: Modifier = Modifier,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = label,
+            color = if (online) colorScheme.onSurface else colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = if (online) FontWeight.Medium else FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        if (!member.authenticated) {
+            TwilightStatusBadge(
+                text = stringResource(Res.string.member_guest_badge),
+                containerColor = colorScheme.surfaceContainerHighest,
+                contentColor = colorScheme.onSurfaceVariant,
+                shape = CircleShape,
+            )
+        }
+        if (member.isMobile && online) {
+            Text(
+                text = stringResource(Res.string.member_mobile_badge),
+                color = extendedOnline,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
         }
     }
 }

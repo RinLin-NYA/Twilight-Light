@@ -9,15 +9,9 @@
  */
 package moe.asahinahotaru.twilight.light.ui.sidebar
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -34,12 +28,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,9 +56,14 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import moe.asahinahotaru.twilight.light.config.ServerProfile
 import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightTooltip
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightTooltipPosition
+import moe.asahinahotaru.twilight.light.ui.kit.animateTwilightColorAsState
+import moe.asahinahotaru.twilight.light.ui.kit.animateTwilightDpAsState
 import moe.asahinahotaru.twilight.light.ui.kit.handCursor
-import moe.asahinahotaru.twilight.light.ui.theme.LocalReduceMotion
-import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightColors
+import moe.asahinahotaru.twilight.light.ui.kit.twilightMorphingShape
+import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightExtendedColors
+import moe.asahinahotaru.twilight.light.ui.theme.contrastForegroundFor
 import org.jetbrains.compose.resources.stringResource
 import twilight_light.shared.generated.resources.Res
 import twilight_light.shared.generated.resources.nav_add_server_tooltip
@@ -68,8 +72,9 @@ import twilight_light.shared.generated.resources.server_menu_add
 import twilight_light.shared.generated.resources.server_menu_edit
 
 /**
- * 72dp Discord-style vertical server rail with a dedicated top DMs & Friends icon
- * (scoped to the active server), animated left-edge capsule indicators, and hover shape morphing.
+ * 72dp vertical server rail preserving the morphing squircle + edge capsule indicator identity,
+ * upgraded with Material 3 Expressive colors/motion, native [BadgedBox], desktop [TwilightTooltip]s,
+ * ripple feedback, and mobile long-press context menus.
  */
 @Composable
 fun ServerRail(
@@ -84,40 +89,42 @@ fun ServerRail(
     onAddServer: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val colors = LocalTwilightColors.current
+    val colorScheme = MaterialTheme.colorScheme
+    val extended = LocalTwilightExtendedColors.current
 
     Column(
         modifier = modifier
             .width(72.dp)
             .fillMaxHeight()
-            .background(colors.frameBg)
+            .background(colorScheme.surfaceContainerLowest)
             .padding(top = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // Top DMs & Friends icon (follows active server)
+        // Top DMs & Friends icon
+        val dmsTooltip = stringResource(Res.string.nav_dms_home_tooltip)
         RailIconSlot(
             selected = isDmSelected,
-            selectedContainer = colors.accent,
-            idleContainer = colors.elevatedBg,
+            selectedContainer = colorScheme.primary,
+            idleContainer = colorScheme.surfaceContainerHigh,
+            tooltip = dmsTooltip,
             badgeCount = dmUnreadCount,
             onClick = onSelectDms,
         ) {
             Icon(
                 imageVector = TwilightIcons.ChatBubble,
-                contentDescription = stringResource(Res.string.nav_dms_home_tooltip),
-                tint = if (isDmSelected) colors.onAccent else colors.textSecondary,
+                contentDescription = dmsTooltip,
+                tint = if (isDmSelected) colorScheme.onPrimary else colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(22.dp),
             )
         }
 
-        // Subtle separator pill between Home/DMs and Servers
-        Box(
+        HorizontalDivider(
             modifier = Modifier
                 .padding(vertical = 8.dp)
                 .width(32.dp)
-                .height(2.dp)
-                .clip(RoundedCornerShape(1.dp))
-                .background(colors.divider),
+                .clip(CircleShape),
+            thickness = 2.dp,
+            color = colorScheme.outlineVariant,
         )
 
         LazyColumn(
@@ -151,13 +158,15 @@ fun ServerRail(
                 ) {
                     RailIconSlot(
                         selected = selected,
-                        selectedContainer = colors.accent,
-                        idleContainer = colors.elevatedBg,
+                        selectedContainer = colorScheme.primary,
+                        idleContainer = colorScheme.surfaceContainerHigh,
+                        tooltip = server.name,
                         onClick = { onSelectServer(server.id) },
-                    ) {
+                        onLongClick = { showContextMenu = true },
+                    ) { isHovered ->
                         Text(
                             text = monogram,
-                            color = if (selected) colors.onAccent else colors.textPrimary,
+                            color = if (selected || isHovered) colorScheme.onPrimary else colorScheme.onSurface,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                         )
@@ -165,17 +174,42 @@ fun ServerRail(
                     DropdownMenu(
                         expanded = showContextMenu,
                         onDismissRequest = { showContextMenu = false },
-                        containerColor = colors.elevatedBg,
+                        shape = MaterialTheme.shapes.medium,
+                        containerColor = colorScheme.surfaceContainerHigh,
                     ) {
                         DropdownMenuItem(
-                            text = { Text("${server.name} · ${stringResource(Res.string.server_menu_edit)}", color = colors.textPrimary) },
+                            text = { Text("${server.name} · ${stringResource(Res.string.server_menu_edit)}", color = colorScheme.onSurface) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = TwilightIcons.Settings,
+                                    contentDescription = null,
+                                    tint = colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            },
+                            modifier = Modifier
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                .clip(MaterialTheme.shapes.small)
+                                .handCursor(),
                             onClick = {
                                 showContextMenu = false
                                 onEditServer(server)
                             },
                         )
                         DropdownMenuItem(
-                            text = { Text(stringResource(Res.string.server_menu_add), color = colors.accent) },
+                            text = { Text(stringResource(Res.string.server_menu_add), color = colorScheme.primary) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = TwilightIcons.Add,
+                                    contentDescription = null,
+                                    tint = colorScheme.primary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            },
+                            modifier = Modifier
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                .clip(MaterialTheme.shapes.small)
+                                .handCursor(),
                             onClick = {
                                 showContextMenu = false
                                 onAddServer()
@@ -186,17 +220,20 @@ fun ServerRail(
             }
 
             item(key = "add-server-button") {
+                val addTooltip = stringResource(Res.string.nav_add_server_tooltip)
+                val onOnline = remember(extended.online) { contrastForegroundFor(extended.online) }
                 RailIconSlot(
                     selected = false,
-                    selectedContainer = colors.online,
-                    idleContainer = colors.elevatedBg,
+                    selectedContainer = extended.online,
+                    idleContainer = colorScheme.surfaceContainerHigh,
+                    tooltip = addTooltip,
                     showIndicatorOnHover = false,
                     onClick = onAddServer,
                 ) { isHovered ->
                     Icon(
                         imageVector = TwilightIcons.Add,
-                        contentDescription = stringResource(Res.string.nav_add_server_tooltip),
-                        tint = if (isHovered) Color.White else colors.online,
+                        contentDescription = addTooltip,
+                        tint = if (isHovered) onOnline else extended.online,
                         modifier = Modifier.size(22.dp),
                     )
                 }
@@ -205,98 +242,94 @@ fun ServerRail(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun RailIconSlot(
     selected: Boolean,
     selectedContainer: Color,
     idleContainer: Color,
+    tooltip: String?,
     showIndicatorOnHover: Boolean = true,
     badgeCount: Int = 0,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
     content: @Composable (isHovered: Boolean) -> Unit,
 ) {
-    val colors = LocalTwilightColors.current
-    val reduceMotion = LocalReduceMotion.current
+    val colorScheme = MaterialTheme.colorScheme
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
 
-    val dpSpec = if (reduceMotion) {
-        snap<Dp>()
-    } else {
-        spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium)
-    }
-    val colorSpec = if (reduceMotion) snap<Color>() else tween(160)
-
-    val cornerRadius by animateDpAsState(
+    val cornerRadius by animateTwilightDpAsState(
         targetValue = if (selected || isHovered) 16.dp else 24.dp,
-        animationSpec = dpSpec,
+        fast = false,
     )
-    val indicatorHeight by animateDpAsState(
+    val indicatorHeight by animateTwilightDpAsState(
         targetValue = when {
             selected -> 36.dp
             isHovered && showIndicatorOnHover -> 18.dp
             else -> 0.dp
         },
-        animationSpec = dpSpec,
+        fast = false,
     )
-    val bgColor by animateColorAsState(
+    val bgColor by animateTwilightColorAsState(
         targetValue = if (selected || isHovered) selectedContainer else idleContainer,
-        animationSpec = colorSpec,
+        fast = true,
     )
+    val morphShape = twilightMorphingShape(cornerRadius)
 
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(48.dp)
-            .hoverable(interactionSource)
-            .handCursor()
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick,
-            ),
-        contentAlignment = Alignment.Center,
+    TwilightTooltip(
+        tooltip = tooltip,
+        position = TwilightTooltipPosition.END,
     ) {
-        if (indicatorHeight > 0.dp) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .offset(x = (-4).dp)
-                    .width(8.dp)
-                    .height(indicatorHeight)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(colors.textPrimary),
-            )
-        }
-
         Box(
             modifier = Modifier
-                .size(48.dp)
-                .clip(RoundedCornerShape(cornerRadius))
-                .background(bgColor),
+                .fillMaxWidth()
+                .height(48.dp),
             contentAlignment = Alignment.Center,
         ) {
-            content(isHovered)
-        }
-
-        if (badgeCount > 0) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 8.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(colors.danger)
-                    .border(2.dp, colors.frameBg, RoundedCornerShape(10.dp))
-                    .padding(horizontal = 5.dp, vertical = 1.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = if (badgeCount > 99) "99+" else badgeCount.toString(),
-                    color = Color.White,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
+            if (indicatorHeight > 0.dp) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .offset(x = (-4).dp)
+                        .width(8.dp)
+                        .height(indicatorHeight)
+                        .clip(CircleShape)
+                        .background(colorScheme.onSurface),
                 )
+            }
+
+            BadgedBox(
+                badge = {
+                    if (badgeCount > 0) {
+                        Badge(
+                            containerColor = colorScheme.error,
+                            contentColor = colorScheme.onError,
+                        ) {
+                            Text(if (badgeCount > 99) "99+" else badgeCount.toString())
+                        }
+                    }
+                },
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(morphShape)
+                        .hoverable(interactionSource)
+                        .handCursor()
+                        .combinedClickable(
+                            interactionSource = interactionSource,
+                            indication = ripple(),
+                            onClick = onClick,
+                            onLongClick = onLongClick,
+                        ),
+                    shape = morphShape,
+                    color = bgColor,
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        content(isHovered)
+                    }
+                }
             }
         }
     }

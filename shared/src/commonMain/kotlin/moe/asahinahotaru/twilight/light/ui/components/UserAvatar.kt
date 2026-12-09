@@ -31,23 +31,28 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import moe.asahinahotaru.twilight.light.ui.kit.animateTwilightFloatAsState
 
 /**
  * Circular user avatar that renders the remote SEKAI Pass avatar image via Coil when available,
- * gracefully falling back to the user's monogram initial while loading or for guests.
+ * smoothly crossfading over a monogram initial fallback while loading or for guests.
  */
 @Composable
 fun UserAvatar(
     displayName: String,
     avatarUrl: String?,
     size: Dp,
-    containerColor: Color,
-    contentColor: Color,
+    containerColor: Color = MaterialTheme.colorScheme.primaryContainer,
+    contentColor: Color = MaterialTheme.colorScheme.onPrimaryContainer,
     contentAlpha: Float = 1f,
     modifier: Modifier = Modifier,
 ) {
     val initial = displayName.trim().take(1).uppercase().ifEmpty { "?" }
     var imageLoaded by remember(avatarUrl) { mutableStateOf(false) }
+    val imageAlpha by animateTwilightFloatAsState(
+        targetValue = if (imageLoaded) 1f else 0f,
+        fast = true,
+    )
 
     Box(
         modifier = modifier
@@ -57,14 +62,14 @@ fun UserAvatar(
             .background(containerColor),
         contentAlignment = Alignment.Center,
     ) {
-        if (!imageLoaded) {
+        if (!imageLoaded || imageAlpha < 0.99f) {
             Text(
                 text = initial,
                 color = contentColor,
-                style = if (size >= 36.dp) {
-                    MaterialTheme.typography.titleSmall
-                } else {
-                    MaterialTheme.typography.labelMedium
+                style = when {
+                    size >= 36.dp -> MaterialTheme.typography.titleSmall
+                    size >= 24.dp -> MaterialTheme.typography.labelMedium
+                    else -> MaterialTheme.typography.labelSmall
                 },
                 fontWeight = FontWeight.Bold,
             )
@@ -78,6 +83,7 @@ fun UserAvatar(
                 onError = { imageLoaded = false },
                 modifier = Modifier
                     .fillMaxSize()
+                    .alpha(imageAlpha)
                     .clip(CircleShape),
             )
         }
