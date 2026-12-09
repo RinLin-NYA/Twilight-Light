@@ -9,11 +9,16 @@
  */
 package moe.asahinahotaru.twilight.light.ui.chat
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -34,23 +39,30 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -65,17 +77,21 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.number
@@ -85,6 +101,7 @@ import moe.asahinahotaru.twilight.light.domain.state.TwilightAppStore
 import moe.asahinahotaru.twilight.light.domain.state.TwilightUiState
 import moe.asahinahotaru.twilight.light.domain.state.WorkspaceSection
 import moe.asahinahotaru.twilight.light.protocol.alerts.ChatDisplayPreferences
+import moe.asahinahotaru.twilight.light.protocol.alerts.DoubleTapMessageAction
 import moe.asahinahotaru.twilight.light.protocol.alerts.MessageFoldPolicy
 import moe.asahinahotaru.twilight.light.protocol.alerts.TimestampFormatMode
 import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatUserProfile
@@ -107,20 +124,24 @@ import moe.asahinahotaru.twilight.light.ui.components.isViewportAtBottom
 import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
 import moe.asahinahotaru.twilight.light.ui.kit.copyTextToPlatformClipboard
 import moe.asahinahotaru.twilight.light.ui.kit.handCursor
+import moe.asahinahotaru.twilight.light.ui.theme.LocalReduceMotion
 import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightColors
 import moe.asahinahotaru.twilight.light.ui.theme.MessageDensity
 import org.jetbrains.compose.resources.stringResource
 import twilight_light.shared.generated.resources.Res
+import twilight_light.shared.generated.resources.action_close
 import twilight_light.shared.generated.resources.action_copy_text
 import twilight_light.shared.generated.resources.action_mention
+import twilight_light.shared.generated.resources.chat_action_view_profile
 import twilight_light.shared.generated.resources.chat_empty_timeline
 import twilight_light.shared.generated.resources.chat_load_older
 import twilight_light.shared.generated.resources.chat_loading_older
 import twilight_light.shared.generated.resources.chat_reply
-import twilight_light.shared.generated.resources.message_fold_collapse
-import twilight_light.shared.generated.resources.message_fold_expand
+import twilight_light.shared.generated.resources.chat_resume_reading_pill
 import twilight_light.shared.generated.resources.dm_select_hint
 import twilight_light.shared.generated.resources.managed_select_hint
+import twilight_light.shared.generated.resources.message_fold_collapse
+import twilight_light.shared.generated.resources.message_fold_expand
 import twilight_light.shared.generated.resources.nako_ai_badge
 import twilight_light.shared.generated.resources.nako_forwarded_by
 import twilight_light.shared.generated.resources.roleplay_badge
@@ -165,6 +186,7 @@ fun MessageTimeline(
     store: TwilightAppStore,
     scrollRegistry: TimelineScrollRegistry,
     isTouchPlatform: Boolean,
+    bottomOverlayPadding: Dp = 0.dp,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalTwilightColors.current
@@ -260,6 +282,69 @@ fun MessageTimeline(
         }
     }
 
+    // Auto-load older history seamlessly when scrolling near the top
+    val autoLoadEnabled = state.chatDisplayPreferences.autoLoadHistoryOnTop
+    LaunchedEffect(channelScopeKey, listState, autoLoadEnabled) {
+        if (!autoLoadEnabled) return@LaunchedEffect
+        snapshotFlow { listState.firstVisibleItemIndex }
+            .distinctUntilChanged()
+            .collect { firstVisible ->
+                val current = store.state.value
+                if (firstVisible <= 2 &&
+                    current.hasMoreHistory &&
+                    !current.loadingOlderHistory &&
+                    current.messages.isNotEmpty()
+                ) {
+                    store.loadOlderHistory()
+                }
+            }
+    }
+
+    // Preserve exact reading viewport when older messages prepend at the top
+    var prevFirstMessageId by remember(channelScopeKey) { mutableStateOf<String?>(null) }
+    var prevMessageCount by remember(channelScopeKey) { mutableIntStateOf(0) }
+    LaunchedEffect(channelScopeKey, state.messages.firstOrNull()?.messageId, state.messages.size) {
+        val previousFirst = prevFirstMessageId
+        val currentFirst = state.messages.firstOrNull()?.messageId
+        val currentCount = state.messages.size
+        if (previousFirst != null && currentFirst != null && previousFirst != currentFirst && currentCount > prevMessageCount) {
+            val shiftedIndex = state.messages.indexOfFirst { it.messageId == previousFirst }
+            if (shiftedIndex > 0) {
+                val headerOffset = if (state.hasMoreHistory) 1 else 0
+                val currentOffset = listState.firstVisibleItemScrollOffset
+                listState.scrollToItem(
+                    index = (shiftedIndex + headerOffset).coerceAtLeast(0),
+                    scrollOffset = currentOffset,
+                )
+            }
+        }
+        prevFirstMessageId = currentFirst
+        prevMessageCount = currentCount
+    }
+
+    // Debounced persistence of reading position anchor for cross-restart resume
+    val rememberReading = state.chatDisplayPreferences.rememberReadingPosition
+    LaunchedEffect(channelScopeKey, listState, rememberReading) {
+        if (!rememberReading) return@LaunchedEffect
+        snapshotFlow {
+            val headerOffset = if (store.state.value.hasMoreHistory) 1 else 0
+            val visible = listState.layoutInfo.visibleItemsInfo
+            val msgs = store.state.value.messages
+            val lastMsgIndex = visible
+                .map { it.index - headerOffset }
+                .filter { it in msgs.indices }
+                .maxOrNull()
+            lastMsgIndex?.let { msgs[it].messageId to msgs[it].createdAtMs }
+        }
+            .distinctUntilChanged()
+            .collectLatest { anchor ->
+                if (anchor != null) {
+                    delay(650L)
+                    store.saveCurrentReadingAnchor(anchor.first, anchor.second)
+                }
+            }
+    }
+
     var highlightedMessageId by remember(channelScopeKey) { mutableStateOf<String?>(null) }
     LaunchedEffect(state.jumpToMessageId, state.messages.size, state.hasMoreHistory) {
         val targetId = state.jumpToMessageId ?: return@LaunchedEffect
@@ -308,11 +393,22 @@ fun MessageTimeline(
         return
     }
 
+    val resumeAnchor = state.savedReadingAnchor?.takeIf { anchor ->
+        rememberReading &&
+            state.messages.size > 4 &&
+            state.messages.indexOfFirst { it.messageId == anchor.anchorMessageId }.let { idx ->
+                idx >= 0 && idx < state.messages.lastIndex - 2
+            }
+    }
+
     Box(modifier = modifier.fillMaxWidth()) {
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(top = 12.dp, bottom = 12.dp),
+            contentPadding = PaddingValues(
+                top = if (resumeAnchor != null) 48.dp else 12.dp,
+                bottom = 12.dp + bottomOverlayPadding,
+            ),
         ) {
             if (state.hasMoreHistory) {
                 item(key = "load-older-history") {
@@ -320,17 +416,25 @@ fun MessageTimeline(
                         modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        TextButton(
-                            onClick = store::loadOlderHistory,
-                            enabled = !state.loadingOlderHistory,
+                        Surface(
+                            shape = CircleShape,
+                            color = colors.elevatedBg,
+                            border = BorderStroke(1.dp, colors.divider.copy(alpha = 0.5f)),
                         ) {
-                            Text(
-                                if (state.loadingOlderHistory) {
-                                    stringResource(Res.string.chat_loading_older)
-                                } else {
-                                    stringResource(Res.string.chat_load_older)
-                                },
-                            )
+                            TextButton(
+                                onClick = store::loadOlderHistory,
+                                enabled = !state.loadingOlderHistory,
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                            ) {
+                                Text(
+                                    text = if (state.loadingOlderHistory) {
+                                        stringResource(Res.string.chat_loading_older)
+                                    } else {
+                                        stringResource(Res.string.chat_load_older)
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                            }
                         }
                     }
                 }
@@ -404,6 +508,60 @@ fun MessageTimeline(
             }
         }
 
+        // Floating top MD3E "Jump to last read" pill when returning to a channel with saved anchor
+        AnimatedVisibility(
+            visible = resumeAnchor != null,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 10.dp),
+        ) {
+            resumeAnchor?.let { anchor ->
+                Surface(
+                    shape = CircleShape,
+                    color = colors.primaryContainer,
+                    shadowElevation = 4.dp,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .padding(start = 14.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = stringResource(Res.string.chat_resume_reading_pill),
+                            color = colors.onPrimaryContainer,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .handCursor()
+                                .clickable {
+                                    store.requestJumpToMessage(anchor.anchorMessageId)
+                                    store.dismissReadingAnchorBanner()
+                                },
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(colors.onPrimaryContainer.copy(alpha = 0.14f))
+                                .handCursor()
+                                .clickable(onClick = store::dismissReadingAnchorBanner),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = TwilightIcons.Close,
+                                contentDescription = stringResource(Res.string.action_close),
+                                tint = colors.onPrimaryContainer,
+                                modifier = Modifier.size(13.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         val unreadNewCount = scrollEntry.snapshot.unreadNewCount
         val showJumpToLatest = unreadNewCount > 0 || !scrollEntry.snapshot.wasAtBottom
         JumpToLatestButton(
@@ -422,12 +580,12 @@ fun MessageTimeline(
             },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 12.dp),
+                .padding(bottom = 10.dp + bottomOverlayPadding),
         )
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun DiscordMessageRow(
     message: CachedMessageModel,
@@ -450,6 +608,8 @@ private fun DiscordMessageRow(
     onImageClick: (String) -> Unit,
 ) {
     val colors = LocalTwilightColors.current
+    val reduceMotion = LocalReduceMotion.current
+    val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val identity = remember(message.messageId, message.content, message.senderName, message.senderAvatarUrl, serverProfile.origin) {
         MessageIdentityResolver.resolve(message, serverProfile)
@@ -513,38 +673,59 @@ private fun DiscordMessageRow(
             }
             .then(
                 if (isTouchPlatform) {
+                    val doubleTapHandler: (() -> Unit)? = when (displayPrefs.doubleTapAction) {
+                        DoubleTapMessageAction.NONE -> null
+                        DoubleTapMessageAction.REPLY -> onReply
+                        DoubleTapMessageAction.COPY -> onCopyText
+                    }
                     Modifier
                         .combinedClickable(
                             onClick = {},
+                            onDoubleClick = doubleTapHandler,
                             onLongClick = { showContextMenu = true },
                         )
-                        .pointerInput(message.messageId) {
-                            awaitEachGesture {
-                                val down = awaitFirstDown(requireUnconsumed = false)
-                                val dragStart = awaitHorizontalTouchSlopOrCancellation(down.id) { change, over ->
-                                    if (over < 0f) change.consume()
-                                } ?: return@awaitEachGesture
-                                var lastX = dragStart.position.x
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                    if (!change.pressed) break
-                                    val dx = change.position.x - lastX
-                                    lastX = change.position.x
-                                    if (dx != 0f) {
+                        .then(
+                            if (displayPrefs.swipeToReplyEnabled) {
+                                Modifier.pointerInput(message.messageId, reduceMotion) {
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(requireUnconsumed = false)
+                                        val dragStart = awaitHorizontalTouchSlopOrCancellation(down.id) { change, over ->
+                                            if (over < 0f) change.consume()
+                                        } ?: return@awaitEachGesture
+                                        var lastX = dragStart.position.x
+                                        var crossedThreshold = false
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                            if (!change.pressed) break
+                                            val dx = change.position.x - lastX
+                                            lastX = change.position.x
+                                            if (dx != 0f) {
+                                                val next = (swipeOffsetX.value + dx).coerceIn(-96f, 0f)
+                                                if (!crossedThreshold && next <= -56f) {
+                                                    crossedThreshold = true
+                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                }
+                                                scope.launch { swipeOffsetX.snapTo(next) }
+                                            }
+                                            change.consume()
+                                        }
+                                        val triggered = swipeOffsetX.value <= -56f
+                                        val reboundSpec: AnimationSpec<Float> = if (reduceMotion) {
+                                            snap()
+                                        } else {
+                                            spring(stiffness = Spring.StiffnessMediumLow)
+                                        }
                                         scope.launch {
-                                            swipeOffsetX.snapTo((swipeOffsetX.value + dx).coerceIn(-96f, 0f))
+                                            if (triggered) onReply()
+                                            swipeOffsetX.animateTo(0f, reboundSpec)
                                         }
                                     }
-                                    change.consume()
                                 }
-                                val triggered = swipeOffsetX.value <= -56f
-                                scope.launch {
-                                    if (triggered) onReply()
-                                    swipeOffsetX.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
-                                }
-                            }
-                        }
+                            } else {
+                                Modifier
+                            },
+                        )
                 } else {
                     Modifier
                 },
@@ -755,80 +936,220 @@ private fun DiscordMessageRow(
             }
         }
 
-        // Desktop floating quick-action toolbar on hover
+        // Desktop floating MD3E connected ButtonGroup quick-action toolbar on hover
         if (!isTouchPlatform && isHovered && !showContextMenu) {
             Surface(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(end = 16.dp)
-                    .offset(y = (-10).dp),
-                shape = RoundedCornerShape(8.dp),
+                    .offset(y = (-12).dp),
+                shape = CircleShape,
                 color = colors.elevatedBg,
-                border = BorderStroke(1.dp, colors.divider),
-                shadowElevation = 4.dp,
+                border = BorderStroke(1.dp, colors.divider.copy(alpha = 0.55f)),
+                shadowElevation = 6.dp,
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 3.dp, vertical = 2.dp),
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 3.dp),
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     HoverActionIcon(
                         icon = TwilightIcons.Reply,
                         contentDescription = stringResource(Res.string.chat_reply),
+                        shape = RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp, topEnd = 5.dp, bottomEnd = 5.dp),
                         onClick = onReply,
                     )
                     HoverActionIcon(
                         icon = TwilightIcons.ContentCopy,
                         contentDescription = stringResource(Res.string.action_copy_text),
+                        shape = RoundedCornerShape(5.dp),
                         onClick = onCopyText,
                     )
                     HoverActionIcon(
                         icon = TwilightIcons.AlternateEmail,
                         contentDescription = stringResource(Res.string.action_mention),
+                        shape = RoundedCornerShape(topStart = 5.dp, bottomStart = 5.dp, topEnd = 16.dp, bottomEnd = 16.dp),
                         onClick = { onMentionUser(message.senderId.orEmpty(), message.senderName) },
                     )
                 }
             }
         }
 
-        // Context menu (right-click on desktop / long-press on mobile)
-        Box(modifier = Modifier.align(Alignment.TopEnd).padding(end = 24.dp)) {
-            DropdownMenu(
-                expanded = showContextMenu,
-                onDismissRequest = { showContextMenu = false },
-                containerColor = colors.elevatedBg,
-            ) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(Res.string.chat_reply), color = colors.textPrimary) },
-                    leadingIcon = {
-                        Icon(TwilightIcons.Reply, null, tint = colors.textSecondary, modifier = Modifier.size(18.dp))
-                    },
-                    onClick = {
-                        showContextMenu = false
-                        onReply()
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text(stringResource(Res.string.action_copy_text), color = colors.textPrimary) },
-                    leadingIcon = {
-                        Icon(TwilightIcons.ContentCopy, null, tint = colors.textSecondary, modifier = Modifier.size(18.dp))
-                    },
-                    onClick = {
-                        showContextMenu = false
-                        onCopyText()
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text(stringResource(Res.string.action_mention), color = colors.textPrimary) },
-                    leadingIcon = {
-                        Icon(TwilightIcons.AlternateEmail, null, tint = colors.textSecondary, modifier = Modifier.size(18.dp))
-                    },
-                    onClick = {
-                        showContextMenu = false
-                        onMentionUser(message.senderId.orEmpty(), message.senderName)
-                    },
-                )
+        // Context menu: Desktop DropdownMenu vs Mobile MD3E ModalBottomSheet segmented action cards
+        if (!isTouchPlatform) {
+            Box(modifier = Modifier.align(Alignment.TopEnd).padding(end = 24.dp)) {
+                DropdownMenu(
+                    expanded = showContextMenu,
+                    onDismissRequest = { showContextMenu = false },
+                    containerColor = colors.elevatedBg,
+                    shape = RoundedCornerShape(18.dp),
+                ) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(Res.string.chat_reply), color = colors.textPrimary) },
+                        leadingIcon = {
+                            Icon(TwilightIcons.Reply, null, tint = colors.textSecondary, modifier = Modifier.size(18.dp))
+                        },
+                        onClick = {
+                            showContextMenu = false
+                            onReply()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(Res.string.action_copy_text), color = colors.textPrimary) },
+                        leadingIcon = {
+                            Icon(TwilightIcons.ContentCopy, null, tint = colors.textSecondary, modifier = Modifier.size(18.dp))
+                        },
+                        onClick = {
+                            showContextMenu = false
+                            onCopyText()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(Res.string.action_mention), color = colors.textPrimary) },
+                        leadingIcon = {
+                            Icon(TwilightIcons.AlternateEmail, null, tint = colors.textSecondary, modifier = Modifier.size(18.dp))
+                        },
+                        onClick = {
+                            showContextMenu = false
+                            onMentionUser(message.senderId.orEmpty(), message.senderName)
+                        },
+                    )
+                }
             }
+        } else if (showContextMenu) {
+            val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden)
+            ModalBottomSheet(
+                onDismissRequest = { showContextMenu = false },
+                sheetState = sheetState,
+                containerColor = colors.elevatedBg,
+                contentColor = colors.textPrimary,
+                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(start = 18.dp, end = 18.dp, bottom = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    // Compact message preview card
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(20.dp),
+                        color = colors.sidebarBg,
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = identity.displayAuthor,
+                                    color = colors.textPrimary,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = formatTimestamp(message.createdAtMs, displayPrefs.timestampFormat),
+                                    color = colors.textMuted,
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            }
+                            Text(
+                                text = identity.displayContent.ifBlank { message.content },
+                                color = colors.textSecondary,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+
+                    // Segmented connected MD3E action cards
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        MessageSheetActionCard(
+                            icon = TwilightIcons.Reply,
+                            label = stringResource(Res.string.chat_reply),
+                            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 5.dp, bottomEnd = 5.dp),
+                            onClick = {
+                                showContextMenu = false
+                                onReply()
+                            },
+                        )
+                        MessageSheetActionCard(
+                            icon = TwilightIcons.ContentCopy,
+                            label = stringResource(Res.string.action_copy_text),
+                            shape = RoundedCornerShape(5.dp),
+                            onClick = {
+                                showContextMenu = false
+                                onCopyText()
+                            },
+                        )
+                        MessageSheetActionCard(
+                            icon = TwilightIcons.AlternateEmail,
+                            label = stringResource(Res.string.action_mention),
+                            shape = RoundedCornerShape(5.dp),
+                            onClick = {
+                                showContextMenu = false
+                                onMentionUser(message.senderId.orEmpty(), message.senderName)
+                            },
+                        )
+                        MessageSheetActionCard(
+                            icon = TwilightIcons.People,
+                            label = stringResource(Res.string.chat_action_view_profile),
+                            shape = RoundedCornerShape(topStart = 5.dp, topEnd = 5.dp, bottomStart = 20.dp, bottomEnd = 20.dp),
+                            onClick = {
+                                showContextMenu = false
+                                onOpenProfile(message)
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MessageSheetActionCard(
+    icon: ImageVector,
+    label: String,
+    shape: RoundedCornerShape,
+    onClick: () -> Unit,
+) {
+    val colors = LocalTwilightColors.current
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .clickable(onClick = onClick),
+        shape = shape,
+        color = colors.highestBg,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = colors.accent,
+                modifier = Modifier.size(20.dp),
+            )
+            Text(
+                text = label,
+                color = colors.textPrimary,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
+            )
         }
     }
 }
@@ -855,6 +1176,7 @@ private fun IdentityTag(
 private fun HoverActionIcon(
     icon: ImageVector,
     contentDescription: String?,
+    shape: RoundedCornerShape = CircleShape,
     onClick: () -> Unit,
 ) {
     val colors = LocalTwilightColors.current
@@ -863,9 +1185,9 @@ private fun HoverActionIcon(
 
     Box(
         modifier = Modifier
-            .size(28.dp)
-            .clip(RoundedCornerShape(6.dp))
-            .background(if (isHovered) colors.hoverBg else Color.Transparent)
+            .size(30.dp)
+            .clip(shape)
+            .background(if (isHovered) colors.highestBg else colors.sidebarBg.copy(alpha = 0.6f))
             .hoverable(interactionSource)
             .handCursor()
             .clickable(onClick = onClick),
@@ -874,7 +1196,7 @@ private fun HoverActionIcon(
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
-            tint = if (isHovered) colors.textPrimary else colors.textSecondary,
+            tint = if (isHovered) colors.accent else colors.textSecondary,
             modifier = Modifier.size(16.dp),
         )
     }

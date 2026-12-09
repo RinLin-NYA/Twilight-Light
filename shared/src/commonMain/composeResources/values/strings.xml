@@ -414,4 +414,8 @@
     <string name="settings_font_scale_title">Text Scale (%1$d%)</string>
     <string name="settings_reduce_motion_title">Reduce Motion</string>
     <string name="settings_reduce_motion_desc">Minimize spring and transition animations across the interface.</string>
+    <string name="chat_resume_reading_pill">Jump to last read</string>
+    <string name="chat_action_view_profile">View Profile</string>
+    <string name="chat_action_copy_message_id">Copy Message ID</string>
+    <string name="chat_sheet_actions_title">Message Actions</string>
 </resources>

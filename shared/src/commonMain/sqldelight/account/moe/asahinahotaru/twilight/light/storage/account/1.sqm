@@ -1,0 +1,8 @@
+CREATE TABLE IF NOT EXISTS channel_reading_anchor (
+    channel_kind TEXT NOT NULL,
+    channel_id TEXT NOT NULL,
+    anchor_message_id TEXT NOT NULL,
+    anchor_created_at_ms INTEGER NOT NULL,
+    updated_at_ms INTEGER NOT NULL,
+    PRIMARY KEY (channel_kind, channel_id)
+);

@@ -10,6 +10,9 @@
 package moe.asahinahotaru.twilight.light.ui.chat
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -20,8 +23,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -50,6 +55,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -62,6 +68,8 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
@@ -87,6 +95,7 @@ import moe.asahinahotaru.twilight.light.ui.components.RoleplayIdentityBar
 import moe.asahinahotaru.twilight.light.ui.components.StickerPickerPanel
 import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
 import moe.asahinahotaru.twilight.light.ui.kit.handCursor
+import moe.asahinahotaru.twilight.light.ui.theme.LocalReduceMotion
 import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightColors
 import org.jetbrains.compose.resources.stringResource
 import twilight_light.shared.generated.resources.Res
@@ -108,15 +117,34 @@ import kotlin.math.roundToInt
 fun ChatComposerBar(
     state: TwilightUiState,
     store: TwilightAppStore,
+    isTouchPlatform: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalTwilightColors.current
+    val reduceMotion = LocalReduceMotion.current
+    val density = LocalDensity.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val hasActiveChannel = when (state.workspaceSection) {
         WorkspaceSection.PUBLIC_ROOMS -> true
         WorkspaceSection.MANAGED_ROOMS -> state.activeManagedRoomId != null
         WorkspaceSection.DIRECT_MESSAGES -> state.activeDmId != null
     }
     if (!hasActiveChannel) return
+
+    // Learn OS keyboard height on mobile so switching to the sticker/emoji sheet feels seamless
+    val imeBottomPx = WindowInsets.ime.getBottom(density)
+    var rememberedImeHeightDp by remember { mutableStateOf(280.dp) }
+    LaunchedEffect(imeBottomPx) {
+        val imeDp = with(density) { imeBottomPx.toDp() }
+        if (imeDp >= 180.dp) {
+            rememberedImeHeightDp = imeDp.coerceIn(240.dp, 360.dp)
+        }
+    }
+    LaunchedEffect(state.showStickerPicker, isTouchPlatform) {
+        if (isTouchPlatform && state.showStickerPicker) {
+            keyboardController?.hide()
+        }
+    }
 
     val textFieldState = rememberTextFieldState(initialText = state.draftText)
     LaunchedEffect(state.draftText) {
@@ -242,7 +270,9 @@ fun ChatComposerBar(
         store.updateDraft(updated)
     }
 
-    var showFormatToolbar by remember { mutableStateOf(false) }
+    var showFormatToolbar by remember(state.chatDisplayPreferences.expandFormatToolbarByDefault) {
+        mutableStateOf(state.chatDisplayPreferences.expandFormatToolbarByDefault)
+    }
 
     fun wrapSelection(prefix: String, suffix: String = prefix) {
         val text = textFieldState.text.toString()
@@ -299,19 +329,30 @@ fun ChatComposerBar(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .navigationBarsPadding()
-            .imePadding()
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        AnimatedVisibility(visible = state.showStickerPicker) {
-            StickerPickerPanel(
-                stickers = state.stickers,
-                loading = state.stickersLoading,
-                onSelect = store::insertStickerIntoDraft,
-                emojiCatalog = state.emojiCatalog,
-                onSelectEmoji = store::insertEmojiIntoDraft,
+            .background(
+                Brush.verticalGradient(
+                    0f to Color.Transparent,
+                    0.26f to colors.chatBg.copy(alpha = 0.88f),
+                    1f to colors.chatBg,
+                ),
             )
+            .navigationBarsPadding()
+            .then(if (isTouchPlatform && state.showStickerPicker) Modifier else Modifier.imePadding())
+            .padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 10.dp)
+            .animateContentSize(animationSpec = if (reduceMotion) snap() else tween(180)),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (!isTouchPlatform) {
+            AnimatedVisibility(visible = state.showStickerPicker) {
+                StickerPickerPanel(
+                    stickers = state.stickers,
+                    loading = state.stickersLoading,
+                    onSelect = store::insertStickerIntoDraft,
+                    emojiCatalog = state.emojiCatalog,
+                    onSelectEmoji = store::insertEmojiIntoDraft,
+                    isTouchPlatform = false,
+                )
+            }
         }
 
         if (activeMentionQuery != null && mentionCandidates.isNotEmpty()) {
@@ -401,14 +442,16 @@ fun ChatComposerBar(
             )
         }
 
-        // Main unified rounded capsule
+        // Main unified rounded capsule (morphs smoothly when reply/format strips attach)
+        val hasAttachedBanner = state.replyTarget != null || showFormatToolbar || state.isInRoleplayRoom
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(if (hasAttachedBanner) 20.dp else 26.dp),
             color = colors.elevatedBg,
+            shadowElevation = 4.dp,
             border = BorderStroke(
                 width = 1.dp,
-                color = if (tooLong) colors.danger.copy(alpha = 0.7f) else colors.divider,
+                color = if (tooLong) colors.danger.copy(alpha = 0.75f) else colors.divider.copy(alpha = 0.55f),
             ),
         ) {
             Row(
@@ -692,6 +735,22 @@ fun ChatComposerBar(
                         modifier = Modifier.size(17.dp),
                     )
                 }
+            }
+        }
+
+        // Mobile IME-height-matched draggable expression/sticker sheet below the capsule
+        if (isTouchPlatform) {
+            AnimatedVisibility(visible = state.showStickerPicker) {
+                StickerPickerPanel(
+                    stickers = state.stickers,
+                    loading = state.stickersLoading,
+                    onSelect = store::insertStickerIntoDraft,
+                    emojiCatalog = state.emojiCatalog,
+                    onSelectEmoji = store::insertEmojiIntoDraft,
+                    isTouchPlatform = true,
+                    imeHeightDp = rememberedImeHeightDp,
+                    onDismiss = store::toggleStickerPicker,
+                )
             }
         }
     }

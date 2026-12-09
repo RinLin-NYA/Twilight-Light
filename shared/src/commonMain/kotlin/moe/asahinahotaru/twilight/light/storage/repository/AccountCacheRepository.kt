@@ -43,6 +43,14 @@ data class CachedDmConversationModel(
     val unreadCount: Int,
 )
 
+data class ReadingAnchorModel(
+    val channelKind: String,
+    val channelId: String,
+    val anchorMessageId: String,
+    val anchorCreatedAtMs: Long,
+    val updatedAtMs: Long,
+)
+
 data class CachedMessageModel(
     val messageId: String,
     val channelKind: String,
@@ -216,6 +224,7 @@ class AccountCacheRepository(
     fun clearChannelMessages(slotId: AccountSlotId, channelKind: String, channelId: String) {
         val queries = databaseManager.openAccountDatabase(slotId).accountCacheQueries
         queries.deleteMessagesByChannel(channelKind, channelId)
+        queries.deleteReadingAnchor(channelKind, channelId)
     }
 
     fun countAllMessages(slotId: AccountSlotId): Long {
@@ -226,6 +235,18 @@ class AccountCacheRepository(
     fun clearAllMessages(slotId: AccountSlotId) {
         val queries = databaseManager.openAccountDatabase(slotId).accountCacheQueries
         queries.deleteAllMessages()
+        queries.deleteAllReadingAnchors()
+    }
+
+    fun getAllMessagesByChannelAsc(
+        slotId: AccountSlotId,
+        channelKind: String,
+        channelId: String,
+    ): List<CachedMessageModel> {
+        val queries = databaseManager.openAccountDatabase(slotId).accountCacheQueries
+        return queries.selectAllMessagesByChannelAsc(channelKind, channelId)
+            .executeAsList()
+            .map { it.toCachedMessageModel() }
     }
 
     /**
@@ -340,6 +361,56 @@ class AccountCacheRepository(
             queries.deleteDraft(channelKind, channelId)
         } else {
             queries.upsertDraft(channelKind, channelId, content, nowMs)
+        }
+    }
+
+    fun getReadingAnchor(slotId: AccountSlotId, channelKind: String, channelId: String): ReadingAnchorModel? =
+        runCatching {
+            databaseManager.openAccountDatabase(slotId)
+                .accountCacheQueries
+                .selectReadingAnchor(channelKind, channelId)
+                .executeAsOneOrNull()
+                ?.let { row ->
+                    ReadingAnchorModel(
+                        channelKind = row.channel_kind,
+                        channelId = row.channel_id,
+                        anchorMessageId = row.anchor_message_id,
+                        anchorCreatedAtMs = row.anchor_created_at_ms,
+                        updatedAtMs = row.updated_at_ms,
+                    )
+                }
+        }.getOrNull()
+
+    fun saveReadingAnchor(
+        slotId: AccountSlotId,
+        channelKind: String,
+        channelId: String,
+        anchorMessageId: String,
+        anchorCreatedAtMs: Long,
+        nowMs: Long,
+    ) {
+        try {
+            databaseManager.openAccountDatabase(slotId)
+                .accountCacheQueries
+                .upsertReadingAnchor(
+                    channel_kind = channelKind,
+                    channel_id = channelId,
+                    anchor_message_id = anchorMessageId,
+                    anchor_created_at_ms = anchorCreatedAtMs,
+                    updated_at_ms = nowMs,
+                )
+        } catch (_: Exception) {
+            // Best-effort reading anchor persistence
+        }
+    }
+
+    fun clearReadingAnchor(slotId: AccountSlotId, channelKind: String, channelId: String) {
+        try {
+            databaseManager.openAccountDatabase(slotId)
+                .accountCacheQueries
+                .deleteReadingAnchor(channelKind, channelId)
+        } catch (_: Exception) {
+            // Best-effort reading anchor cleanup
         }
     }
 

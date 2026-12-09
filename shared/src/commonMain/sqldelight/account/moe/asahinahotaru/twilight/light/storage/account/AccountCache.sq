@@ -50,6 +50,15 @@ CREATE TABLE draft_entry (
     PRIMARY KEY (channel_kind, channel_id)
 );
 
+CREATE TABLE channel_reading_anchor (
+    channel_kind TEXT NOT NULL,
+    channel_id TEXT NOT NULL,
+    anchor_message_id TEXT NOT NULL,
+    anchor_created_at_ms INTEGER NOT NULL,
+    updated_at_ms INTEGER NOT NULL,
+    PRIMARY KEY (channel_kind, channel_id)
+);
+
 selectAllRooms:
 SELECT * FROM cached_room ORDER BY last_activity_at_ms DESC, room_id ASC;
 
@@ -67,6 +76,11 @@ SELECT * FROM cached_message
 WHERE channel_kind = ? AND channel_id = ?
 ORDER BY created_at_ms DESC
 LIMIT ?;
+
+selectAllMessagesByChannelAsc:
+SELECT * FROM cached_message
+WHERE channel_kind = ? AND channel_id = ?
+ORDER BY created_at_ms ASC;
 
 selectMessagesBefore:
 SELECT * FROM cached_message
@@ -132,3 +146,17 @@ VALUES (?, ?, ?, ?);
 
 deleteDraft:
 DELETE FROM draft_entry WHERE channel_kind = ? AND channel_id = ?;
+
+selectReadingAnchor:
+SELECT * FROM channel_reading_anchor WHERE channel_kind = ? AND channel_id = ?;
+
+upsertReadingAnchor:
+INSERT OR REPLACE INTO channel_reading_anchor(
+    channel_kind, channel_id, anchor_message_id, anchor_created_at_ms, updated_at_ms
+) VALUES (?, ?, ?, ?, ?);
+
+deleteReadingAnchor:
+DELETE FROM channel_reading_anchor WHERE channel_kind = ? AND channel_id = ?;
+
+deleteAllReadingAnchors:
+DELETE FROM channel_reading_anchor;

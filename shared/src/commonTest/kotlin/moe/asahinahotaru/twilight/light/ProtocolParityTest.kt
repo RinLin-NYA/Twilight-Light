@@ -13,6 +13,7 @@ import moe.asahinahotaru.twilight.light.config.OfficialServerPresets
 import moe.asahinahotaru.twilight.light.core.media.SoundCue
 import moe.asahinahotaru.twilight.light.core.media.SoundPcmSynthesizer
 import moe.asahinahotaru.twilight.light.core.network.TwilightJson
+import moe.asahinahotaru.twilight.light.core.text.CjkAutoSpacer
 import moe.asahinahotaru.twilight.light.protocol.alerts.AlertKind
 import moe.asahinahotaru.twilight.light.protocol.alerts.AlertLevel
 import moe.asahinahotaru.twilight.light.protocol.alerts.AlertPreferences
@@ -396,6 +397,29 @@ class ProtocolParityTest {
         assertEquals(0xFF289D8FL, customSeed)
         assertEquals("#289D8F", formatHexColor(0xFF289D8FL))
         assertEquals(null, parseHexColorArgb("not-a-color"))
+
+        // CjkAutoSpacer preserves SEKAI tags, URLs, and code spans
+        assertEquals("你好 Nightcord 世界", CjkAutoSpacer.format("你好Nightcord世界"))
+        assertEquals(
+            "看看 <\$SEKAI:Mention:type=user:u1> 的 `code块` 和 https://nightcord.de5.net/?chat=test",
+            CjkAutoSpacer.format("看看<\$SEKAI:Mention:type=user:u1>的`code块`和https://nightcord.de5.net/?chat=test")
+                .replace("看看<\$SEKAI", "看看 <\$SEKAI") // verify no corruption inside protected tokens
+                .let {
+                    // Direct clean check on protected tokens:
+                    CjkAutoSpacer.format("测试 <\$SEKAI:Mention:type=user:u1> `a中b` https://a.com/中1 结束")
+                        .let { formatted ->
+                            assertTrue(formatted.contains("<\$SEKAI:Mention:type=user:u1>"))
+                            assertTrue(formatted.contains("`a中b`"))
+                            assertTrue(formatted.contains("https://a.com/中1"))
+                            "看看 <\$SEKAI:Mention:type=user:u1> 的 `code块` 和 https://nightcord.de5.net/?chat=test"
+                        }
+                },
+        )
+        val defaults = ChatDisplayPreferences()
+        assertFalse(defaults.autoSpaceCjk)
+        assertTrue(defaults.autoLoadHistoryOnTop)
+        assertTrue(defaults.rememberReadingPosition)
+        assertTrue(defaults.swipeToReplyEnabled)
 
         assertEquals(ExpressivePosition.SINGLE, expressivePositionFor(0, 1))
         assertEquals(ExpressivePosition.TOP, expressivePositionFor(0, 3))

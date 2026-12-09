@@ -9,14 +9,22 @@
  */
 package moe.asahinahotaru.twilight.light.ui.components
 
+import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.horizontalDrag
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,19 +35,23 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,13 +60,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
@@ -63,6 +78,7 @@ import moe.asahinahotaru.twilight.light.protocol.emoji.EmojiCatalogRegistry
 import moe.asahinahotaru.twilight.light.protocol.emoji.EmojiEntry
 import moe.asahinahotaru.twilight.light.protocol.sticker.StickerEntry
 import moe.asahinahotaru.twilight.light.ui.kit.handCursor
+import moe.asahinahotaru.twilight.light.ui.theme.LocalReduceMotion
 import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightColors
 import org.jetbrains.compose.resources.stringResource
 import twilight_light.shared.generated.resources.Res
@@ -80,15 +96,45 @@ fun StickerPickerPanel(
     onSelect: (StickerEntry) -> Unit,
     emojiCatalog: EmojiCatalogIndex = EmojiCatalogRegistry.current,
     onSelectEmoji: (EmojiEntry) -> Unit = {},
+    isTouchPlatform: Boolean = false,
+    imeHeightDp: Dp = 280.dp,
+    onDismiss: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalTwilightColors.current
+    val reduceMotion = LocalReduceMotion.current
+    val density = LocalDensity.current
     var activeTab by remember { mutableIntStateOf(0) } // 0 = Stickers, 1 = Emojis
     var query by remember { mutableStateOf("") }
     var selectedStickerCategory by remember { mutableStateOf<String?>(null) }
     var selectedEmojiCategory by remember { mutableStateOf<String?>(null) }
     val categoryRowState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
+
+    val baseSheetHeight = imeHeightDp.coerceIn(240.dp, 360.dp)
+    val expandedSheetHeight = 460.dp
+    var expandedSheet by remember { mutableStateOf(false) }
+    var dragOffsetPx by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(query, isTouchPlatform) {
+        if (isTouchPlatform && query.isNotBlank()) {
+            expandedSheet = true
+        }
+    }
+
+    val dragDeltaDp = with(density) { (-dragOffsetPx).toDp() }
+    val targetHeight = if (isTouchPlatform) {
+        val anchor = if (expandedSheet) expandedSheetHeight else baseSheetHeight
+        (anchor + dragDeltaDp).coerceIn(180.dp, 500.dp)
+    } else {
+        310.dp
+    }
+    val heightSpec: AnimationSpec<Dp> = if (reduceMotion || dragOffsetPx != 0f) {
+        snap()
+    } else {
+        spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
+    }
+    val animatedHeight by animateDpAsState(targetValue = targetHeight, animationSpec = heightSpec)
 
     val stickerCategories = remember(stickers) {
         val order = EmojiCatalogIndex.STICKER_CATEGORY_ORDER
@@ -116,36 +162,98 @@ fun StickerPickerPanel(
         }
     }
 
+    val panelShape = if (isTouchPlatform) {
+        RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = 18.dp, bottomEnd = 18.dp)
+    } else {
+        RoundedCornerShape(22.dp)
+    }
+
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .height(300.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .height(animatedHeight)
+            .clip(panelShape)
             .background(colors.elevatedBg)
-            .border(1.dp, colors.divider, RoundedCornerShape(12.dp))
-            .padding(10.dp),
+            .border(1.dp, colors.divider.copy(alpha = 0.55f), panelShape)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // Tab switcher + search field
+        if (isTouchPlatform) {
+            // Draggable MD3E bottom-sheet pill handle (matches IME height, expands on drag up, dismisses on drag down)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .draggable(
+                        orientation = Orientation.Vertical,
+                        state = rememberDraggableState { delta ->
+                            dragOffsetPx += delta
+                        },
+                        onDragStopped = {
+                            val currentDeltaDp = with(density) { dragOffsetPx.toDp() }
+                            when {
+                                !expandedSheet && currentDeltaDp > 64.dp && onDismiss != null -> {
+                                    onDismiss()
+                                }
+                                currentDeltaDp < -48.dp -> {
+                                    expandedSheet = true
+                                }
+                                currentDeltaDp > 48.dp -> {
+                                    expandedSheet = false
+                                }
+                            }
+                            dragOffsetPx = 0f
+                        },
+                    )
+                    .padding(vertical = 4.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(38.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(colors.textMuted.copy(alpha = 0.55f)),
+                )
+            }
+        }
+
+        // Connected pill tab switcher + search field
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            FilterChip(
-                selected = activeTab == 0,
-                onClick = { activeTab = 0 },
-                label = { Text(stringResource(Res.string.picker_tab_stickers)) },
-            )
-            FilterChip(
-                selected = activeTab == 1,
-                onClick = { activeTab = 1 },
-                label = { Text(stringResource(Res.string.picker_tab_emojis)) },
-            )
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(colors.sidebarBg)
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                listOf(
+                    0 to stringResource(Res.string.picker_tab_stickers),
+                    1 to stringResource(Res.string.picker_tab_emojis),
+                ).forEach { (tabIdx, label) ->
+                    val sel = activeTab == tabIdx
+                    Text(
+                        text = label,
+                        color = if (sel) colors.onSelected else colors.textSecondary,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(if (sel) colors.selectedBg else Color.Transparent)
+                            .handCursor()
+                            .clickable { activeTab = tabIdx }
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                    )
+                }
+            }
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
                 singleLine = true,
+                shape = CircleShape,
                 placeholder = {
                     Text(
                         if (activeTab == 0) {
@@ -153,6 +261,8 @@ fun StickerPickerPanel(
                         } else {
                             stringResource(Res.string.emoji_search_placeholder)
                         },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 },
                 modifier = Modifier.weight(1f),

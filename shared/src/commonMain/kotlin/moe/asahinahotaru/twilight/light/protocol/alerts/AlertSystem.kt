@@ -70,12 +70,27 @@ enum class TimestampFormatMode {
 }
 
 @Serializable
+enum class DoubleTapMessageAction {
+    NONE,
+    REPLY,
+    COPY,
+}
+
+@Serializable
 data class ChatDisplayPreferences(
     val foldLongMessages: Boolean = true,
     val collapseCodeBlocksByDefault: Boolean = false,
     val maskSpoilersByDefault: Boolean = true,
     val sendShortcut: SendShortcutMode = SendShortcutMode.ENTER_TO_SEND,
     val timestampFormat: TimestampFormatMode = TimestampFormatMode.SMART_RELATIVE,
+    val autoSpaceCjk: Boolean = false,
+    val autoLoadHistoryOnTop: Boolean = true,
+    val rememberReadingPosition: Boolean = true,
+    val swipeToReplyEnabled: Boolean = true,
+    val doubleTapAction: DoubleTapMessageAction = DoubleTapMessageAction.NONE,
+    val expandFormatToolbarByDefault: Boolean = false,
+    val mediaAutoAnimate: Boolean = true,
+    val nakoStreamingEnabled: Boolean = true,
 )
 
 @Serializable

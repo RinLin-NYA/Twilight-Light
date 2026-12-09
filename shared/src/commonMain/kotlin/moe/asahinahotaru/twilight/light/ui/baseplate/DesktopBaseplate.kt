@@ -52,6 +52,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -60,6 +61,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -423,18 +425,33 @@ internal fun ChatCardSurface(
                 }
             }
 
-            MessageTimeline(
-                state = state,
-                store = store,
-                scrollRegistry = scrollRegistry,
-                isTouchPlatform = isTouchPlatform,
-                modifier = Modifier.weight(1f),
-            )
+            val localDensity = LocalDensity.current
+            var composerHeightPx by remember { mutableIntStateOf(0) }
+            val composerOverlayDp = with(localDensity) { composerHeightPx.toDp() }
 
-            ChatComposerBar(
-                state = state,
-                store = store,
-            )
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+            ) {
+                MessageTimeline(
+                    state = state,
+                    store = store,
+                    scrollRegistry = scrollRegistry,
+                    isTouchPlatform = isTouchPlatform,
+                    bottomOverlayPadding = composerOverlayDp,
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                ChatComposerBar(
+                    state = state,
+                    store = store,
+                    isTouchPlatform = isTouchPlatform,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .onSizeChanged { composerHeightPx = it.height },
+                )
+            }
         }
     }
 }

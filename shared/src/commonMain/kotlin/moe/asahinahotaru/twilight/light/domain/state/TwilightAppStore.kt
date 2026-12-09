@@ -42,6 +42,7 @@ import moe.asahinahotaru.twilight.light.core.platform.PickedFile
 import moe.asahinahotaru.twilight.light.core.platform.PlatformClipboardMedia
 import moe.asahinahotaru.twilight.light.core.platform.PlatformFilePicker
 import moe.asahinahotaru.twilight.light.core.platform.PlatformInfo
+import moe.asahinahotaru.twilight.light.core.text.CjkAutoSpacer
 import moe.asahinahotaru.twilight.light.core.voice.VoiceMediaEngine
 import moe.asahinahotaru.twilight.light.protocol.alerts.AlertKind
 import moe.asahinahotaru.twilight.light.protocol.alerts.AlertLevel
@@ -100,6 +101,7 @@ import moe.asahinahotaru.twilight.light.storage.repository.CachedDmConversationM
 import moe.asahinahotaru.twilight.light.storage.repository.CachedMessageModel
 import moe.asahinahotaru.twilight.light.storage.repository.CachedRoomModel
 import moe.asahinahotaru.twilight.light.storage.repository.DeliveryState
+import moe.asahinahotaru.twilight.light.storage.repository.ReadingAnchorModel
 import moe.asahinahotaru.twilight.light.ui.theme.DEFAULT_CUSTOM_SEED_ARGB
 import moe.asahinahotaru.twilight.light.ui.theme.MemberListStyle
 import moe.asahinahotaru.twilight.light.ui.theme.MessageDensity
@@ -195,6 +197,7 @@ data class TwilightUiState(
     val emojiCatalog: EmojiCatalogIndex = EmojiCatalogIndex.FALLBACK,
     val showMessageSearchDialog: Boolean = false,
     val jumpToMessageId: String? = null,
+    val savedReadingAnchor: ReadingAnchorModel? = null,
     val alertPreferences: AlertPreferences = AlertPreferences(),
     val chatDisplayPreferences: ChatDisplayPreferences = ChatDisplayPreferences(),
     val inboxAlerts: List<InboxAlertItem> = emptyList(),
@@ -782,6 +785,11 @@ class TwilightAppStore(
                     AccountCacheRepository.CHANNEL_ROOM,
                     current.activeRoomId,
                 )
+                val readingAnchor = loadSavedAnchor(
+                    current.activeSlot,
+                    AccountCacheRepository.CHANNEL_ROOM,
+                    current.activeRoomId,
+                )
                 _state.update {
                     it.copy(
                         workspaceSection = section,
@@ -790,6 +798,7 @@ class TwilightAppStore(
                         replyTarget = null,
                         visibilityConsent = null,
                         hasMoreHistory = hasLocalOlder || it.isAuthenticated,
+                        savedReadingAnchor = readingAnchor,
                         presence = RoomPresenceState(),
                     )
                 }
@@ -894,6 +903,11 @@ class TwilightAppStore(
             channelId = normalized,
         )
 
+        val readingAnchor = loadSavedAnchor(
+            currentState.activeSlot,
+            AccountCacheRepository.CHANNEL_ROOM,
+            normalized,
+        )
         _state.update {
             it.copy(
                 workspaceSection = WorkspaceSection.PUBLIC_ROOMS,
@@ -903,6 +917,7 @@ class TwilightAppStore(
                 presence = RoomPresenceState(),
                 hasMoreHistory = hasLocalOlder || it.isAuthenticated,
                 loadingOlderHistory = false,
+                savedReadingAnchor = readingAnchor,
                 draftText = nextDraft,
                 replyTarget = null,
                 visibilityConsent = null,
@@ -1146,6 +1161,11 @@ class TwilightAppStore(
         managedOldestSeq = cached
             .mapNotNull { AccountCacheRepository.extractManagedSeq(roomId, it.messageId) }
             .minOrNull() ?: Long.MAX_VALUE
+        val readingAnchor = loadSavedAnchor(
+            current.activeSlot,
+            AccountCacheRepository.CHANNEL_MANAGED_ROOM,
+            roomId,
+        )
         _state.update {
             it.copy(
                 workspaceSection = WorkspaceSection.MANAGED_ROOMS,
@@ -1153,6 +1173,7 @@ class TwilightAppStore(
                 messages = cached,
                 draftText = draft,
                 replyTarget = null,
+                savedReadingAnchor = readingAnchor,
                 visibilityConsent = null,
                 presence = RoomPresenceState(),
                 hasMoreHistory = hasLocalOlder,
@@ -1881,6 +1902,11 @@ class TwilightAppStore(
         dmOldestSeq = cachedSeqs.minOrNull() ?: Long.MAX_VALUE
         dmLatestSeq = cachedSeqs.maxOrNull() ?: 0L
 
+        val readingAnchor = loadSavedAnchor(
+            current.activeSlot,
+            AccountCacheRepository.CHANNEL_DM,
+            conversationId,
+        )
         _state.update {
             it.copy(
                 workspaceSection = WorkspaceSection.DIRECT_MESSAGES,
@@ -1888,6 +1914,7 @@ class TwilightAppStore(
                 messages = cached,
                 draftText = draft,
                 replyTarget = null,
+                savedReadingAnchor = readingAnchor,
                 visibilityConsent = null,
                 presence = RoomPresenceState(),
                 hasMoreHistory = hasLocalOlder || (dmOldestSeq > 1L && dmOldestSeq != Long.MAX_VALUE),
@@ -2119,6 +2146,48 @@ class TwilightAppStore(
 
     fun clearJumpToMessage() {
         _state.update { it.copy(jumpToMessageId = null) }
+    }
+
+    fun saveCurrentReadingAnchor(anchorMessageId: String, anchorCreatedAtMs: Long) {
+        val current = _state.value
+        if (!current.chatDisplayPreferences.rememberReadingPosition) return
+        val (kind, id) = activeChannelTuple(current) ?: return
+        val now = Clock.System.now().toEpochMilliseconds()
+        cacheRepository.saveReadingAnchor(
+            slotId = current.activeSlot,
+            channelKind = kind,
+            channelId = id,
+            anchorMessageId = anchorMessageId,
+            anchorCreatedAtMs = anchorCreatedAtMs,
+            nowMs = now,
+        )
+    }
+
+    fun dismissReadingAnchorBanner() {
+        _state.update { it.copy(savedReadingAnchor = null) }
+    }
+
+    fun clearCurrentNakoContext() {
+        val current = _state.value
+        val now = Clock.System.now().toEpochMilliseconds()
+        val scopeKey = when (current.workspaceSection) {
+            WorkspaceSection.PUBLIC_ROOMS -> "room:${current.activeRoomId}"
+            WorkspaceSection.MANAGED_ROOMS -> "managed:${current.activeManagedRoomId ?: return}"
+            WorkspaceSection.DIRECT_MESSAGES -> "dm:${current.activeDmId ?: return}"
+        }
+        cacheRepository.saveNakoClearTimestamp(current.activeSlot, scopeKey, now)
+        _state.update { it.copy(statusBanner = "Cleared Nako AI conversation context for this channel.") }
+    }
+
+    private fun loadSavedAnchor(slotId: AccountSlotId, channelKind: String, channelId: String): ReadingAnchorModel? {
+        if (!_state.value.chatDisplayPreferences.rememberReadingPosition) return null
+        return cacheRepository.getReadingAnchor(slotId, channelKind, channelId)
+    }
+
+    private fun activeChannelTuple(state: TwilightUiState): Pair<String, String>? = when (state.workspaceSection) {
+        WorkspaceSection.PUBLIC_ROOMS -> AccountCacheRepository.CHANNEL_ROOM to state.activeRoomId
+        WorkspaceSection.MANAGED_ROOMS -> state.activeManagedRoomId?.let { AccountCacheRepository.CHANNEL_MANAGED_ROOM to it }
+        WorkspaceSection.DIRECT_MESSAGES -> state.activeDmId?.let { AccountCacheRepository.CHANNEL_DM to it }
     }
 
     fun createRandomPrivateRoom() {
@@ -2550,8 +2619,13 @@ class TwilightAppStore(
 
     fun sendCurrentDraft() {
         val current = _state.value
-        val rawBody = current.draftText.trim()
-        if (rawBody.isEmpty()) return
+        val trimmed = current.draftText.trim()
+        if (trimmed.isEmpty()) return
+        val rawBody = if (current.chatDisplayPreferences.autoSpaceCjk && !trimmed.startsWith("/")) {
+            CjkAutoSpacer.format(trimmed)
+        } else {
+            trimmed
+        }
 
         when (current.workspaceSection) {
             WorkspaceSection.PUBLIC_ROOMS -> sendPublicRoomMessage(current, rawBody)
@@ -3098,11 +3172,17 @@ class TwilightAppStore(
             RoleplayProtocol.DEFAULT_ROLES + roleplayCustom,
         )
 
+        val initialReadingAnchor = loadSavedAnchor(
+            resolvedSlot,
+            AccountCacheRepository.CHANNEL_ROOM,
+            initialRoomId,
+        )
         _state.update {
             it.copy(
                 activeServer = server,
                 activeSlot = resolvedSlot,
                 accountsForServer = accounts,
+                savedReadingAnchor = initialReadingAnchor,
                 workspaceSection = WorkspaceSection.PUBLIC_ROOMS,
                 guestNickname = nickname,
                 rooms = cachedRooms,
@@ -3215,6 +3295,11 @@ class TwilightAppStore(
                     AccountCacheRepository.CHANNEL_ROOM,
                     nextRoomId,
                 )
+                val switchedReadingAnchor = loadSavedAnchor(
+                    resolvedSlot,
+                    AccountCacheRepository.CHANNEL_ROOM,
+                    nextRoomId,
+                )
                 _state.update {
                     it.copy(
                         rooms = merged,
@@ -3222,6 +3307,7 @@ class TwilightAppStore(
                         messages = switchedCached,
                         draftText = switchedDraft,
                         hasMoreHistory = switchedHasOlder || it.isAuthenticated,
+                        savedReadingAnchor = switchedReadingAnchor,
                     )
                 }
             } else {

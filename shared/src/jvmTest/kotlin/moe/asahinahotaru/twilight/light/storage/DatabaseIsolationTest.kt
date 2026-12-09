@@ -288,6 +288,21 @@ class DatabaseIsolationTest {
                 listOf(confirmedDm),
             )
             assertEquals(setOf(pendingDmId), removedDmPending)
+
+            // 6. Persistent reading anchor & full chronological export query
+            cacheRepo.saveReadingAnchor(
+                slotId = slot,
+                channelKind = AccountCacheRepository.CHANNEL_ROOM,
+                channelId = roomId,
+                anchorMessageId = page2.last().messageId,
+                anchorCreatedAtMs = page2.last().createdAtMs,
+                nowMs = 1_700_000_500_000L,
+            )
+            val savedAnchor = cacheRepo.getReadingAnchor(slot, AccountCacheRepository.CHANNEL_ROOM, roomId)
+            assertEquals(page2.last().messageId, savedAnchor?.anchorMessageId)
+            assertEquals(231, cacheRepo.getAllMessagesByChannelAsc(slot, AccountCacheRepository.CHANNEL_ROOM, roomId).size)
+            cacheRepo.clearReadingAnchor(slot, AccountCacheRepository.CHANNEL_ROOM, roomId)
+            assertEquals(null, cacheRepo.getReadingAnchor(slot, AccountCacheRepository.CHANNEL_ROOM, roomId))
             cacheRepo.upsertMessages(slot, listOf(confirmedDm))
 
             val dmRows = cacheRepo.getRecentMessages(slot, AccountCacheRepository.CHANNEL_DM, convId)
