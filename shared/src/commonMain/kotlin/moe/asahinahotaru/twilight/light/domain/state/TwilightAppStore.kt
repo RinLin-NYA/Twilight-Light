@@ -102,6 +102,7 @@ import moe.asahinahotaru.twilight.light.storage.repository.CachedMessageModel
 import moe.asahinahotaru.twilight.light.storage.repository.CachedRoomModel
 import moe.asahinahotaru.twilight.light.storage.repository.DeliveryState
 import moe.asahinahotaru.twilight.light.storage.repository.ReadingAnchorModel
+import moe.asahinahotaru.twilight.light.storage.repository.VoiceAudioPreferences
 import moe.asahinahotaru.twilight.light.ui.theme.DEFAULT_CUSTOM_SEED_ARGB
 import moe.asahinahotaru.twilight.light.ui.theme.MemberListStyle
 import moe.asahinahotaru.twilight.light.ui.theme.MessageDensity
@@ -123,7 +124,8 @@ enum class SettingsTab {
     CHAT_INPUT,
     NOTIFICATIONS_PRESENCE,
     VOICE_AUDIO,
-    STORAGE_ABOUT,
+    CONNECTION_STORAGE,
+    ADVANCED_ABOUT,
 }
 
 data class NakoStreamingState(
@@ -200,6 +202,8 @@ data class TwilightUiState(
     val savedReadingAnchor: ReadingAnchorModel? = null,
     val alertPreferences: AlertPreferences = AlertPreferences(),
     val chatDisplayPreferences: ChatDisplayPreferences = ChatDisplayPreferences(),
+    val voiceAudioPreferences: VoiceAudioPreferences = VoiceAudioPreferences(),
+    val channelCacheLimit: Int = 2000,
     val inboxAlerts: List<InboxAlertItem> = emptyList(),
     val activeAlertToast: InboxAlertItem? = null,
     val showInboxDialog: Boolean = false,
@@ -359,6 +363,12 @@ class TwilightAppStore(
         val uiScale = metaRepository.getUiScaleOverride()
         val alertPrefs = metaRepository.getAlertPreferences()
         val chatDisplayPrefs = metaRepository.getChatDisplayPreferences()
+        val voiceAudioPrefs = metaRepository.getVoiceAudioPreferences()
+        val channelCacheLimit = metaRepository.getChannelCacheLimit()
+
+        voiceController.setOutputVolume(voiceAudioPrefs.defaultOutputVolume)
+        voiceController.selectInputDevice(voiceAudioPrefs.preferredInputDeviceId)
+        voiceController.selectOutputDevice(voiceAudioPrefs.preferredOutputDeviceId)
 
         _state.update {
             it.copy(
@@ -377,6 +387,8 @@ class TwilightAppStore(
                 uiScaleOverride = uiScale,
                 alertPreferences = alertPrefs,
                 chatDisplayPreferences = chatDisplayPrefs,
+                voiceAudioPreferences = voiceAudioPrefs,
+                channelCacheLimit = channelCacheLimit,
             )
         }
         val savedAccountKey = metaRepository.getActiveAccountKey(activeServer.id)
@@ -589,7 +601,7 @@ class TwilightAppStore(
     fun selectSettingsTab(tab: SettingsTab) {
         if (tab == SettingsTab.VOICE_AUDIO) {
             voiceController.refreshAudioDevices()
-        } else if (tab == SettingsTab.STORAGE_ABOUT) {
+        } else if (tab == SettingsTab.CONNECTION_STORAGE) {
             refreshStorageStats()
         }
         _state.update { it.copy(settingsTab = tab, settingsMobileInDetail = true) }
@@ -603,6 +615,44 @@ class TwilightAppStore(
         val next = transform(_state.value.chatDisplayPreferences)
         metaRepository.setChatDisplayPreferences(next)
         _state.update { it.copy(chatDisplayPreferences = next) }
+    }
+
+    fun updateVoiceAudioPreferences(transform: (VoiceAudioPreferences) -> VoiceAudioPreferences) {
+        val next = transform(_state.value.voiceAudioPreferences)
+        metaRepository.setVoiceAudioPreferences(next)
+        _state.update { it.copy(voiceAudioPreferences = next) }
+    }
+
+    fun setChannelCacheLimit(limit: Int) {
+        metaRepository.setChannelCacheLimit(limit)
+        _state.update { it.copy(channelCacheLimit = metaRepository.getChannelCacheLimit()) }
+    }
+
+    fun resetDefaultPreferences() {
+        metaRepository.resetUserPreferencesToDefaults()
+        val defaultVoice = VoiceAudioPreferences()
+        voiceController.setOutputVolume(defaultVoice.defaultOutputVolume)
+        voiceController.selectInputDevice(null)
+        voiceController.selectOutputDevice(null)
+        _state.update {
+            it.copy(
+                themeMode = ThemeMode.SYSTEM,
+                themePreset = ThemePreset.TWILIGHT_DARK,
+                themePaletteStyle = ThemePaletteStyle.TONAL_SPOT,
+                customSeedColorArgb = DEFAULT_CUSTOM_SEED_ARGB,
+                amoledPureBlack = false,
+                fontScale = 1.0f,
+                reduceMotion = false,
+                memberListStyle = MemberListStyle.EXPRESSIVE_CARDS,
+                messageDensity = MessageDensity.COZY,
+                appLanguage = AppLanguage.SYSTEM,
+                uiScaleOverride = null,
+                alertPreferences = AlertPreferences(),
+                chatDisplayPreferences = ChatDisplayPreferences(),
+                voiceAudioPreferences = defaultVoice,
+                channelCacheLimit = 2000,
+            )
+        }
     }
 
     fun refreshStorageStats() {
@@ -3048,6 +3098,7 @@ class TwilightAppStore(
 
     fun setVoiceOutputVolume(volume: Float) {
         voiceController.setOutputVolume(volume)
+        updateVoiceAudioPreferences { it.copy(defaultOutputVolume = volume.coerceIn(0f, 2f)) }
     }
 
     fun toggleVoiceOutputMute() {
@@ -3060,10 +3111,12 @@ class TwilightAppStore(
 
     fun selectVoiceInputDevice(deviceId: String?) {
         voiceController.selectInputDevice(deviceId)
+        updateVoiceAudioPreferences { it.copy(preferredInputDeviceId = deviceId) }
     }
 
     fun selectVoiceOutputDevice(deviceId: String?) {
         voiceController.selectOutputDevice(deviceId)
+        updateVoiceAudioPreferences { it.copy(preferredOutputDeviceId = deviceId) }
     }
 
     fun refreshVoiceDevices() {

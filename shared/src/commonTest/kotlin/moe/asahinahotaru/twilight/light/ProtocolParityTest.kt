@@ -41,7 +41,11 @@ import moe.asahinahotaru.twilight.light.renderer.ast.MessageSegment
 import moe.asahinahotaru.twilight.light.renderer.parser.SekaiMessageParser
 import moe.asahinahotaru.twilight.light.storage.repository.CachedMessageModel
 import moe.asahinahotaru.twilight.light.ui.components.MessageSearchEngine
+import moe.asahinahotaru.twilight.light.domain.state.SettingsTab
+import moe.asahinahotaru.twilight.light.storage.repository.VoiceAudioPreferences
 import moe.asahinahotaru.twilight.light.ui.settings.ExpressivePosition
+import moe.asahinahotaru.twilight.light.ui.settings.SettingsSearchEntry
+import moe.asahinahotaru.twilight.light.ui.settings.SettingsSearchIndex
 import moe.asahinahotaru.twilight.light.ui.settings.expressivePositionFor
 import androidx.compose.ui.graphics.Color
 import moe.asahinahotaru.twilight.light.ui.theme.ThemeMode
@@ -425,5 +429,24 @@ class ProtocolParityTest {
         assertEquals(ExpressivePosition.TOP, expressivePositionFor(0, 3))
         assertEquals(ExpressivePosition.MIDDLE, expressivePositionFor(1, 3))
         assertEquals(ExpressivePosition.BOTTOM, expressivePositionFor(2, 3))
+
+        // Settings search index & VoiceAudioPreferences serialization
+        val searchEntries = listOf(
+            SettingsSearchEntry("amoled", SettingsTab.APPEARANCE_DISPLAY, "AMOLED Pure Black", "Appearance", listOf("oled", "纯黑")),
+            SettingsSearchEntry("pangu", SettingsTab.CHAT_INPUT, "Auto-Space CJK", "Chat", listOf("pangu", "空格")),
+            SettingsSearchEntry("voice", SettingsTab.VOICE_AUDIO, "Input Device", "Audio", listOf("mic", "麦克风")),
+        )
+        assertEquals(listOf("amoled"), SettingsSearchIndex.filter(searchEntries, "纯黑").map { it.id })
+        assertEquals(listOf("pangu"), SettingsSearchIndex.filter(searchEntries, "cjk pangu").map { it.id })
+        assertTrue(SettingsSearchIndex.filter(searchEntries, "   ").isEmpty())
+
+        val voicePrefs = VoiceAudioPreferences(
+            defaultOutputVolume = 1.25f,
+            preferredInputDeviceId = "mic-usb-1",
+            echoCancellation = false,
+            embeddedAudioVolume = 0.65f,
+        )
+        val encodedVoice = TwilightJson.encodeToString(VoiceAudioPreferences.serializer(), voicePrefs)
+        assertEquals(voicePrefs, TwilightJson.decodeFromString(VoiceAudioPreferences.serializer(), encodedVoice))
     }
 }

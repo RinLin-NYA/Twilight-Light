@@ -42,6 +42,17 @@ data class DesktopWindowBounds(
     val maximized: Boolean = false,
 )
 
+@Serializable
+data class VoiceAudioPreferences(
+    val defaultOutputVolume: Float = 1.0f,
+    val preferredInputDeviceId: String? = null,
+    val preferredOutputDeviceId: String? = null,
+    val echoCancellation: Boolean = true,
+    val noiseSuppression: Boolean = true,
+    val autoGainControl: Boolean = true,
+    val embeddedAudioVolume: Float = 0.8f,
+)
+
 data class AccountSlotRecord(
     val slotId: AccountSlotId,
     val accountType: AccountType,
@@ -277,6 +288,49 @@ class AppMetaRepository(
         )
     }
 
+    fun getVoiceAudioPreferences(): VoiceAudioPreferences {
+        val raw = getSetting(KEY_VOICE_AUDIO_PREFERENCES) ?: return VoiceAudioPreferences()
+        return runCatching {
+            TwilightJson.decodeFromString(VoiceAudioPreferences.serializer(), raw)
+        }.getOrDefault(VoiceAudioPreferences())
+    }
+
+    fun setVoiceAudioPreferences(prefs: VoiceAudioPreferences) {
+        setSetting(
+            KEY_VOICE_AUDIO_PREFERENCES,
+            TwilightJson.encodeToString(VoiceAudioPreferences.serializer(), prefs),
+        )
+    }
+
+    /** Per-channel local message cache cap (0 = unlimited). */
+    fun getChannelCacheLimit(): Int =
+        getSetting(KEY_CHANNEL_CACHE_LIMIT)?.toIntOrNull()?.takeIf { it == 0 || it in 100..50_000 } ?: 2000
+
+    fun setChannelCacheLimit(limit: Int) {
+        val normalized = if (limit <= 0) 0 else limit.coerceIn(100, 50_000)
+        setSetting(KEY_CHANNEL_CACHE_LIMIT, normalized.toString())
+    }
+
+    fun resetUserPreferencesToDefaults() {
+        listOf(
+            KEY_THEME_MODE,
+            KEY_THEME_PRESET,
+            KEY_THEME_PALETTE_STYLE,
+            KEY_CUSTOM_SEED_COLOR,
+            KEY_AMOLED_PURE_BLACK,
+            KEY_FONT_SCALE,
+            KEY_REDUCE_MOTION,
+            KEY_MEMBER_LIST_STYLE,
+            KEY_MESSAGE_DENSITY,
+            KEY_APP_LANGUAGE,
+            KEY_UI_SCALE_OVERRIDE,
+            KEY_ALERT_PREFERENCES,
+            KEY_CHAT_DISPLAY_PREFERENCES,
+            KEY_VOICE_AUDIO_PREFERENCES,
+            KEY_CHANNEL_CACHE_LIMIT,
+        ).forEach { queries.deleteSetting(it) }
+    }
+
     fun getGuestNickname(serverId: String): String {
         val existing = getSetting("$KEY_GUEST_NICKNAME_PREFIX$serverId")
             ?: getSetting(KEY_GUEST_NICKNAME_GLOBAL)
@@ -337,6 +391,8 @@ class AppMetaRepository(
         private const val KEY_DESKTOP_WINDOW_BOUNDS = "desktop_window_bounds"
         private const val KEY_ALERT_PREFERENCES = "alert_preferences"
         private const val KEY_CHAT_DISPLAY_PREFERENCES = "chat_display_preferences"
+        private const val KEY_VOICE_AUDIO_PREFERENCES = "voice_audio_preferences"
+        private const val KEY_CHANNEL_CACHE_LIMIT = "channel_cache_limit"
         private const val KEY_GUEST_NICKNAME_GLOBAL = "guest_nickname"
         private const val KEY_GUEST_NICKNAME_PREFIX = "guest_nickname:"
         private const val LEGACY_DEFAULT_GUEST_NICKNAME = "TwilightGuest"
