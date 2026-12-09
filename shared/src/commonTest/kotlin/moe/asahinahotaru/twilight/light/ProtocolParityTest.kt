@@ -412,6 +412,29 @@ class ProtocolParityTest {
         assertEquals("#289D8F", formatHexColor(0xFF289D8FL))
         assertEquals(null, parseHexColorArgb("not-a-color"))
 
+        // Monet dynamic seed respects MaterialKolor palette styles
+        val monetSeed = Color(0xFF5D7A48)
+        val monetTonal = previewTokensFor(
+            preset = ThemePreset.MONET_DYNAMIC,
+            darkTheme = false,
+            paletteStyle = ThemePaletteStyle.TONAL_SPOT,
+            dynamicSeedColor = monetSeed,
+        )
+        val monetExpressive = previewTokensFor(
+            preset = ThemePreset.MONET_DYNAMIC,
+            darkTheme = false,
+            paletteStyle = ThemePaletteStyle.EXPRESSIVE,
+            dynamicSeedColor = monetSeed,
+        )
+        val monetMono = previewTokensFor(
+            preset = ThemePreset.MONET_DYNAMIC,
+            darkTheme = false,
+            paletteStyle = ThemePaletteStyle.MONOCHROME,
+            dynamicSeedColor = monetSeed,
+        )
+        assertTrue(monetTonal.accent != monetMono.accent)
+        assertTrue(monetExpressive.selectedBg != monetMono.selectedBg)
+
         // CjkAutoSpacer preserves SEKAI tags, URLs, and code spans
         assertEquals("你好 Nightcord 世界", CjkAutoSpacer.format("你好Nightcord世界"))
         assertEquals(

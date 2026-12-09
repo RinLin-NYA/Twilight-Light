@@ -139,11 +139,13 @@ fun generateTwilightColorScheme(
     paletteStyle: ThemePaletteStyle = ThemePaletteStyle.TONAL_SPOT,
     customSeedArgb: Long = DEFAULT_CUSTOM_SEED_ARGB,
     amoledPureBlack: Boolean = false,
+    dynamicSeedColor: Color? = null,
 ): ColorScheme {
     val effectiveAmoled = darkTheme && (amoledPureBlack || preset == ThemePreset.PURE_BLACK)
     val seedColor = when (preset) {
-        ThemePreset.TWILIGHT_DARK, ThemePreset.LIGHT, ThemePreset.PURE_BLACK, ThemePreset.MONET_DYNAMIC ->
+        ThemePreset.TWILIGHT_DARK, ThemePreset.LIGHT, ThemePreset.PURE_BLACK ->
             Color(0xFF7B6CE6)
+        ThemePreset.MONET_DYNAMIC -> dynamicSeedColor ?: Color(0xFF7B6CE6)
         ThemePreset.NIGHTCORD_INDIGO -> Color(0xFF5364D8)
         ThemePreset.NIGHTCORD_PLUM -> Color(0xFFA463C6)
         ThemePreset.ASH -> Color(0xFF767B91)
@@ -283,6 +285,7 @@ fun previewTokensFor(
     paletteStyle: ThemePaletteStyle = ThemePaletteStyle.TONAL_SPOT,
     customSeedArgb: Long = DEFAULT_CUSTOM_SEED_ARGB,
     amoledPureBlack: Boolean = false,
+    dynamicSeedColor: Color? = null,
 ): TwilightColorTokens {
     val effectiveDark = if (preset == ThemePreset.LIGHT) false else darkTheme
     val effectiveAmoled = effectiveDark && (amoledPureBlack || preset == ThemePreset.PURE_BLACK)
@@ -292,6 +295,7 @@ fun previewTokensFor(
         paletteStyle = paletteStyle,
         customSeedArgb = customSeedArgb,
         amoledPureBlack = effectiveAmoled,
+        dynamicSeedColor = dynamicSeedColor,
     )
     return tokensFromColorScheme(scheme = scheme, isDark = effectiveDark, isAmoled = effectiveAmoled)
 }
@@ -362,7 +366,8 @@ fun TwilightTheme(
     }
     val effectiveAmoled = effectiveDark && (amoledPureBlack || preset == ThemePreset.PURE_BLACK)
 
-    val dynamicScheme = if (preset == ThemePreset.MONET_DYNAMIC) {
+    val monetSeed = if (preset == ThemePreset.MONET_DYNAMIC) platformDynamicSeedColor() else null
+    val fallbackDynamicScheme = if (preset == ThemePreset.MONET_DYNAMIC && monetSeed == null) {
         platformDynamicColorScheme(darkTheme = effectiveDark)?.let { scheme ->
             if (effectiveAmoled) applyAmoledSurfaces(scheme) else scheme
         }
@@ -376,15 +381,17 @@ fun TwilightTheme(
         paletteStyle,
         customSeedArgb,
         effectiveAmoled,
-        dynamicScheme?.primary?.toArgb(),
-        dynamicScheme?.surface?.toArgb(),
+        monetSeed?.toArgb(),
+        fallbackDynamicScheme?.primary?.toArgb(),
+        fallbackDynamicScheme?.surface?.toArgb(),
     ) {
-        dynamicScheme ?: generateTwilightColorScheme(
+        fallbackDynamicScheme ?: generateTwilightColorScheme(
             preset = preset,
             darkTheme = effectiveDark,
             paletteStyle = paletteStyle,
             customSeedArgb = customSeedArgb,
             amoledPureBlack = effectiveAmoled,
+            dynamicSeedColor = monetSeed,
         )
     }
 

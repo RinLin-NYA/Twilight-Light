@@ -11,6 +11,7 @@ package moe.asahinahotaru.twilight.light.ui.theme
 
 import androidx.compose.material3.ColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
 
 /**
  * Returns the platform dynamic color scheme (e.g. Android 12+ Monet) when available,
@@ -18,5 +19,13 @@ import androidx.compose.runtime.Composable
  */
 @Composable
 expect fun platformDynamicColorScheme(darkTheme: Boolean): ColorScheme?
+
+/**
+ * Extracts the platform dynamic wallpaper seed color (e.g. Android 12+ `system_accent1_500`)
+ * so MaterialKolor palette styles (Tonal Spot, Vibrant, Expressive, Neutral, Monochrome)
+ * can be applied dynamically on top of the user's Monet wallpaper accent.
+ */
+@Composable
+expect fun platformDynamicSeedColor(): Color?
 
 expect fun isPlatformDynamicColorSupported(): Boolean
