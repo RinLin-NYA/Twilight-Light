@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -51,18 +50,19 @@ import moe.asahinahotaru.twilight.light.domain.state.TwilightUiState
 import moe.asahinahotaru.twilight.light.storage.repository.AppLanguage
 import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
 import moe.asahinahotaru.twilight.light.ui.kit.handCursor
-import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightColors
 import moe.asahinahotaru.twilight.light.ui.theme.MemberListStyle
 import moe.asahinahotaru.twilight.light.ui.theme.MessageDensity
 import moe.asahinahotaru.twilight.light.ui.theme.PresetCustomSeedColors
 import moe.asahinahotaru.twilight.light.ui.theme.ThemeMode
 import moe.asahinahotaru.twilight.light.ui.theme.ThemePaletteStyle
 import moe.asahinahotaru.twilight.light.ui.theme.ThemePreset
+import moe.asahinahotaru.twilight.light.ui.theme.contrastForegroundFor
 import moe.asahinahotaru.twilight.light.ui.theme.formatHexColor
 import moe.asahinahotaru.twilight.light.ui.theme.parseHexColorArgb
 import moe.asahinahotaru.twilight.light.ui.theme.platformDynamicSeedColor
-import moe.asahinahotaru.twilight.light.ui.theme.previewTokensFor
+import moe.asahinahotaru.twilight.light.ui.theme.previewColorSchemeFor
 import moe.asahinahotaru.twilight.light.ui.theme.resolveDarkTheme
+import moe.asahinahotaru.twilight.light.ui.theme.settingsNestedControlColor
 import org.jetbrains.compose.resources.stringResource
 import twilight_light.shared.generated.resources.Res
 import twilight_light.shared.generated.resources.density_compact
@@ -78,7 +78,7 @@ import twilight_light.shared.generated.resources.palette_style_neutral
 import twilight_light.shared.generated.resources.palette_style_tonal
 import twilight_light.shared.generated.resources.palette_style_vibrant
 import twilight_light.shared.generated.resources.settings_density_section
-import twilight_light.shared.generated.resources.settings_font_scale_title
+import twilight_light.shared.generated.resources.settings_font_scale_label
 import twilight_light.shared.generated.resources.settings_language_section
 import twilight_light.shared.generated.resources.settings_member_list_style_title
 import twilight_light.shared.generated.resources.settings_reduce_motion_desc
@@ -112,12 +112,12 @@ internal fun AppearanceSettingsContent(
     state: TwilightUiState,
     store: TwilightAppStore,
 ) {
-    val colors = LocalTwilightColors.current
+    val colorScheme = MaterialTheme.colorScheme
     val systemDark = isSystemInDarkTheme()
     val effectiveDark = resolveDarkTheme(state.themeMode, systemDark)
 
     // 1. Color Mode, Palettes, Custom Seed, Palette Style & AMOLED
-    ExpressiveSettingsGroup(title = stringResource(Res.string.theme_mode_section_title)) {
+    ExpressiveSettingsGroup(title = stringResource(Res.string.theme_palette_section_title)) {
         ExpressiveDropdownItem(
             title = stringResource(Res.string.theme_mode_section_title),
             options = listOf(
@@ -131,12 +131,6 @@ internal fun AppearanceSettingsContent(
         )
 
         ExpressiveSettingsItem(position = ExpressivePosition.MIDDLE) {
-            Text(
-                text = stringResource(Res.string.theme_palette_section_title),
-                color = colors.textSecondary,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Medium,
-            )
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -152,7 +146,7 @@ internal fun AppearanceSettingsContent(
                 )
                 val monetSeed = platformDynamicSeedColor()
                 for ((preset, label) in presets) {
-                    val preview = previewTokensFor(
+                    val preview = previewColorSchemeFor(
                         preset = preset,
                         darkTheme = effectiveDark,
                         paletteStyle = state.themePaletteStyle,
@@ -161,18 +155,18 @@ internal fun AppearanceSettingsContent(
                         dynamicSeedColor = monetSeed,
                     )
                     val selected = state.themePreset == preset ||
-                        (preset == ThemePreset.TWILIGHT_DARK && (state.themePreset == ThemePreset.LIGHT || state.themePreset == ThemePreset.PURE_BLACK))
+                        (preset == ThemePreset.TWILIGHT_DARK &&
+                            (state.themePreset == ThemePreset.LIGHT || state.themePreset == ThemePreset.PURE_BLACK))
                     Surface(
+                        onClick = { store.setThemePreset(preset) },
                         modifier = Modifier
                             .width(134.dp)
-                            .clip(RoundedCornerShape(18.dp))
-                            .handCursor()
-                            .clickable { store.setThemePreset(preset) },
-                        shape = RoundedCornerShape(18.dp),
-                        color = if (selected) colors.selectedBg else expressiveControlColor(colors),
+                            .handCursor(),
+                        shape = MaterialTheme.shapes.medium,
+                        color = if (selected) colorScheme.secondaryContainer else settingsNestedControlColor(),
                         border = BorderStroke(
                             width = if (selected) 2.dp else 1.dp,
-                            color = if (selected) colors.accent else colors.divider.copy(alpha = 0.65f),
+                            color = if (selected) colorScheme.primary else colorScheme.outlineVariant.copy(alpha = 0.65f),
                         ),
                     ) {
                         Column(
@@ -183,8 +177,8 @@ internal fun AppearanceSettingsContent(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(34.dp)
-                                    .clip(RoundedCornerShape(11.dp))
-                                    .background(preview.frameBg)
+                                    .clip(MaterialTheme.shapes.small)
+                                    .background(preview.surfaceContainerLowest)
                                     .padding(4.dp),
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
@@ -192,22 +186,22 @@ internal fun AppearanceSettingsContent(
                                     modifier = Modifier
                                         .width(18.dp)
                                         .fillMaxHeight()
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(preview.sidebarBg),
+                                        .clip(MaterialTheme.shapes.extraSmall)
+                                        .background(preview.surfaceContainerLow),
                                 )
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
                                         .fillMaxHeight()
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(preview.chatBg),
+                                        .clip(MaterialTheme.shapes.extraSmall)
+                                        .background(preview.surface),
                                 )
                                 Box(
                                     modifier = Modifier
                                         .width(14.dp)
                                         .fillMaxHeight()
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(preview.accent),
+                                        .clip(MaterialTheme.shapes.extraSmall)
+                                        .background(preview.primary),
                                 )
                             }
                             Row(
@@ -217,7 +211,7 @@ internal fun AppearanceSettingsContent(
                             ) {
                                 Text(
                                     text = label,
-                                    color = if (selected) colors.onSelected else colors.textPrimary,
+                                    color = if (selected) colorScheme.onSecondaryContainer else colorScheme.onSurface,
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                     maxLines = 1,
@@ -229,13 +223,13 @@ internal fun AppearanceSettingsContent(
                                         modifier = Modifier
                                             .size(18.dp)
                                             .clip(CircleShape)
-                                            .background(colors.accent),
+                                            .background(colorScheme.primary),
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         Icon(
                                             imageVector = TwilightIcons.Check,
                                             contentDescription = null,
-                                            tint = colors.onAccent,
+                                            tint = colorScheme.onPrimary,
                                             modifier = Modifier.size(11.dp),
                                         )
                                     }
@@ -254,7 +248,7 @@ internal fun AppearanceSettingsContent(
                 }
                 Text(
                     text = stringResource(Res.string.theme_custom_seed_title),
-                    color = colors.textSecondary,
+                    color = colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Medium,
                 )
@@ -264,14 +258,15 @@ internal fun AppearanceSettingsContent(
                 ) {
                     for (seedArgb in PresetCustomSeedColors) {
                         val isCurrent = (seedArgb and 0x00FFFFFFL) == (state.customSeedColorArgb and 0x00FFFFFFL)
+                        val swatchColor = Color(seedArgb.toInt())
                         Box(
                             modifier = Modifier
                                 .size(34.dp)
                                 .clip(CircleShape)
-                                .background(Color(seedArgb.toInt()))
+                                .background(swatchColor)
                                 .border(
                                     width = if (isCurrent) 2.5.dp else 1.dp,
-                                    color = if (isCurrent) colors.textPrimary else colors.divider,
+                                    color = if (isCurrent) colorScheme.onSurface else colorScheme.outlineVariant,
                                     shape = CircleShape,
                                 )
                                 .handCursor()
@@ -282,7 +277,7 @@ internal fun AppearanceSettingsContent(
                                 Icon(
                                     imageVector = TwilightIcons.Check,
                                     contentDescription = null,
-                                    tint = Color.White,
+                                    tint = contrastForegroundFor(swatchColor),
                                     modifier = Modifier.size(16.dp),
                                 )
                             }
@@ -300,13 +295,14 @@ internal fun AppearanceSettingsContent(
                         onValueChange = { if (it.length <= 9) hexInput = it },
                         label = { Text(stringResource(Res.string.theme_custom_seed_hex_label)) },
                         singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = MaterialTheme.shapes.small,
                         modifier = Modifier.weight(1f),
                     )
                     Button(
                         enabled = parsedHex != null && parsedHex != state.customSeedColorArgb,
                         onClick = { parsedHex?.let(store::setCustomSeedColorArgb) },
                         shape = CircleShape,
+                        modifier = Modifier.handCursor(),
                     ) {
                         Text(stringResource(Res.string.settings_save_apply))
                     }
@@ -338,7 +334,7 @@ internal fun AppearanceSettingsContent(
     }
 
     // 2. Display Density, Member List Style, Text Scale, UI Scale & Motion
-    ExpressiveSettingsGroup(title = stringResource(Res.string.settings_density_section)) {
+    ExpressiveSettingsGroup {
         ExpressiveDropdownItem(
             title = stringResource(Res.string.settings_density_section),
             options = listOf(
@@ -360,7 +356,7 @@ internal fun AppearanceSettingsContent(
             position = ExpressivePosition.MIDDLE,
         )
         ExpressiveSliderItem(
-            title = stringResource(Res.string.settings_font_scale_title, (state.fontScale * 100f).roundToInt()),
+            title = stringResource(Res.string.settings_font_scale_label),
             valueLabel = "${(state.fontScale * 100f).roundToInt()}%",
             value = state.fontScale,
             valueRange = 0.85f..1.40f,
@@ -396,7 +392,7 @@ internal fun AppearanceSettingsContent(
     }
 
     // 3. Language
-    ExpressiveSettingsGroup(title = stringResource(Res.string.settings_language_section)) {
+    ExpressiveSettingsGroup {
         ExpressiveDropdownItem(
             title = stringResource(Res.string.settings_language_section),
             options = listOf(

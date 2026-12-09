@@ -9,20 +9,19 @@
  */
 package moe.asahinahotaru.twilight.light.ui.settings
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -36,7 +35,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -49,7 +47,9 @@ import moe.asahinahotaru.twilight.light.core.network.NetworkProxyType
 import moe.asahinahotaru.twilight.light.domain.state.TwilightAppStore
 import moe.asahinahotaru.twilight.light.domain.state.TwilightUiState
 import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
-import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightColors
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightButtonDefaults
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightStatusBadge
+import moe.asahinahotaru.twilight.light.ui.kit.handCursor
 import org.jetbrains.compose.resources.stringResource
 import twilight_light.shared.generated.resources.Res
 import twilight_light.shared.generated.resources.server_menu_add
@@ -85,7 +85,7 @@ internal fun NetworkConnectionSettingsContent(
     state: TwilightUiState,
     store: TwilightAppStore,
 ) {
-    val colors = LocalTwilightColors.current
+    val colorScheme = MaterialTheme.colorScheme
 
     // 1. Unified Server Instances Manager
     val totalServerRows = state.servers.size + 1
@@ -108,28 +108,29 @@ internal fun NetworkConnectionSettingsContent(
                         ) {
                             Text(
                                 text = server.name,
-                                color = if (isActive) colors.onSelected else colors.textPrimary,
+                                color = if (isActive) colorScheme.onSecondaryContainer else colorScheme.onSurface,
                                 style = MaterialTheme.typography.bodyLarge,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
                             )
                             if (isActive) {
-                                Text(
+                                TwilightStatusBadge(
                                     text = stringResource(Res.string.settings_server_active_badge),
-                                    color = colors.onPrimaryContainer,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(colors.primaryContainer)
-                                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                                    containerColor = colorScheme.primaryContainer,
+                                    contentColor = colorScheme.onPrimaryContainer,
+                                    shape = CircleShape,
                                 )
                             }
                         }
                         Text(
                             text = server.chatBaseUrl,
-                            color = if (isActive) colors.onSelected.copy(alpha = 0.78f) else colors.textMuted,
+                            color = if (isActive) {
+                                colorScheme.onSecondaryContainer.copy(alpha = 0.78f)
+                            } else {
+                                colorScheme.onSurfaceVariant
+                            },
                             fontFamily = FontFamily.Monospace,
                             style = MaterialTheme.typography.labelSmall,
                             maxLines = 1,
@@ -140,11 +141,15 @@ internal fun NetworkConnectionSettingsContent(
                         FilledTonalButton(
                             onClick = { store.selectServer(server.id) },
                             shape = CircleShape,
+                            modifier = Modifier.handCursor(),
                         ) {
                             Text(stringResource(Res.string.settings_server_switch))
                         }
                     }
-                    TextButton(onClick = { store.openEditServerDialog(server) }) {
+                    TextButton(
+                        onClick = { store.openEditServerDialog(server) },
+                        modifier = Modifier.handCursor(),
+                    ) {
                         Text(stringResource(Res.string.server_menu_edit))
                     }
                 }
@@ -207,7 +212,7 @@ internal fun NetworkConnectionSettingsContent(
                         onValueChange = { proxyHost = it },
                         label = { Text(stringResource(Res.string.settings_proxy_host)) },
                         singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = MaterialTheme.shapes.small,
                         modifier = Modifier.weight(1f),
                     )
                     OutlinedTextField(
@@ -215,7 +220,7 @@ internal fun NetworkConnectionSettingsContent(
                         onValueChange = { input -> proxyPort = input.filter { it.isDigit() }.take(5) },
                         label = { Text(stringResource(Res.string.settings_proxy_port)) },
                         singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = MaterialTheme.shapes.small,
                         modifier = Modifier.width(104.dp),
                     )
                 }
@@ -223,6 +228,7 @@ internal fun NetworkConnectionSettingsContent(
                     enabled = canApplyProxy,
                     onClick = { store.saveNetworkProxyConfig(candidateProxy, reconnectNow = true) },
                     shape = CircleShape,
+                    modifier = Modifier.handCursor(),
                 ) {
                     Text(stringResource(Res.string.settings_proxy_apply_reconnect))
                 }
@@ -240,7 +246,7 @@ internal fun StorageSettingsContent(
     state: TwilightUiState,
     store: TwilightAppStore,
 ) {
-    val colors = LocalTwilightColors.current
+    val colorScheme = MaterialTheme.colorScheme
     val platformContext = LocalPlatformContext.current
     var imageCacheCleared by remember { mutableStateOf(false) }
 
@@ -258,12 +264,13 @@ internal fun StorageSettingsContent(
             ) {
                 Text(
                     text = stringResource(Res.string.storage_db_file_label),
-                    color = colors.textSecondary,
-                    style = MaterialTheme.typography.bodyMedium,
+                    color = colorScheme.onSurface,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Medium,
                 )
                 Text(
                     text = state.activeSlot.dbFileName,
-                    color = colors.textPrimary,
+                    color = colorScheme.onSurfaceVariant,
                     fontFamily = FontFamily.Monospace,
                     style = MaterialTheme.typography.labelMedium,
                 )
@@ -277,12 +284,13 @@ internal fun StorageSettingsContent(
             ) {
                 Text(
                     text = stringResource(Res.string.storage_cached_messages_label),
-                    color = colors.textSecondary,
-                    style = MaterialTheme.typography.bodyMedium,
+                    color = colorScheme.onSurface,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Medium,
                 )
                 Text(
                     text = state.cachedMessageCount.toString(),
-                    color = colors.accent,
+                    color = colorScheme.primary,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                 )
@@ -309,6 +317,7 @@ internal fun StorageSettingsContent(
                 OutlinedButton(
                     onClick = store::clearCurrentChannelCache,
                     shape = CircleShape,
+                    modifier = Modifier.handCursor(),
                 ) {
                     Text(stringResource(Res.string.storage_clear_channel_cache))
                 }
@@ -320,19 +329,24 @@ internal fun StorageSettingsContent(
                         imageCacheCleared = true
                     },
                     shape = CircleShape,
+                    modifier = Modifier.handCursor(),
                 ) {
-                    Text(
-                        text = if (imageCacheCleared) {
-                            "${stringResource(Res.string.storage_clear_image_cache)} ✓"
-                        } else {
-                            stringResource(Res.string.storage_clear_image_cache)
-                        },
-                    )
+                    if (imageCacheCleared) {
+                        Icon(
+                            imageVector = TwilightIcons.Check,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                    }
+                    Text(stringResource(Res.string.storage_clear_image_cache))
                 }
                 OutlinedButton(
                     onClick = store::clearAllLocalCache,
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.danger),
+                    colors = TwilightButtonDefaults.destructiveOutlinedColors(),
+                    border = TwilightButtonDefaults.destructiveBorder(),
                     shape = CircleShape,
+                    modifier = Modifier.handCursor(),
                 ) {
                     Text(stringResource(Res.string.storage_clear_all_cache))
                 }
@@ -354,6 +368,7 @@ internal fun StorageSettingsContent(
                     enabled = !state.exportBusy,
                     onClick = { store.exportCurrentChannelHistory(ExportFormat.MARKDOWN) },
                     shape = CircleShape,
+                    modifier = Modifier.handCursor(),
                 ) {
                     Text(stringResource(Res.string.settings_export_markdown))
                 }
@@ -361,6 +376,7 @@ internal fun StorageSettingsContent(
                     enabled = !state.exportBusy,
                     onClick = { store.exportCurrentChannelHistory(ExportFormat.JSON) },
                     shape = CircleShape,
+                    modifier = Modifier.handCursor(),
                 ) {
                     Text(stringResource(Res.string.settings_export_json))
                 }

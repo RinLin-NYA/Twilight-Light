@@ -9,42 +9,32 @@
  */
 package moe.asahinahotaru.twilight.light.ui.settings
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.AnimationSpec
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.hoverable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.ExposedDropdownMenu
+import androidx.compose.material3.ExposedDropdownMenuAnchorType
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.ListItemShapes
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SliderState
@@ -69,9 +59,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightCompactActionChip
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightStatusBadge
+import moe.asahinahotaru.twilight.light.ui.kit.animateTwilightColorAsState
+import moe.asahinahotaru.twilight.light.ui.kit.animateTwilightDpAsState
+import moe.asahinahotaru.twilight.light.ui.kit.animateTwilightFloatAsState
 import moe.asahinahotaru.twilight.light.ui.kit.handCursor
-import moe.asahinahotaru.twilight.light.ui.theme.LocalReduceMotion
-import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightColors
+import moe.asahinahotaru.twilight.light.ui.kit.twilightMorphingShape
+import moe.asahinahotaru.twilight.light.ui.theme.settingsCardColor
+import moe.asahinahotaru.twilight.light.ui.theme.settingsNestedControlColor
 
 /**
  * Position of an item inside a Material Design 3 Expressive segmented card group.
@@ -90,43 +86,23 @@ fun expressivePositionFor(index: Int, count: Int): ExpressivePosition = when {
     else -> ExpressivePosition.MIDDLE
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun expressiveAnimatedShape(
-    position: ExpressivePosition,
-    selected: Boolean = false,
-    outerRadius: Dp = 22.dp,
-    innerRadius: Dp = 4.dp,
-): RoundedCornerShape {
-    val reduceMotion = LocalReduceMotion.current
-    val spec: AnimationSpec<Dp> = if (reduceMotion) {
-        snap()
-    } else {
-        spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)
+internal fun expressiveSegmentShapes(position: ExpressivePosition): ListItemShapes {
+    val (index, count) = when (position) {
+        ExpressivePosition.SINGLE -> 0 to 1
+        ExpressivePosition.TOP -> 0 to 3
+        ExpressivePosition.MIDDLE -> 1 to 3
+        ExpressivePosition.BOTTOM -> 2 to 3
     }
-    val topTarget = if (selected || position == ExpressivePosition.SINGLE || position == ExpressivePosition.TOP) {
-        outerRadius
-    } else {
-        innerRadius
-    }
-    val bottomTarget = if (selected || position == ExpressivePosition.SINGLE || position == ExpressivePosition.BOTTOM) {
-        outerRadius
-    } else {
-        innerRadius
-    }
-    val top by animateDpAsState(targetValue = topTarget, animationSpec = spec)
-    val bottom by animateDpAsState(targetValue = bottomTarget, animationSpec = spec)
-    return RoundedCornerShape(
-        topStart = top,
-        topEnd = top,
-        bottomStart = bottom,
-        bottomEnd = bottom,
-    )
+    return ListItemDefaults.segmentedShapes(index = index, count = count)
 }
 
 /**
- * Material Design 3 Expressive settings group: accent-colored external section title
- * above tightly spaced (2dp) segmented surface cards.
+ * Material Design 3 Expressive settings group: primary-colored external section title
+ * above tightly spaced ([ListItemDefaults.SegmentedGap]) segmented surface cards.
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ExpressiveSettingsGroup(
     title: String? = null,
@@ -135,10 +111,10 @@ fun ExpressiveSettingsGroup(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val colors = LocalTwilightColors.current
+    val colorScheme = MaterialTheme.colorScheme
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+        verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
     ) {
         if (!title.isNullOrBlank() || trailing != null) {
             Row(
@@ -155,7 +131,7 @@ fun ExpressiveSettingsGroup(
                     if (!title.isNullOrBlank()) {
                         Text(
                             text = title,
-                            color = colors.accent,
+                            color = colorScheme.primary,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                         )
@@ -163,7 +139,7 @@ fun ExpressiveSettingsGroup(
                     if (!subtitle.isNullOrBlank()) {
                         Text(
                             text = subtitle,
-                            color = colors.textMuted,
+                            color = colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
@@ -181,14 +157,11 @@ fun ExpressiveSettingsGroup(
     }
 }
 
-internal fun expressiveCardColor(colors: moe.asahinahotaru.twilight.light.ui.theme.TwilightColorTokens): Color =
-    if (colors.isDark) colors.sidebarBg else colors.elevatedBg
-
-internal fun expressiveControlColor(colors: moe.asahinahotaru.twilight.light.ui.theme.TwilightColorTokens): Color =
-    if (colors.isDark) colors.elevatedBg else colors.sidebarBg
-
 /**
- * Single segmented card inside an [ExpressiveSettingsGroup].
+ * Custom-body segmented card inside an [ExpressiveSettingsGroup] (for forms, swatches, sliders,
+ * and multi-row action blocks). Standard list rows should prefer [ExpressiveCategoryRow],
+ * [ExpressiveSwitchItem], [ExpressiveActionRow], or [ExpressiveDropdownItem], which delegate
+ * directly to native Material 3 [SegmentedListItem].
  */
 @Composable
 fun ExpressiveSettingsItem(
@@ -196,47 +169,42 @@ fun ExpressiveSettingsItem(
     selected: Boolean = false,
     enabled: Boolean = true,
     onClick: (() -> Unit)? = null,
-    containerColor: Color = expressiveCardColor(LocalTwilightColors.current),
-    selectedContainerColor: Color = LocalTwilightColors.current.selectedBg,
+    containerColor: Color = settingsCardColor(),
+    selectedContainerColor: Color = MaterialTheme.colorScheme.secondaryContainer,
     horizontalPadding: Dp = 16.dp,
     verticalPadding: Dp = 14.dp,
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val colors = LocalTwilightColors.current
-    val interactionSource = remember { MutableInteractionSource() }
-    val isHovered by interactionSource.collectIsHoveredAsState()
-    val shape = expressiveAnimatedShape(position = position, selected = selected)
-    val bgTarget = when {
-        selected -> selectedContainerColor
-        onClick != null && enabled && isHovered -> expressiveControlColor(colors)
-        else -> containerColor
+    val topTarget = if (selected || position == ExpressivePosition.SINGLE || position == ExpressivePosition.TOP) {
+        20.dp
+    } else {
+        4.dp
     }
-    val animatedBg by animateColorAsState(targetValue = bgTarget)
+    val bottomTarget = if (selected || position == ExpressivePosition.SINGLE || position == ExpressivePosition.BOTTOM) {
+        20.dp
+    } else {
+        4.dp
+    }
+    val topRadius by animateTwilightDpAsState(targetValue = topTarget, label = "settingsItemTopRadius")
+    val bottomRadius by animateTwilightDpAsState(targetValue = bottomTarget, label = "settingsItemBottomRadius")
+    val shape = twilightMorphingShape(
+        topStart = topRadius,
+        topEnd = topRadius,
+        bottomEnd = bottomRadius,
+        bottomStart = bottomRadius,
+    )
+    val animatedBg by animateTwilightColorAsState(
+        targetValue = if (selected) selectedContainerColor else containerColor,
+        label = "settingsItemBg",
+    )
+    val contentColor = if (selected) {
+        MaterialTheme.colorScheme.onSecondaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
 
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .then(
-                if (onClick != null && enabled) {
-                    Modifier
-                        .hoverable(interactionSource)
-                        .handCursor()
-                        .clickable(onClick = onClick)
-                } else {
-                    Modifier
-                },
-            ),
-        shape = shape,
-        color = animatedBg,
-        tonalElevation = 0.dp,
-        border = if (colors.isAmoled && !selected) {
-            BorderStroke(0.75.dp, colors.divider.copy(alpha = 0.45f))
-        } else {
-            null
-        },
-    ) {
+    val body: @Composable () -> Unit = {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -245,12 +213,37 @@ fun ExpressiveSettingsItem(
             content = content,
         )
     }
+
+    if (onClick != null) {
+        Surface(
+            onClick = onClick,
+            enabled = enabled,
+            modifier = modifier
+                .fillMaxWidth()
+                .then(if (enabled) Modifier.handCursor() else Modifier),
+            shape = shape,
+            color = animatedBg,
+            contentColor = contentColor,
+            tonalElevation = 0.dp,
+            content = body,
+        )
+    } else {
+        Surface(
+            modifier = modifier.fillMaxWidth(),
+            shape = shape,
+            color = animatedBg,
+            contentColor = contentColor,
+            tonalElevation = 0.dp,
+            content = body,
+        )
+    }
 }
 
 /**
- * Material Design 3 Expressive settings category row shared by both Desktop navigation pane
- * and Mobile top-level settings menu.
+ * Material Design 3 Expressive settings category row backed by native [SegmentedListItem],
+ * shared by Desktop navigation rail and Mobile top-level settings menu.
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ExpressiveCategoryRow(
     icon: ImageVector,
@@ -263,32 +256,42 @@ fun ExpressiveCategoryRow(
     iconTint: Color,
     onClick: () -> Unit,
 ) {
-    val colors = LocalTwilightColors.current
-    val badgeBg by animateColorAsState(
-        targetValue = if (selected) colors.accent else iconBadgeColor,
+    val colorScheme = MaterialTheme.colorScheme
+    val badgeBg by animateTwilightColorAsState(
+        targetValue = if (selected) colorScheme.primary else iconBadgeColor,
+        label = "categoryBadgeBg",
     )
-    val resolvedIconTint by animateColorAsState(
-        targetValue = if (selected) colors.onAccent else iconTint,
+    val resolvedIconTint by animateTwilightColorAsState(
+        targetValue = if (selected) colorScheme.onPrimary else iconTint,
+        label = "categoryBadgeTint",
+    )
+    val colors = ListItemDefaults.segmentedColors(
+        containerColor = settingsCardColor(),
+        contentColor = colorScheme.onSurface,
+        supportingContentColor = colorScheme.onSurfaceVariant,
+        leadingContentColor = colorScheme.onSurfaceVariant,
+        trailingContentColor = colorScheme.onSurfaceVariant,
+        selectedContainerColor = colorScheme.secondaryContainer,
+        selectedContentColor = colorScheme.onSecondaryContainer,
+        selectedSupportingContentColor = colorScheme.onSecondaryContainer.copy(alpha = 0.82f),
+        selectedLeadingContentColor = colorScheme.onSecondaryContainer,
+        selectedTrailingContentColor = colorScheme.onSecondaryContainer,
     )
 
-    ExpressiveSettingsItem(
-        position = position,
+    SegmentedListItem(
         selected = selected,
         onClick = onClick,
-        containerColor = expressiveCardColor(colors),
-        selectedContainerColor = colors.selectedBg,
-        horizontalPadding = 14.dp,
-        verticalPadding = 12.dp,
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
+        shapes = expressiveSegmentShapes(position),
+        modifier = Modifier
+            .fillMaxWidth()
+            .handCursor(),
+        colors = colors,
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+        leadingContent = {
             Box(
                 modifier = Modifier
                     .size(40.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(MaterialTheme.shapes.small)
                     .background(badgeBg),
                 contentAlignment = Alignment.Center,
             ) {
@@ -299,41 +302,42 @@ fun ExpressiveCategoryRow(
                     modifier = Modifier.size(20.dp),
                 )
             }
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = title,
-                    color = if (selected) colors.onSelected else colors.textPrimary,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = subtitle,
-                    color = if (selected) colors.onSelected.copy(alpha = 0.8f) else colors.textSecondary,
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (showChevron) {
+        },
+        supportingContent = {
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        trailingContent = if (showChevron) {
+            {
                 Icon(
                     imageVector = TwilightIcons.ChevronRight,
                     contentDescription = null,
-                    tint = colors.textMuted,
                     modifier = Modifier.size(18.dp),
                 )
             }
-        }
+        } else {
+            null
+        },
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
 /**
- * Material Design 3 Expressive segmented toggle card with check thumb icon.
+ * Material Design 3 Expressive segmented toggle card backed by toggleable [SegmentedListItem]
+ * so the entire row exposes a single accessible toggle target (no nested clickable semantics).
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ExpressiveSwitchItem(
     title: String,
@@ -343,310 +347,310 @@ fun ExpressiveSwitchItem(
     position: ExpressivePosition = ExpressivePosition.SINGLE,
     enabled: Boolean = true,
 ) {
-    val colors = LocalTwilightColors.current
-    ExpressiveSettingsItem(
-        position = position,
+    val colorScheme = MaterialTheme.colorScheme
+    val cardColor = settingsCardColor()
+    val colors = ListItemDefaults.segmentedColors(
+        containerColor = cardColor,
+        contentColor = colorScheme.onSurface,
+        supportingContentColor = colorScheme.onSurfaceVariant,
+        selectedContainerColor = cardColor,
+        selectedContentColor = colorScheme.onSurface,
+        selectedSupportingContentColor = colorScheme.onSurfaceVariant,
+    )
+
+    SegmentedListItem(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        shapes = expressiveSegmentShapes(position),
         enabled = enabled,
-        onClick = { onCheckedChange(!checked) },
-        verticalPadding = 12.dp,
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .defaultMinSize(minHeight = 36.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (enabled) Modifier.handCursor() else Modifier),
+        colors = colors,
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        supportingContent = if (!description.isNullOrBlank()) {
+            {
                 Text(
-                    text = title,
-                    color = if (enabled) colors.textPrimary else colors.textMuted,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Medium,
+                    text = description,
+                    style = MaterialTheme.typography.bodySmall,
                 )
-                if (!description.isNullOrBlank()) {
-                    Text(
-                        text = description,
-                        color = colors.textSecondary,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
             }
+        } else {
+            null
+        },
+        trailingContent = {
             Switch(
                 checked = checked,
-                onCheckedChange = if (enabled) onCheckedChange else null,
+                onCheckedChange = null,
                 enabled = enabled,
                 thumbContent = {
                     Icon(
                         imageVector = if (checked) TwilightIcons.Check else TwilightIcons.Close,
                         contentDescription = null,
-                        tint = if (checked) colors.accent else colors.elevatedBg,
+                        tint = if (checked) colorScheme.primary else colorScheme.surfaceContainerHighest,
                         modifier = Modifier.size(13.dp),
                     )
                 },
                 colors = SwitchDefaults.colors(
-                    checkedThumbColor = colors.onAccent,
-                    checkedTrackColor = colors.accent,
-                    uncheckedThumbColor = colors.textSecondary,
-                    uncheckedTrackColor = colors.elevatedBg,
-                    uncheckedBorderColor = colors.divider,
+                    checkedThumbColor = colorScheme.onPrimary,
+                    checkedTrackColor = colorScheme.primary,
+                    uncheckedThumbColor = colorScheme.outline,
+                    uncheckedTrackColor = colorScheme.surfaceContainerHighest,
+                    uncheckedBorderColor = colorScheme.outline,
                 ),
             )
-        }
+        },
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = FontWeight.Medium,
+        )
     }
 }
 
 /**
- * Material Design 3 Expressive selectable option item with animated pill morphing and check badge.
+ * Material Design 3 Expressive segmented action row backed by native [SegmentedListItem].
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun ExpressiveRadioItem(
+fun ExpressiveActionRow(
     title: String,
     description: String? = null,
-    selected: Boolean,
+    icon: ImageVector? = null,
+    trailingText: String? = null,
+    destructive: Boolean = false,
     position: ExpressivePosition = ExpressivePosition.SINGLE,
     onClick: () -> Unit,
 ) {
-    val colors = LocalTwilightColors.current
-    ExpressiveSettingsItem(
-        position = position,
-        selected = selected,
+    val colorScheme = MaterialTheme.colorScheme
+    val colors = ListItemDefaults.segmentedColors(
+        containerColor = settingsCardColor(),
+        contentColor = if (destructive) colorScheme.error else colorScheme.onSurface,
+        supportingContentColor = colorScheme.onSurfaceVariant,
+        leadingContentColor = if (destructive) colorScheme.onErrorContainer else colorScheme.onPrimaryContainer,
+        trailingContentColor = colorScheme.onSurfaceVariant,
+    )
+
+    SegmentedListItem(
         onClick = onClick,
-        selectedContainerColor = colors.selectedBg,
-        verticalPadding = 13.dp,
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = title,
-                    color = if (selected) colors.onSelected else colors.textPrimary,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                )
-                if (!description.isNullOrBlank()) {
-                    Text(
-                        text = description,
-                        color = if (selected) colors.onSelected.copy(alpha = 0.8f) else colors.textSecondary,
-                        style = MaterialTheme.typography.bodySmall,
+        shapes = expressiveSegmentShapes(position),
+        modifier = Modifier
+            .fillMaxWidth()
+            .handCursor(),
+        colors = colors,
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 13.dp),
+        leadingContent = if (icon != null) {
+            {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(MaterialTheme.shapes.small)
+                        .background(
+                            if (destructive) colorScheme.errorContainer else colorScheme.primaryContainer,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = if (destructive) colorScheme.onErrorContainer else colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(18.dp),
                     )
                 }
             }
-            Box(
-                modifier = Modifier
-                    .size(24.dp)
-                    .clip(CircleShape)
-                    .background(if (selected) colors.accent else Color.Transparent)
-                    .border(
-                        width = if (selected) 0.dp else 2.dp,
-                        color = if (selected) Color.Transparent else colors.textMuted.copy(alpha = 0.65f),
+        } else {
+            null
+        },
+        supportingContent = if (!description.isNullOrBlank()) {
+            {
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        } else {
+            null
+        },
+        trailingContent = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (!trailingText.isNullOrBlank()) {
+                    TwilightStatusBadge(
+                        text = trailingText,
+                        containerColor = settingsNestedControlColor(),
+                        contentColor = colorScheme.onSurfaceVariant,
                         shape = CircleShape,
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (selected) {
-                    Icon(
-                        imageVector = TwilightIcons.Check,
-                        contentDescription = null,
-                        tint = colors.onAccent,
-                        modifier = Modifier.size(14.dp),
                     )
                 }
+                Icon(
+                    imageVector = TwilightIcons.ChevronRight,
+                    contentDescription = null,
+                    tint = colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
             }
-        }
+        },
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = FontWeight.Medium,
+        )
     }
 }
 
 /**
- * Material Design 3 Expressive Connected Segmented Button Group (2..3 equal-width options).
- * Outer ends are fully pill-rounded (20dp), inner seams are crisp (4dp), and the active
- * segment morphs to a full pill with accent fill and check icon.
+ * Material Design 3 Expressive setting row backed by native [SegmentedListItem] and
+ * [ExposedDropdownMenuBox] + [ExposedDropdownMenu].
  */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun <T> ExpressiveConnectedButtonGroup(
+fun <T> ExpressiveDropdownItem(
+    title: String,
     options: List<Pair<T, String>>,
-    selected: T?,
+    selected: T,
     onSelect: (T) -> Unit,
-    modifier: Modifier = Modifier,
+    description: String? = null,
+    selectedDisplayOverride: String? = null,
+    accentPill: Boolean = false,
+    position: ExpressivePosition = ExpressivePosition.SINGLE,
+    enabled: Boolean = true,
 ) {
-    val colors = LocalTwilightColors.current
-    val reduceMotion = LocalReduceMotion.current
-    val spec: AnimationSpec<Dp> = if (reduceMotion) {
-        snap()
-    } else {
-        spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)
-    }
+    val colorScheme = MaterialTheme.colorScheme
+    var expanded by remember { mutableStateOf(false) }
+    val selectedLabel = selectedDisplayOverride
+        ?: options.firstOrNull { it.first == selected }?.second
+        ?: options.firstOrNull()?.second.orEmpty()
+    val chevronRotation by animateTwilightFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        fast = true,
+        label = "dropdownChevronRotation",
+    )
+    val colors = ListItemDefaults.segmentedColors(
+        containerColor = settingsCardColor(),
+        contentColor = colorScheme.onSurface,
+        supportingContentColor = colorScheme.onSurfaceVariant,
+        trailingContentColor = colorScheme.onSurfaceVariant,
+    )
 
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
-    ) {
-        options.forEachIndexed { index, (value, label) ->
-            val isSelected = value == selected
-            val interactionSource = remember { MutableInteractionSource() }
-            val isHovered by interactionSource.collectIsHoveredAsState()
-
-            val startRadius by animateDpAsState(
-                targetValue = if (isSelected || index == 0) 20.dp else 4.dp,
-                animationSpec = spec,
-            )
-            val endRadius by animateDpAsState(
-                targetValue = if (isSelected || index == options.lastIndex) 20.dp else 4.dp,
-                animationSpec = spec,
-            )
-            val shape = RoundedCornerShape(
-                topStart = startRadius,
-                bottomStart = startRadius,
-                topEnd = endRadius,
-                bottomEnd = endRadius,
-            )
-            val bgColor by animateColorAsState(
-                targetValue = when {
-                    isSelected -> colors.accent
-                    isHovered -> colors.highestBg
-                    else -> expressiveControlColor(colors)
-                },
-            )
-            val fgColor by animateColorAsState(
-                targetValue = if (isSelected) colors.onAccent else colors.textPrimary,
-            )
-
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .defaultMinSize(minHeight = 40.dp)
-                    .clip(shape)
-                    .background(bgColor)
-                    .hoverable(interactionSource)
-                    .handCursor()
-                    .clickable { onSelect(value) }
-                    .padding(horizontal = 10.dp, vertical = 9.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-            ) {
-                if (isSelected) {
-                    Icon(
-                        imageVector = TwilightIcons.Check,
-                        contentDescription = null,
-                        tint = fgColor,
-                        modifier = Modifier.size(15.dp),
-                    )
-                }
+    SegmentedListItem(
+        onClick = { if (enabled && options.isNotEmpty()) expanded = true },
+        shapes = expressiveSegmentShapes(position),
+        enabled = enabled,
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (enabled) Modifier.handCursor() else Modifier),
+        colors = colors,
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        supportingContent = if (!description.isNullOrBlank()) {
+            {
                 Text(
-                    text = label,
-                    color = fgColor,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    text = description,
+                    style = MaterialTheme.typography.bodySmall,
                 )
             }
-        }
-    }
-}
-
-/**
- * Material Design 3 Expressive pill wrap group for 4+ options (scales, timestamps, DND presets).
- */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun <T> ExpressivePillWrapGroup(
-    options: List<Pair<T, String>>,
-    selected: T?,
-    onSelect: (T) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = LocalTwilightColors.current
-    FlowRow(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        for ((value, label) in options) {
-            val isSelected = value == selected
-            val interactionSource = remember { MutableInteractionSource() }
-            val isHovered by interactionSource.collectIsHoveredAsState()
-            val bgColor by animateColorAsState(
-                targetValue = when {
-                    isSelected -> colors.accent
-                    isHovered -> colors.highestBg
-                    else -> expressiveControlColor(colors)
+        } else {
+            null
+        },
+        trailingContent = {
+            ExposedDropdownMenuBox(
+                expanded = expanded,
+                onExpandedChange = { next ->
+                    if (enabled && options.isNotEmpty()) {
+                        expanded = next
+                    }
                 },
-            )
-            val fgColor by animateColorAsState(
-                targetValue = if (isSelected) colors.onAccent else colors.textPrimary,
-            )
-            Row(
-                modifier = Modifier
-                    .defaultMinSize(minHeight = 36.dp)
-                    .clip(CircleShape)
-                    .background(bgColor)
-                    .hoverable(interactionSource)
-                    .handCursor()
-                    .clickable { onSelect(value) }
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                if (isSelected) {
+                val valueColor = when {
+                    !enabled -> colorScheme.onSurface.copy(alpha = 0.38f)
+                    accentPill -> colorScheme.error
+                    expanded -> colorScheme.primary
+                    else -> colorScheme.onSurfaceVariant
+                }
+                Row(
+                    modifier = Modifier
+                        .menuAnchor(
+                            type = ExposedDropdownMenuAnchorType.PrimaryNotEditable,
+                            enabled = false,
+                        )
+                        .widthIn(max = 188.dp)
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = selectedLabel,
+                        color = valueColor,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = if (expanded || accentPill) FontWeight.SemiBold else FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
                     Icon(
-                        imageVector = TwilightIcons.Check,
+                        imageVector = TwilightIcons.ExpandMore,
                         contentDescription = null,
-                        tint = fgColor,
-                        modifier = Modifier.size(14.dp),
+                        tint = valueColor,
+                        modifier = Modifier
+                            .size(18.dp)
+                            .rotate(chevronRotation),
                     )
                 }
-                Text(
-                    text = label,
-                    color = fgColor,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-    }
-}
 
-@Composable
-fun ExpressiveCircleIconButton(
-    icon: ImageVector,
-    contentDescription: String?,
-    onClick: () -> Unit,
-    containerColor: Color = expressiveCardColor(LocalTwilightColors.current),
-    contentColor: Color = LocalTwilightColors.current.textPrimary,
-    size: Dp = 40.dp,
-    modifier: Modifier = Modifier,
-) {
-    val colors = LocalTwilightColors.current
-    val interactionSource = remember { MutableInteractionSource() }
-    val isHovered by interactionSource.collectIsHoveredAsState()
-    val bg by animateColorAsState(if (isHovered) colors.highestBg else containerColor)
-    Box(
-        modifier = modifier
-            .size(size)
-            .clip(CircleShape)
-            .background(bg)
-            .hoverable(interactionSource)
-            .handCursor()
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
+                ExposedDropdownMenu(
+                    expanded = expanded,
+                    onDismissRequest = { expanded = false },
+                    matchAnchorWidth = false,
+                    shape = MaterialTheme.shapes.medium,
+                    containerColor = colorScheme.surfaceContainerHigh,
+                ) {
+                    for ((value, label) in options) {
+                        val isSelected = value == selected
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = label,
+                                    color = if (isSelected) colorScheme.onSecondaryContainer else colorScheme.onSurface,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                            trailingIcon = if (isSelected) {
+                                {
+                                    Icon(
+                                        imageVector = TwilightIcons.Check,
+                                        contentDescription = null,
+                                        tint = colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                            modifier = Modifier
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                .clip(MaterialTheme.shapes.small)
+                                .background(if (isSelected) colorScheme.secondaryContainer else Color.Transparent)
+                                .handCursor(),
+                            onClick = {
+                                expanded = false
+                                onSelect(value)
+                            },
+                        )
+                    }
+                }
+            }
+        },
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            tint = contentColor,
-            modifier = Modifier.size(19.dp),
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = FontWeight.Medium,
         )
     }
 }
@@ -656,33 +660,11 @@ fun SettingsPreviewSoundPill(
     label: String,
     onClick: () -> Unit,
 ) {
-    val colors = LocalTwilightColors.current
-    val interactionSource = remember { MutableInteractionSource() }
-    val isHovered by interactionSource.collectIsHoveredAsState()
-    Row(
-        modifier = Modifier
-            .clip(CircleShape)
-            .background(if (isHovered) colors.highestBg else expressiveControlColor(colors))
-            .hoverable(interactionSource)
-            .handCursor()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 11.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-    ) {
-        Icon(
-            imageVector = TwilightIcons.VolumeUp,
-            contentDescription = null,
-            tint = colors.accent,
-            modifier = Modifier.size(14.dp),
-        )
-        Text(
-            text = label,
-            color = colors.textPrimary,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.Medium,
-        )
-    }
+    TwilightCompactActionChip(
+        label = label,
+        icon = TwilightIcons.VolumeUp,
+        onClick = onClick,
+    )
 }
 
 @Composable
@@ -690,40 +672,40 @@ fun SettingsMiniTogglePill(
     label: String,
     checked: Boolean,
     onToggle: () -> Unit,
-    accentColor: Color = LocalTwilightColors.current.accent,
 ) {
-    val colors = LocalTwilightColors.current
-    val bg by animateColorAsState(
-        targetValue = if (checked) accentColor.copy(alpha = 0.2f) else expressiveControlColor(colors),
-    )
-    val fg by animateColorAsState(
-        targetValue = if (checked) accentColor else colors.textSecondary,
-    )
-    Row(
-        modifier = Modifier
-            .clip(CircleShape)
-            .background(bg)
-            .handCursor()
-            .clickable(onClick = onToggle)
-            .padding(horizontal = 11.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-    ) {
-        if (checked) {
-            Icon(
-                imageVector = TwilightIcons.Check,
-                contentDescription = null,
-                tint = fg,
-                modifier = Modifier.size(13.dp),
+    val colorScheme = MaterialTheme.colorScheme
+    FilterChip(
+        selected = checked,
+        onClick = onToggle,
+        label = {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Medium,
             )
-        }
-        Text(
-            text = label,
-            color = fg,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Normal,
-        )
-    }
+        },
+        leadingIcon = if (checked) {
+            {
+                Icon(
+                    imageVector = TwilightIcons.Check,
+                    contentDescription = null,
+                    modifier = Modifier.size(FilterChipDefaults.IconSize),
+                )
+            }
+        } else {
+            null
+        },
+        shape = CircleShape,
+        colors = FilterChipDefaults.filterChipColors(
+            containerColor = settingsNestedControlColor(),
+            labelColor = colorScheme.onSurfaceVariant,
+            selectedContainerColor = colorScheme.secondaryContainer,
+            selectedLabelColor = colorScheme.onSecondaryContainer,
+            selectedLeadingIconColor = colorScheme.onSecondaryContainer,
+        ),
+        border = null,
+        modifier = Modifier.handCursor(),
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -733,7 +715,7 @@ fun SettingsVolumeSlider(
     valueRange: ClosedFloatingPointRange<Float>,
     onValueChange: (Float) -> Unit,
 ) {
-    val colors = LocalTwilightColors.current
+    val colorScheme = MaterialTheme.colorScheme
     val sliderState = remember(valueRange) {
         SliderState(
             value = value.coerceIn(valueRange.start, valueRange.endInclusive),
@@ -754,9 +736,9 @@ fun SettingsVolumeSlider(
             onValueChange(next)
         },
         colors = SliderDefaults.colors(
-            thumbColor = colors.accent,
-            activeTrackColor = colors.accent,
-            inactiveTrackColor = colors.highestBg,
+            thumbColor = colorScheme.primary,
+            activeTrackColor = colorScheme.primary,
+            inactiveTrackColor = colorScheme.surfaceContainerHighest,
         ),
         modifier = Modifier.fillMaxWidth(),
     )
@@ -772,7 +754,7 @@ fun ExpressiveSliderItem(
     position: ExpressivePosition = ExpressivePosition.SINGLE,
     description: String? = null,
 ) {
-    val colors = LocalTwilightColors.current
+    val colorScheme = MaterialTheme.colorScheme
     ExpressiveSettingsItem(position = position) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -782,21 +764,23 @@ fun ExpressiveSliderItem(
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = title,
-                    color = colors.textPrimary,
+                    color = colorScheme.onSurface,
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 if (!description.isNullOrBlank()) {
                     Text(
                         text = description,
-                        color = colors.textSecondary,
+                        color = colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
             }
             Text(
                 text = valueLabel,
-                color = colors.accent,
+                color = colorScheme.primary,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -806,286 +790,5 @@ fun ExpressiveSliderItem(
             valueRange = valueRange,
             onValueChange = onValueChange,
         )
-    }
-}
-
-@Composable
-fun ExpressiveExpandableItem(
-    title: String,
-    summary: String? = null,
-    initiallyExpanded: Boolean = false,
-    position: ExpressivePosition = ExpressivePosition.SINGLE,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    val colors = LocalTwilightColors.current
-    val reduceMotion = LocalReduceMotion.current
-    var expanded by remember { mutableStateOf(initiallyExpanded) }
-    val rotation by animateFloatAsState(
-        targetValue = if (expanded) 90f else 0f,
-        animationSpec = if (reduceMotion) snap() else tween(180),
-    )
-
-    ExpressiveSettingsItem(
-        position = position,
-        onClick = { expanded = !expanded },
-        verticalPadding = 12.dp,
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = title,
-                    color = colors.textPrimary,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                if (!summary.isNullOrBlank()) {
-                    Text(
-                        text = summary,
-                        color = colors.textSecondary,
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            Icon(
-                imageVector = TwilightIcons.ChevronRight,
-                contentDescription = null,
-                tint = colors.textMuted,
-                modifier = Modifier
-                    .size(18.dp)
-                    .rotate(rotation),
-            )
-        }
-        AnimatedVisibility(visible = expanded) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                content = content,
-            )
-        }
-    }
-}
-
-@Composable
-fun ExpressiveActionRow(
-    title: String,
-    description: String? = null,
-    icon: ImageVector? = null,
-    trailingText: String? = null,
-    destructive: Boolean = false,
-    position: ExpressivePosition = ExpressivePosition.SINGLE,
-    onClick: () -> Unit,
-) {
-    val colors = LocalTwilightColors.current
-    val titleColor = if (destructive) colors.danger else colors.textPrimary
-    val iconColor = if (destructive) colors.danger else colors.accent
-    ExpressiveSettingsItem(
-        position = position,
-        onClick = onClick,
-        verticalPadding = 13.dp,
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            if (icon != null) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (destructive) colors.danger.copy(alpha = 0.14f) else colors.primaryContainer),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = if (destructive) iconColor else colors.onPrimaryContainer,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = title,
-                    color = titleColor,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Medium,
-                )
-                if (!description.isNullOrBlank()) {
-                    Text(
-                        text = description,
-                        color = colors.textSecondary,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-            }
-            if (!trailingText.isNullOrBlank()) {
-                Text(
-                    text = trailingText,
-                    color = colors.textSecondary,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(expressiveControlColor(colors))
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                )
-            }
-            Icon(
-                imageVector = TwilightIcons.ChevronRight,
-                contentDescription = null,
-                tint = colors.textMuted,
-                modifier = Modifier.size(18.dp),
-            )
-        }
-    }
-}
-
-/**
- * Material Design 3 Expressive setting row with title + optional description on the left
- * and a clean tonal dropdown selector pill + popup menu on the right.
- */
-@Composable
-fun <T> ExpressiveDropdownItem(
-    title: String,
-    options: List<Pair<T, String>>,
-    selected: T,
-    onSelect: (T) -> Unit,
-    description: String? = null,
-    selectedDisplayOverride: String? = null,
-    accentPill: Boolean = false,
-    position: ExpressivePosition = ExpressivePosition.SINGLE,
-    enabled: Boolean = true,
-) {
-    val colors = LocalTwilightColors.current
-    val reduceMotion = LocalReduceMotion.current
-    var expanded by remember { mutableStateOf(false) }
-    val selectedLabel = selectedDisplayOverride
-        ?: options.firstOrNull { it.first == selected }?.second
-        ?: options.firstOrNull()?.second.orEmpty()
-    val chevronRotation by animateFloatAsState(
-        targetValue = if (expanded) 180f else 0f,
-        animationSpec = if (reduceMotion) snap() else tween(160),
-    )
-
-    ExpressiveSettingsItem(
-        position = position,
-        enabled = enabled,
-        onClick = { if (enabled && options.isNotEmpty()) expanded = true },
-        verticalPadding = 14.dp,
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = title,
-                    color = if (enabled) colors.textPrimary else colors.textMuted,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Medium,
-                )
-                if (!description.isNullOrBlank()) {
-                    Text(
-                        text = description,
-                        color = colors.textSecondary,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-            }
-
-            Box {
-                val valueColor = when {
-                    !enabled -> colors.textMuted
-                    accentPill -> colors.danger
-                    expanded -> colors.accent
-                    else -> colors.textSecondary
-                }
-                Row(
-                    modifier = Modifier
-                        .widthIn(max = 188.dp)
-                        .padding(vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = selectedLabel,
-                        color = valueColor,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = if (expanded || accentPill) FontWeight.SemiBold else FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    Icon(
-                        imageVector = TwilightIcons.ExpandMore,
-                        contentDescription = null,
-                        tint = if (expanded || accentPill) valueColor else colors.textMuted,
-                        modifier = Modifier
-                            .size(18.dp)
-                            .rotate(chevronRotation),
-                    )
-                }
-
-                DropdownMenu(
-                    expanded = expanded,
-                    onDismissRequest = { expanded = false },
-                    shape = RoundedCornerShape(18.dp),
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                ) {
-                    for ((value, label) in options) {
-                        val isSelected = value == selected
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = label,
-                                    color = if (isSelected) colors.onSelected else colors.textPrimary,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            },
-                            trailingIcon = if (isSelected) {
-                                {
-                                    Icon(
-                                        imageVector = TwilightIcons.Check,
-                                        contentDescription = null,
-                                        tint = colors.onSelected,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                }
-                            } else {
-                                null
-                            },
-                            modifier = Modifier
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(if (isSelected) colors.selectedBg else Color.Transparent),
-                            onClick = {
-                                expanded = false
-                                onSelect(value)
-                            },
-                        )
-                    }
-                }
-            }
-        }
     }
 }

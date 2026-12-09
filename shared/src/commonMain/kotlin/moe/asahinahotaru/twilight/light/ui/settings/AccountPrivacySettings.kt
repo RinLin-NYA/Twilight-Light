@@ -9,19 +9,14 @@
  */
 package moe.asahinahotaru.twilight.light.ui.settings
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -33,8 +28,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -42,9 +35,12 @@ import moe.asahinahotaru.twilight.light.domain.state.TwilightAppStore
 import moe.asahinahotaru.twilight.light.domain.state.TwilightUiState
 import moe.asahinahotaru.twilight.light.domain.state.WorkspaceSection
 import moe.asahinahotaru.twilight.light.ui.components.UserAvatar
+import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightButtonDefaults
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightCompactActionChip
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightStatusBadge
 import moe.asahinahotaru.twilight.light.ui.kit.copyTextToPlatformClipboard
 import moe.asahinahotaru.twilight.light.ui.kit.handCursor
-import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightColors
 import org.jetbrains.compose.resources.stringResource
 import twilight_light.shared.generated.resources.Res
 import twilight_light.shared.generated.resources.auth_sekai_pass_badge
@@ -69,7 +65,7 @@ internal fun AccountPrivacySettingsContent(
     state: TwilightUiState,
     store: TwilightAppStore,
 ) {
-    val colors = LocalTwilightColors.current
+    val colorScheme = MaterialTheme.colorScheme
     var copiedId by remember { mutableStateOf(false) }
 
     ExpressiveSettingsGroup(title = stringResource(Res.string.settings_account_card_title)) {
@@ -83,8 +79,8 @@ internal fun AccountPrivacySettingsContent(
                     displayName = state.activeDisplayName,
                     avatarUrl = state.currentUser?.avatarUrl ?: state.activeAccountRecord?.avatarUrl,
                     size = 54.dp,
-                    containerColor = if (state.isAuthenticated) colors.accent else colors.elevatedBg,
-                    contentColor = if (state.isAuthenticated) colors.onAccent else colors.textPrimary,
+                    containerColor = if (state.isAuthenticated) colorScheme.primary else colorScheme.surfaceContainerHigh,
+                    contentColor = if (state.isAuthenticated) colorScheme.onPrimary else colorScheme.onSurface,
                 )
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(
@@ -93,63 +89,54 @@ internal fun AccountPrivacySettingsContent(
                     ) {
                         Text(
                             text = state.activeDisplayName,
-                            color = colors.textPrimary,
+                            color = colorScheme.onSurface,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
                         )
-                        Text(
+                        TwilightStatusBadge(
                             text = stringResource(
                                 if (state.isAuthenticated) Res.string.auth_sekai_pass_badge else Res.string.status_guest_mode,
                             ),
-                            color = if (state.isAuthenticated) colors.onPrimaryContainer else colors.textSecondary,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(if (state.isAuthenticated) colors.primaryContainer else colors.highestBg)
-                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                            containerColor = if (state.isAuthenticated) {
+                                colorScheme.primaryContainer
+                            } else {
+                                colorScheme.surfaceContainerHighest
+                            },
+                            contentColor = if (state.isAuthenticated) {
+                                colorScheme.onPrimaryContainer
+                            } else {
+                                colorScheme.onSurfaceVariant
+                            },
+                            shape = CircleShape,
                         )
                     }
                     val username = state.currentUser?.username.orEmpty()
                     if (state.isAuthenticated && username.isNotBlank()) {
                         Text(
                             text = "@$username",
-                            color = colors.textSecondary,
+                            color = colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
                     val accountId = state.currentUser?.id?.ifBlank { null }
                         ?: state.activeSlot.accountKey.takeIf { state.isAuthenticated }
                     if (!accountId.isNullOrBlank()) {
-                        Row(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(expressiveControlColor(colors))
-                                .handCursor()
-                                .clickable {
-                                    copyTextToPlatformClipboard(accountId)
-                                    copiedId = true
-                                }
-                                .padding(horizontal = 10.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Text(
-                                text = accountId,
-                                color = colors.textMuted,
-                                fontFamily = FontFamily.Monospace,
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = if (copiedId) stringResource(Res.string.profile_copied_id) else "⧉",
-                                color = if (copiedId) colors.online else colors.textMuted,
-                                style = MaterialTheme.typography.labelSmall,
-                            )
-                        }
+                        TwilightCompactActionChip(
+                            label = if (copiedId) {
+                                stringResource(Res.string.profile_copied_id)
+                            } else {
+                                accountId
+                            },
+                            icon = if (copiedId) TwilightIcons.Check else TwilightIcons.ContentCopy,
+                            selected = copiedId,
+                            onClick = {
+                                copyTextToPlatformClipboard(accountId)
+                                copiedId = true
+                            },
+                        )
                     }
                 }
             }
@@ -163,6 +150,7 @@ internal fun AccountPrivacySettingsContent(
                 OutlinedButton(
                     onClick = { store.setShowAccountSwitcherDialog(true) },
                     shape = CircleShape,
+                    modifier = Modifier.handCursor(),
                 ) {
                     Text(stringResource(Res.string.settings_account_switch))
                 }
@@ -171,6 +159,7 @@ internal fun AccountPrivacySettingsContent(
                         enabled = !state.authBusy,
                         onClick = store::signInWithSekaiPass,
                         shape = CircleShape,
+                        modifier = Modifier.handCursor(),
                     ) {
                         Text(
                             stringResource(
@@ -181,8 +170,10 @@ internal fun AccountPrivacySettingsContent(
                 } else {
                     OutlinedButton(
                         onClick = { store.signOutAccount(state.activeSlot) },
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.danger),
+                        colors = TwilightButtonDefaults.destructiveOutlinedColors(),
+                        border = TwilightButtonDefaults.destructiveBorder(),
                         shape = CircleShape,
+                        modifier = Modifier.handCursor(),
                     ) {
                         Text(stringResource(Res.string.auth_sign_out))
                     }
@@ -193,7 +184,7 @@ internal fun AccountPrivacySettingsContent(
 
     if (!state.isAuthenticated) {
         var nick by remember(state.guestNickname) { mutableStateOf(state.guestNickname) }
-        ExpressiveSettingsGroup(title = stringResource(Res.string.settings_guest_nickname)) {
+        ExpressiveSettingsGroup {
             ExpressiveSettingsItem(position = ExpressivePosition.SINGLE) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -205,13 +196,14 @@ internal fun AccountPrivacySettingsContent(
                         onValueChange = { if (it.length <= 32) nick = it },
                         label = { Text(stringResource(Res.string.settings_guest_nickname)) },
                         singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = MaterialTheme.shapes.small,
                         modifier = Modifier.weight(1f),
                     )
                     Button(
                         enabled = nick.trim().isNotEmpty() && nick.trim() != state.guestNickname,
                         onClick = { store.updateGuestNickname(nick) },
                         shape = CircleShape,
+                        modifier = Modifier.handCursor(),
                     ) {
                         Text(stringResource(Res.string.settings_save_apply))
                     }
@@ -236,9 +228,7 @@ internal fun AccountPrivacySettingsContent(
                 add("hidden" to stringResource(Res.string.visibility_hidden))
             }
         }
-        ExpressiveSettingsGroup(
-            title = stringResource(Res.string.settings_room_visibility_section),
-        ) {
+        ExpressiveSettingsGroup {
             ExpressiveDropdownItem(
                 title = stringResource(Res.string.settings_room_visibility_section),
                 description = stringResource(Res.string.settings_room_visibility_desc),

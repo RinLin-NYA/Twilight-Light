@@ -10,17 +10,14 @@
 package moe.asahinahotaru.twilight.light
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.window.WindowDraggableArea
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,9 +32,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpSize
@@ -61,8 +57,11 @@ import moe.asahinahotaru.twilight.light.domain.state.TwilightUiState
 import moe.asahinahotaru.twilight.light.domain.state.WorkspaceSection
 import moe.asahinahotaru.twilight.light.storage.repository.DesktopWindowBounds
 import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
-import moe.asahinahotaru.twilight.light.ui.kit.handCursor
-import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightColors
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightIconButton
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightIconButtonStyle
+import moe.asahinahotaru.twilight.light.ui.kit.rememberDesktopWindowLabels
+import moe.asahinahotaru.twilight.light.ui.theme.generateTwilightColorScheme
+import moe.asahinahotaru.twilight.light.ui.theme.resolveDarkTheme
 import java.awt.MenuItem
 import java.awt.PopupMenu
 import java.awt.RenderingHints
@@ -136,8 +135,25 @@ fun main() {
             exitApplication()
         }
 
+        val trayColors = remember(
+            appState.themePreset,
+            appState.themeMode,
+            appState.themePaletteStyle,
+            appState.customSeedColorArgb,
+            appState.amoledPureBlack,
+        ) {
+            val scheme = generateTwilightColorScheme(
+                preset = appState.themePreset,
+                darkTheme = resolveDarkTheme(appState.themeMode, systemDark = true),
+                paletteStyle = appState.themePaletteStyle,
+                customSeedArgb = appState.customSeedColorArgb,
+                amoledPureBlack = appState.amoledPureBlack,
+            )
+            scheme.primary.toArgb() to scheme.onPrimary.toArgb()
+        }
+
         val traySupported = remember { runCatching { SystemTray.isSupported() }.getOrDefault(false) }
-        DisposableEffect(appState.desktopMinimizeToTray, traySupported) {
+        DisposableEffect(appState.desktopMinimizeToTray, traySupported, trayColors) {
             if (!appState.desktopMinimizeToTray || !traySupported) {
                 onDispose {}
             } else {
@@ -160,7 +176,14 @@ fun main() {
                             },
                         )
                     }
-                    TrayIcon(createDesktopTrayImage(), "Twilight Light", popup).apply {
+                    TrayIcon(
+                        createDesktopTrayImage(
+                            outerArgb = trayColors.first,
+                            innerArgb = trayColors.second,
+                        ),
+                        "Twilight Light",
+                        popup,
+                    ).apply {
                         isImageAutoSize = true
                         addActionListener {
                             SwingUtilities.invokeLater { windowVisible = true }
@@ -310,7 +333,8 @@ private fun WindowScope.DesktopCustomTitleBar(
     onToggleMaximize: () -> Unit,
     onClose: () -> Unit,
 ) {
-    val colors = LocalTwilightColors.current
+    val colorScheme = MaterialTheme.colorScheme
+    val labels = rememberDesktopWindowLabels()
     val channelLabel = when (state.workspaceSection) {
         WorkspaceSection.PUBLIC_ROOMS -> "# ${state.activeRoom.name}"
         WorkspaceSection.MANAGED_ROOMS -> state.activeManagedRoom?.let { "# ${it.name}" } ?: "Rooms"
@@ -321,35 +345,32 @@ private fun WindowScope.DesktopCustomTitleBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(38.dp)
-                .background(colors.frameBg)
-                .padding(horizontal = 12.dp),
+                .height(40.dp)
+                .background(colorScheme.surfaceContainerLowest)
+                .pointerInput(onToggleMaximize) {
+                    detectTapGestures(onDoubleTap = { onToggleMaximize() })
+                }
+                .padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            // Left: Browser-style Back / Forward channel history pills
-            TitleBarCircleButton(
-                enabled = state.canNavigateBack,
+            // Left: Browser-style Back / Forward channel history
+            TwilightIconButton(
                 onClick = store::navigateChannelBack,
-            ) {
-                Icon(
-                    imageVector = TwilightIcons.ArrowBack,
-                    contentDescription = "Back",
-                    tint = if (state.canNavigateBack) colors.textPrimary else colors.textMuted.copy(alpha = 0.4f),
-                    modifier = Modifier.size(15.dp),
-                )
-            }
-            TitleBarCircleButton(
-                enabled = state.canNavigateForward,
+                icon = TwilightIcons.ArrowBack,
+                contentDescription = labels.back,
+                enabled = state.canNavigateBack,
+                compact = true,
+                iconSize = 16.dp,
+            )
+            TwilightIconButton(
                 onClick = store::navigateChannelForward,
-            ) {
-                Icon(
-                    imageVector = TwilightIcons.ArrowBack,
-                    contentDescription = "Forward",
-                    tint = if (state.canNavigateForward) colors.textPrimary else colors.textMuted.copy(alpha = 0.4f),
-                    modifier = Modifier.size(15.dp).rotate(180f),
-                )
-            }
+                icon = TwilightIcons.ArrowForward,
+                contentDescription = labels.forward,
+                enabled = state.canNavigateForward,
+                compact = true,
+                iconSize = 16.dp,
+            )
 
             // Center: Active server + channel title
             Box(
@@ -358,7 +379,7 @@ private fun WindowScope.DesktopCustomTitleBar(
             ) {
                 Text(
                     text = "${state.activeServer.name}  ·  $channelLabel",
-                    color = colors.textSecondary,
+                    color = colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -366,60 +387,44 @@ private fun WindowScope.DesktopCustomTitleBar(
                 )
             }
 
-            // Right: Window controls
-            TitleBarCircleButton(onClick = onMinimize) {
-                Text("—", color = colors.textSecondary, style = MaterialTheme.typography.labelMedium)
-            }
-            TitleBarCircleButton(onClick = onToggleMaximize) {
-                Text(
-                    text = if (isMaximized) "❐" else "□",
-                    color = colors.textSecondary,
-                    style = MaterialTheme.typography.labelMedium,
-                )
-            }
-            TitleBarCircleButton(
-                containerColor = colors.danger.copy(alpha = 0.14f),
+            // Right: Window controls (Material Symbols Rounded + M3 IconButtons)
+            TwilightIconButton(
+                onClick = onMinimize,
+                icon = TwilightIcons.Minimize,
+                contentDescription = labels.minimize,
+                compact = true,
+                iconSize = 16.dp,
+            )
+            TwilightIconButton(
+                onClick = onToggleMaximize,
+                icon = if (isMaximized) TwilightIcons.FilterNone else TwilightIcons.CropSquare,
+                contentDescription = if (isMaximized) labels.restore else labels.maximize,
+                compact = true,
+                iconSize = 15.dp,
+            )
+            TwilightIconButton(
                 onClick = onClose,
-            ) {
-                Icon(
-                    imageVector = TwilightIcons.Close,
-                    contentDescription = "Close",
-                    tint = colors.danger,
-                    modifier = Modifier.size(14.dp),
-                )
-            }
+                icon = TwilightIcons.Close,
+                contentDescription = labels.close,
+                style = TwilightIconButtonStyle.DESTRUCTIVE_TONAL,
+                compact = true,
+                iconSize = 15.dp,
+            )
         }
     }
 }
 
-@Composable
-private fun TitleBarCircleButton(
-    enabled: Boolean = true,
-    containerColor: Color = Color.Transparent,
-    onClick: () -> Unit,
-    content: @Composable () -> Unit,
-) {
-    val colors = LocalTwilightColors.current
-    Box(
-        modifier = Modifier
-            .size(28.dp)
-            .clip(CircleShape)
-            .background(if (containerColor == Color.Transparent) colors.elevatedBg.copy(alpha = 0.5f) else containerColor)
-            .then(if (enabled) Modifier.handCursor().clickable(onClick = onClick) else Modifier),
-        contentAlignment = Alignment.Center,
-    ) {
-        content()
-    }
-}
-
-private fun createDesktopTrayImage(): BufferedImage {
+private fun createDesktopTrayImage(
+    outerArgb: Int,
+    innerArgb: Int,
+): BufferedImage {
     val size = 24
     val image = BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB)
     val g = image.createGraphics()
     g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-    g.color = java.awt.Color(0x7B, 0x6C, 0xE6)
+    g.color = java.awt.Color(outerArgb, true)
     g.fillOval(2, 2, size - 4, size - 4)
-    g.color = java.awt.Color.WHITE
+    g.color = java.awt.Color(innerArgb, true)
     g.fillOval(8, 8, size - 16, size - 16)
     g.dispose()
     return image

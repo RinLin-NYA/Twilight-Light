@@ -9,41 +9,27 @@
  */
 package moe.asahinahotaru.twilight.light.ui.settings
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import moe.asahinahotaru.twilight.light.domain.state.TwilightAppStore
 import moe.asahinahotaru.twilight.light.domain.state.TwilightUiState
 import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightCompactActionChip
 import moe.asahinahotaru.twilight.light.ui.kit.handCursor
-import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightColors
 import org.jetbrains.compose.resources.stringResource
 import twilight_light.shared.generated.resources.Res
 import twilight_light.shared.generated.resources.settings_audio_processing_section
-import twilight_light.shared.generated.resources.settings_embedded_audio_volume
+import twilight_light.shared.generated.resources.settings_embedded_audio_volume_label
 import twilight_light.shared.generated.resources.settings_voice_aec
 import twilight_light.shared.generated.resources.settings_voice_agc
 import twilight_light.shared.generated.resources.settings_voice_devices_section
 import twilight_light.shared.generated.resources.settings_voice_no_devices
 import twilight_light.shared.generated.resources.settings_voice_ns
 import twilight_light.shared.generated.resources.voice_input_device_section
-import twilight_light.shared.generated.resources.voice_master_volume
+import twilight_light.shared.generated.resources.voice_master_volume_label
 import twilight_light.shared.generated.resources.voice_member_volumes_section
 import twilight_light.shared.generated.resources.voice_output_device_section
 import twilight_light.shared.generated.resources.voice_output_muted
@@ -57,49 +43,34 @@ internal fun VoiceAudioSettingsContent(
     state: TwilightUiState,
     store: TwilightAppStore,
 ) {
-    val colors = LocalTwilightColors.current
+    val colorScheme = MaterialTheme.colorScheme
     val voice = state.voice
     val audioPrefs = state.voiceAudioPreferences
     val remoteMembers = voice.members.filter { it.memberId != voice.selfMemberId }
 
     val pct = if (voice.outputMuted) 0 else (voice.outputVolume * 100f).roundToInt()
     ExpressiveSettingsGroup(
-        title = stringResource(Res.string.voice_master_volume, pct),
+        title = stringResource(Res.string.voice_master_volume_label),
         trailing = {
-            Row(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(if (voice.outputMuted) colors.danger.copy(alpha = 0.16f) else expressiveCardColor(colors))
-                    .handCursor()
-                    .clickable(onClick = store::toggleVoiceOutputMute)
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Icon(
-                    imageVector = if (voice.outputMuted) TwilightIcons.HeadsetOff else TwilightIcons.Headphones,
-                    contentDescription = null,
-                    tint = if (voice.outputMuted) colors.danger else colors.textSecondary,
-                    modifier = Modifier.size(16.dp),
-                )
-                Text(
-                    text = stringResource(
-                        if (voice.outputMuted) Res.string.voice_output_muted else Res.string.voice_output_on,
-                    ),
-                    color = if (voice.outputMuted) colors.danger else colors.textPrimary,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
+            TwilightCompactActionChip(
+                label = stringResource(
+                    if (voice.outputMuted) Res.string.voice_output_muted else Res.string.voice_output_on,
+                ),
+                icon = if (voice.outputMuted) TwilightIcons.HeadsetOff else TwilightIcons.Headphones,
+                destructive = voice.outputMuted,
+                selected = voice.outputMuted,
+                onClick = store::toggleVoiceOutputMute,
+            )
         },
     ) {
-        ExpressiveSettingsItem(position = ExpressivePosition.SINGLE) {
-            SettingsVolumeSlider(
-                value = if (voice.outputMuted) 0f else voice.outputVolume,
-                valueRange = 0f..2f,
-                onValueChange = store::setVoiceOutputVolume,
-            )
-        }
+        ExpressiveSliderItem(
+            title = stringResource(Res.string.voice_master_volume_label),
+            valueLabel = "$pct%",
+            value = if (voice.outputMuted) 0f else voice.outputVolume,
+            valueRange = 0f..2f,
+            onValueChange = store::setVoiceOutputVolume,
+            position = ExpressivePosition.SINGLE,
+        )
     }
 
     // Audio Input & Output Device Dropdowns
@@ -117,7 +88,10 @@ internal fun VoiceAudioSettingsContent(
         ExpressiveSettingsGroup(
             title = stringResource(Res.string.settings_voice_devices_section),
             trailing = {
-                TextButton(onClick = store::refreshVoiceDevices) {
+                TextButton(
+                    onClick = store::refreshVoiceDevices,
+                    modifier = Modifier.handCursor(),
+                ) {
                     Text(stringResource(Res.string.voice_refresh_devices))
                 }
             },
@@ -144,7 +118,7 @@ internal fun VoiceAudioSettingsContent(
             ExpressiveSettingsItem(position = ExpressivePosition.SINGLE) {
                 Text(
                     text = stringResource(Res.string.settings_voice_no_devices),
-                    color = colors.textMuted,
+                    color = colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
@@ -178,10 +152,7 @@ internal fun VoiceAudioSettingsContent(
             position = ExpressivePosition.MIDDLE,
         )
         ExpressiveSliderItem(
-            title = stringResource(
-                Res.string.settings_embedded_audio_volume,
-                (audioPrefs.embeddedAudioVolume * 100f).roundToInt(),
-            ),
+            title = stringResource(Res.string.settings_embedded_audio_volume_label),
             valueLabel = "${(audioPrefs.embeddedAudioVolume * 100f).roundToInt()}%",
             value = audioPrefs.embeddedAudioVolume,
             valueRange = 0f..1f,
@@ -196,32 +167,14 @@ internal fun VoiceAudioSettingsContent(
         ExpressiveSettingsGroup(title = stringResource(Res.string.voice_member_volumes_section)) {
             remoteMembers.forEachIndexed { idx, member ->
                 val vol = voice.memberVolumes[member.memberId] ?: 1f
-                ExpressiveSettingsItem(position = expressivePositionFor(idx, remoteMembers.size)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = member.user.displayName.ifBlank { member.memberId },
-                            color = colors.textPrimary,
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            text = "${(vol * 100f).roundToInt()}%",
-                            color = colors.textSecondary,
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                    }
-                    SettingsVolumeSlider(
-                        value = vol,
-                        valueRange = 0f..1.5f,
-                        onValueChange = { store.setVoiceMemberVolume(member.memberId, it) },
-                    )
-                }
+                ExpressiveSliderItem(
+                    title = member.user.displayName.ifBlank { member.memberId },
+                    valueLabel = "${(vol * 100f).roundToInt()}%",
+                    value = vol,
+                    valueRange = 0f..1.5f,
+                    onValueChange = { store.setVoiceMemberVolume(member.memberId, it) },
+                    position = expressivePositionFor(idx, remoteMembers.size),
+                )
             }
         }
     }

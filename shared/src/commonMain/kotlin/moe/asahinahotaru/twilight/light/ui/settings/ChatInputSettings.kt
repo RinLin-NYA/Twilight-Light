@@ -127,7 +127,7 @@ internal fun ChatInputSettingsContent(
         SendShortcutMode.ENTER_TO_SEND -> stringResource(Res.string.settings_send_enter_desc)
         SendShortcutMode.CTRL_ENTER_TO_SEND -> stringResource(Res.string.settings_send_ctrl_enter_desc)
     }
-    ExpressiveSettingsGroup(title = stringResource(Res.string.settings_send_shortcut_section)) {
+    ExpressiveSettingsGroup {
         ExpressiveDropdownItem(
             title = stringResource(Res.string.settings_send_shortcut_section),
             description = sendShortcutDescription,
@@ -160,7 +160,7 @@ internal fun ChatInputSettingsContent(
     }
 
     // 3. Touch Gestures & Timestamp Format
-    ExpressiveSettingsGroup(title = stringResource(Res.string.settings_timestamp_section)) {
+    ExpressiveSettingsGroup {
         ExpressiveDropdownItem(
             title = stringResource(Res.string.settings_timestamp_section),
             options = listOf(
@@ -209,7 +209,7 @@ internal fun ChatInputSettingsContent(
         ExpressiveActionRow(
             title = stringResource(Res.string.settings_nako_clear_context),
             description = stringResource(Res.string.settings_nako_clear_context_desc),
-            icon = TwilightIcons.Refresh,
+            icon = TwilightIcons.CleaningServices,
             position = ExpressivePosition.BOTTOM,
             onClick = store::clearCurrentNakoContext,
         )

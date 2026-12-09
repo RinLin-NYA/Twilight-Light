@@ -9,7 +9,6 @@
  */
 package moe.asahinahotaru.twilight.light.ui.settings
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -17,14 +16,13 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -39,7 +37,10 @@ import moe.asahinahotaru.twilight.light.protocol.alerts.AlertLevel
 import moe.asahinahotaru.twilight.light.protocol.alerts.MessageAlertMode
 import moe.asahinahotaru.twilight.light.protocol.alerts.PresenceWatchScope
 import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
-import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightColors
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightButtonDefaults
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightIconButton
+import moe.asahinahotaru.twilight.light.ui.kit.handCursor
+import moe.asahinahotaru.twilight.light.ui.theme.settingsNestedControlColor
 import org.jetbrains.compose.resources.stringResource
 import twilight_light.shared.generated.resources.Res
 import twilight_light.shared.generated.resources.action_close
@@ -85,7 +86,7 @@ import twilight_light.shared.generated.resources.alert_sound_cue
 import twilight_light.shared.generated.resources.alert_sound_enabled
 import twilight_light.shared.generated.resources.alert_sound_master_desc
 import twilight_light.shared.generated.resources.alert_sound_master_title
-import twilight_light.shared.generated.resources.alert_sound_volume
+import twilight_light.shared.generated.resources.alert_sound_volume_label
 import twilight_light.shared.generated.resources.alert_voice_cues_enabled
 import kotlin.math.roundToInt
 import kotlin.time.Clock
@@ -104,7 +105,7 @@ internal fun NotificationsSettingsContent(
     state: TwilightUiState,
     store: TwilightAppStore,
 ) {
-    val colors = LocalTwilightColors.current
+    val colorScheme = MaterialTheme.colorScheme
     val prefs = state.alertPreferences
     val now = Clock.System.now().toEpochMilliseconds()
     val dndActive = prefs.isDndActive(now)
@@ -121,7 +122,7 @@ internal fun NotificationsSettingsContent(
             position = ExpressivePosition.TOP,
         )
         ExpressiveSliderItem(
-            title = stringResource(Res.string.alert_sound_volume, (prefs.soundVolume * 100f).roundToInt()),
+            title = stringResource(Res.string.alert_sound_volume_label),
             valueLabel = "${(prefs.soundVolume * 100f).roundToInt()}%",
             value = prefs.soundVolume,
             valueRange = 0f..1f,
@@ -276,43 +277,47 @@ internal fun NotificationsSettingsContent(
             if (prefs.followedMembers.isEmpty()) {
                 Text(
                     text = stringResource(Res.string.alert_followed_empty),
-                    color = colors.textMuted,
+                    color = colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall,
                 )
             } else {
                 for (entry in prefs.followedMembers.values) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(expressiveControlColor(colors))
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = MaterialTheme.shapes.small,
+                        color = settingsNestedControlColor(),
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = entry.displayName,
-                                color = colors.textPrimary,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = entry.userId,
-                                color = colors.textMuted,
-                                fontFamily = FontFamily.Monospace,
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        TextButton(onClick = { store.unfollowMember(entry.userId) }) {
-                            Text(
-                                text = stringResource(Res.string.alert_followed_remove),
-                                color = colors.danger,
-                                style = MaterialTheme.typography.labelMedium,
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = entry.displayName,
+                                    color = colorScheme.onSurface,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = entry.userId,
+                                    color = colorScheme.onSurfaceVariant,
+                                    fontFamily = FontFamily.Monospace,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            TwilightIconButton(
+                                onClick = { store.unfollowMember(entry.userId) },
+                                icon = TwilightIcons.Close,
+                                contentDescription = stringResource(Res.string.alert_followed_remove),
+                                compact = true,
+                                tint = colorScheme.error,
                             )
                         }
                     }
@@ -326,8 +331,12 @@ internal fun NotificationsSettingsContent(
         title = stringResource(Res.string.alert_overrides_section),
         trailing = if (prefs.roomOverrides.isNotEmpty()) {
             {
-                TextButton(onClick = store::resetAllRoomAlertOverrides) {
-                    Text(stringResource(Res.string.alert_overrides_reset_all), color = colors.danger)
+                TextButton(
+                    onClick = store::resetAllRoomAlertOverrides,
+                    colors = TwilightButtonDefaults.destructiveTextColors(),
+                    modifier = Modifier.handCursor(),
+                ) {
+                    Text(stringResource(Res.string.alert_overrides_reset_all))
                 }
             }
         } else {
@@ -349,7 +358,7 @@ internal fun NotificationsSettingsContent(
             if (prefs.roomOverrides.isEmpty()) {
                 Text(
                     text = stringResource(Res.string.alert_overrides_empty),
-                    color = colors.textMuted,
+                    color = colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall,
                 )
             } else {
@@ -360,38 +369,41 @@ internal fun NotificationsSettingsContent(
                         AlertLevel.MENTIONS_ONLY -> stringResource(Res.string.alert_level_mentions)
                         AlertLevel.MUTED -> stringResource(Res.string.alert_level_muted)
                     }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(expressiveControlColor(colors))
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = MaterialTheme.shapes.small,
+                        color = settingsNestedControlColor(),
                     ) {
-                        Text(
-                            text = channelLabel,
-                            color = colors.textPrimary,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            text = levelLabel,
-                            color = if (level == AlertLevel.MUTED) colors.danger else colors.accent,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        ExpressiveCircleIconButton(
-                            icon = TwilightIcons.Close,
-                            contentDescription = stringResource(Res.string.action_close),
-                            onClick = { store.setRoomAlertLevel(channelKey, null) },
-                            containerColor = colors.sidebarBg,
-                            contentColor = colors.textMuted,
-                            size = 28.dp,
-                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = channelLabel,
+                                color = colorScheme.onSurface,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = levelLabel,
+                                color = if (level == AlertLevel.MUTED) colorScheme.error else colorScheme.primary,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            TwilightIconButton(
+                                onClick = { store.setRoomAlertLevel(channelKey, null) },
+                                icon = TwilightIcons.Close,
+                                contentDescription = stringResource(Res.string.action_close),
+                                compact = true,
+                                tint = colorScheme.error,
+                            )
+                        }
                     }
                 }
             }
@@ -410,7 +422,7 @@ private fun AlertRuleRow(
     onToggleSound: () -> Unit,
     onPreview: () -> Unit,
 ) {
-    val colors = LocalTwilightColors.current
+    val colorScheme = MaterialTheme.colorScheme
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -420,14 +432,14 @@ private fun AlertRuleRow(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
-                    color = colors.textPrimary,
+                    color = colorScheme.onSurface,
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.Medium,
                 )
                 if (!subtitle.isNullOrBlank()) {
                     Text(
                         text = subtitle,
-                        color = colors.textSecondary,
+                        color = colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }

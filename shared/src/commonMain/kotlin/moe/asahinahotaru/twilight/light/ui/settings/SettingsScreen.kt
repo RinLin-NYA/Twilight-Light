@@ -10,14 +10,10 @@
 package moe.asahinahotaru.twilight.light.ui.settings
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -34,20 +30,21 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SearchBar
+import androidx.compose.material3.SearchBarDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberSearchBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -57,13 +54,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import moe.asahinahotaru.twilight.light.core.platform.PlatformInfo
 import moe.asahinahotaru.twilight.light.domain.state.SettingsTab
@@ -71,14 +67,20 @@ import moe.asahinahotaru.twilight.light.domain.state.TwilightAppStore
 import moe.asahinahotaru.twilight.light.domain.state.TwilightUiState
 import moe.asahinahotaru.twilight.light.ui.components.UserAvatar
 import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
-import moe.asahinahotaru.twilight.light.ui.kit.handCursor
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightIconButton
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightIconButtonStyle
+import moe.asahinahotaru.twilight.light.ui.kit.twilightFadeEnter
+import moe.asahinahotaru.twilight.light.ui.kit.twilightFadeExit
 import moe.asahinahotaru.twilight.light.ui.theme.LocalReduceMotion
-import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightColors
+import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightExtendedColors
 import moe.asahinahotaru.twilight.light.ui.theme.PlatformBackHandler
+import moe.asahinahotaru.twilight.light.ui.theme.settingsCanvasColor
+import moe.asahinahotaru.twilight.light.ui.theme.settingsCardColor
 import org.jetbrains.compose.resources.stringResource
 import twilight_light.shared.generated.resources.Res
 import twilight_light.shared.generated.resources.about_section_title
 import twilight_light.shared.generated.resources.action_back
+import twilight_light.shared.generated.resources.action_clear
 import twilight_light.shared.generated.resources.action_close
 import twilight_light.shared.generated.resources.auth_sekai_pass_badge
 import twilight_light.shared.generated.resources.nav_settings
@@ -141,7 +143,6 @@ fun SettingsScreen(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val colors = LocalTwilightColors.current
     var searchQuery by remember { mutableStateOf("") }
     val searchCatalog = rememberSettingsSearchCatalog()
     val searchHits = remember(searchCatalog, searchQuery) {
@@ -151,7 +152,7 @@ fun SettingsScreen(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .background(colors.frameBg),
+            .background(settingsCanvasColor()),
     ) {
         val useCompactLayout = maxWidth < 760.dp
         if (useCompactLayout) {
@@ -188,8 +189,9 @@ private fun DesktopExpressiveSettings(
     searchHits: List<SettingsSearchEntry>,
     onClose: () -> Unit,
 ) {
-    val colors = LocalTwilightColors.current
-    val reduceMotion = LocalReduceMotion.current
+    val colorScheme = MaterialTheme.colorScheme
+    val detailEnter = twilightFadeEnter(fast = true)
+    val detailExit = twilightFadeExit(fast = true)
 
     Row(
         modifier = Modifier
@@ -207,25 +209,13 @@ private fun DesktopExpressiveSettings(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = stringResource(Res.string.nav_settings),
-                    color = colors.textPrimary,
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                )
-                ExpressiveCircleIconButton(
-                    icon = TwilightIcons.Close,
-                    contentDescription = stringResource(Res.string.action_close),
-                    onClick = onClose,
-                )
-            }
+            Text(
+                text = stringResource(Res.string.nav_settings),
+                color = colorScheme.onSurface,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            )
 
             SettingsSearchField(
                 query = searchQuery,
@@ -258,8 +248,8 @@ private fun DesktopExpressiveSettings(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight(),
-            shape = RoundedCornerShape(28.dp),
-            color = colors.chatBg,
+            shape = MaterialTheme.shapes.extraLarge,
+            color = colorScheme.surfaceContainerLow,
             tonalElevation = 0.dp,
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
@@ -277,15 +267,17 @@ private fun DesktopExpressiveSettings(
                 ) {
                     Text(
                         text = activeTitle,
-                        color = colors.textPrimary,
+                        color = colorScheme.onSurface,
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
                     )
-                    ExpressiveCircleIconButton(
+                    TwilightIconButton(
+                        onClick = onClose,
                         icon = TwilightIcons.Close,
                         contentDescription = stringResource(Res.string.action_close),
-                        onClick = onClose,
-                        containerColor = expressiveCardColor(colors),
+                        style = TwilightIconButtonStyle.TONAL,
+                        containerColor = settingsCardColor(),
+                        tint = colorScheme.onSurface,
                     )
                 }
 
@@ -299,7 +291,9 @@ private fun DesktopExpressiveSettings(
                     contentAlignment = Alignment.TopCenter,
                 ) {
                     Column(
-                        modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth(),
+                        modifier = Modifier
+                            .widthIn(max = 760.dp)
+                            .fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(18.dp),
                     ) {
                         if (searchQuery.isNotBlank()) {
@@ -313,13 +307,8 @@ private fun DesktopExpressiveSettings(
                         } else {
                             AnimatedContent(
                                 targetState = state.settingsTab,
-                                transitionSpec = {
-                                    if (reduceMotion) {
-                                        fadeIn(tween(0)) togetherWith fadeOut(tween(0))
-                                    } else {
-                                        fadeIn(tween(150)) togetherWith fadeOut(tween(120))
-                                    }
-                                },
+                                transitionSpec = { detailEnter togetherWith detailExit },
+                                label = "settingsDesktopTabContent",
                             ) { tab ->
                                 Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
                                     SettingsTabContent(
@@ -338,7 +327,7 @@ private fun DesktopExpressiveSettings(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun MobileExpressiveSettings(
     state: TwilightUiState,
@@ -349,8 +338,13 @@ private fun MobileExpressiveSettings(
     searchHits: List<SettingsSearchEntry>,
     onClose: () -> Unit,
 ) {
-    val colors = LocalTwilightColors.current
+    val colorScheme = MaterialTheme.colorScheme
+    val canvasColor = settingsCanvasColor()
+    val cardColor = settingsCardColor()
     val reduceMotion = LocalReduceMotion.current
+    val spatialSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
+    val fadeInTrans = twilightFadeEnter(fast = true)
+    val fadeOutTrans = twilightFadeExit(fast = true)
     val inDetail = state.settingsMobileInDetail
 
     PlatformBackHandler(enabled = true) {
@@ -365,16 +359,17 @@ private fun MobileExpressiveSettings(
         targetState = inDetail,
         transitionSpec = {
             if (reduceMotion) {
-                fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                fadeInTrans togetherWith fadeOutTrans
             } else if (targetState) {
-                (slideInHorizontally(tween(220)) { it / 3 } + fadeIn(tween(180))) togetherWith
-                    (slideOutHorizontally(tween(220)) { -it / 5 } + fadeOut(tween(140)))
+                (slideInHorizontally(spatialSpec) { it / 3 } + fadeInTrans) togetherWith
+                    (slideOutHorizontally(spatialSpec) { -it / 5 } + fadeOutTrans)
             } else {
-                (slideInHorizontally(tween(220)) { -it / 3 } + fadeIn(tween(180))) togetherWith
-                    (slideOutHorizontally(tween(220)) { it / 5 } + fadeOut(tween(140)))
+                (slideInHorizontally(spatialSpec) { -it / 3 } + fadeInTrans) togetherWith
+                    (slideOutHorizontally(spatialSpec) { it / 5 } + fadeOutTrans)
             }
         },
         modifier = Modifier.fillMaxSize(),
+        label = "settingsMobileNav",
     ) { showingDetail ->
         if (!showingDetail) {
             val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -382,29 +377,31 @@ private fun MobileExpressiveSettings(
                 modifier = Modifier
                     .fillMaxSize()
                     .nestedScroll(scrollBehavior.nestedScrollConnection),
-                containerColor = colors.frameBg,
+                containerColor = canvasColor,
                 topBar = {
                     LargeTopAppBar(
                         title = {
                             Text(
                                 text = stringResource(Res.string.nav_settings),
-                                color = colors.textPrimary,
                                 fontWeight = FontWeight.Bold,
                             )
                         },
                         navigationIcon = {
-                            Box(modifier = Modifier.padding(start = 10.dp)) {
-                                ExpressiveCircleIconButton(
+                            Box(modifier = Modifier.padding(start = 6.dp)) {
+                                TwilightIconButton(
+                                    onClick = onClose,
                                     icon = TwilightIcons.ArrowBack,
                                     contentDescription = stringResource(Res.string.action_back),
-                                    onClick = onClose,
+                                    style = TwilightIconButtonStyle.TONAL,
+                                    containerColor = cardColor,
+                                    tint = colorScheme.onSurface,
                                 )
                             }
                         },
                         colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = colors.frameBg,
-                            scrolledContainerColor = colors.sidebarBg,
-                            titleContentColor = colors.textPrimary,
+                            containerColor = canvasColor,
+                            scrolledContainerColor = colorScheme.surfaceContainerHigh,
+                            titleContentColor = colorScheme.onSurface,
                         ),
                         scrollBehavior = scrollBehavior,
                     )
@@ -456,40 +453,45 @@ private fun MobileExpressiveSettings(
                 modifier = Modifier
                     .fillMaxSize()
                     .nestedScroll(detailScrollBehavior.nestedScrollConnection),
-                containerColor = colors.frameBg,
+                containerColor = canvasColor,
                 topBar = {
                     LargeTopAppBar(
                         title = {
                             Text(
                                 text = settingsTabTitle(state.settingsTab),
-                                color = colors.textPrimary,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         },
                         navigationIcon = {
-                            Box(modifier = Modifier.padding(start = 10.dp)) {
-                                ExpressiveCircleIconButton(
+                            Box(modifier = Modifier.padding(start = 6.dp)) {
+                                TwilightIconButton(
+                                    onClick = store::exitSettingsMobileDetail,
                                     icon = TwilightIcons.ArrowBack,
                                     contentDescription = stringResource(Res.string.action_back),
-                                    onClick = store::exitSettingsMobileDetail,
+                                    style = TwilightIconButtonStyle.TONAL,
+                                    containerColor = cardColor,
+                                    tint = colorScheme.onSurface,
                                 )
                             }
                         },
                         actions = {
-                            Box(modifier = Modifier.padding(end = 10.dp)) {
-                                ExpressiveCircleIconButton(
+                            Box(modifier = Modifier.padding(end = 6.dp)) {
+                                TwilightIconButton(
+                                    onClick = onClose,
                                     icon = TwilightIcons.Close,
                                     contentDescription = stringResource(Res.string.action_close),
-                                    onClick = onClose,
+                                    style = TwilightIconButtonStyle.TONAL,
+                                    containerColor = cardColor,
+                                    tint = colorScheme.onSurface,
                                 )
                             }
                         },
                         colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = colors.frameBg,
-                            scrolledContainerColor = colors.sidebarBg,
-                            titleContentColor = colors.textPrimary,
+                            containerColor = canvasColor,
+                            scrolledContainerColor = colorScheme.surfaceContainerHigh,
+                            titleContentColor = colorScheme.onSurface,
                         ),
                         scrollBehavior = detailScrollBehavior,
                     )
@@ -524,7 +526,7 @@ private fun SettingsAccountHeroCard(
     showChevron: Boolean,
     onClick: () -> Unit,
 ) {
-    val colors = LocalTwilightColors.current
+    val colorScheme = MaterialTheme.colorScheme
     ExpressiveSettingsItem(
         position = ExpressivePosition.SINGLE,
         selected = selected,
@@ -541,8 +543,8 @@ private fun SettingsAccountHeroCard(
                 displayName = state.activeDisplayName,
                 avatarUrl = state.currentUser?.avatarUrl ?: state.activeAccountRecord?.avatarUrl,
                 size = 50.dp,
-                containerColor = if (state.isAuthenticated) colors.accent else colors.elevatedBg,
-                contentColor = if (state.isAuthenticated) colors.onAccent else colors.textPrimary,
+                containerColor = if (state.isAuthenticated) colorScheme.primary else colorScheme.surfaceContainerHigh,
+                contentColor = if (state.isAuthenticated) colorScheme.onPrimary else colorScheme.onSurface,
             )
             Column(
                 modifier = Modifier.weight(1f),
@@ -550,7 +552,7 @@ private fun SettingsAccountHeroCard(
             ) {
                 Text(
                     text = state.activeDisplayName,
-                    color = if (selected) colors.onSelected else colors.textPrimary,
+                    color = if (selected) colorScheme.onSecondaryContainer else colorScheme.onSurface,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
@@ -563,7 +565,11 @@ private fun SettingsAccountHeroCard(
                     } else {
                         stringResource(Res.string.status_guest_mode)
                     },
-                    color = if (selected) colors.onSelected.copy(alpha = 0.8f) else colors.textSecondary,
+                    color = if (selected) {
+                        colorScheme.onSecondaryContainer.copy(alpha = 0.82f)
+                    } else {
+                        colorScheme.onSurfaceVariant
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -573,7 +579,7 @@ private fun SettingsAccountHeroCard(
                 Icon(
                     imageVector = TwilightIcons.ChevronRight,
                     contentDescription = null,
-                    tint = colors.textMuted,
+                    tint = colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(20.dp),
                 )
             }
@@ -581,12 +587,14 @@ private fun SettingsAccountHeroCard(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SettingsSearchField(
     query: String,
     onQueryChange: (String) -> Unit,
 ) {
-    val colors = LocalTwilightColors.current
+    val colorScheme = MaterialTheme.colorScheme
+    val searchBarState = rememberSearchBarState()
     val textFieldState = rememberTextFieldState(initialText = query)
     LaunchedEffect(query) {
         if (query != textFieldState.text.toString()) {
@@ -600,59 +608,50 @@ private fun SettingsSearchField(
             }
         }
     }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(CircleShape)
-            .background(expressiveCardColor(colors))
-            .padding(horizontal = 14.dp, vertical = 11.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Icon(
-            imageVector = TwilightIcons.Search,
-            contentDescription = null,
-            tint = colors.textMuted,
-            modifier = Modifier.size(18.dp),
-        )
-        Box(modifier = Modifier.weight(1f)) {
-            if (textFieldState.text.isEmpty()) {
-                Text(
-                    text = stringResource(Res.string.settings_search_placeholder),
-                    color = colors.textMuted,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            }
-            BasicTextField(
-                state = textFieldState,
-                lineLimits = TextFieldLineLimits.SingleLine,
-                textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.textPrimary),
-                cursorBrush = SolidColor(colors.accent),
-                modifier = Modifier.fillMaxWidth(),
+
+    SearchBar(
+        state = searchBarState,
+        modifier = Modifier.fillMaxWidth(),
+        shape = CircleShape,
+        colors = SearchBarDefaults.colors(containerColor = settingsCardColor()),
+        inputField = {
+            SearchBarDefaults.InputField(
+                textFieldState = textFieldState,
+                searchBarState = searchBarState,
+                onSearch = { onQueryChange(it) },
+                placeholder = {
+                    Text(
+                        text = stringResource(Res.string.settings_search_placeholder),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = TwilightIcons.Search,
+                        contentDescription = null,
+                        tint = colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                },
+                trailingIcon = if (textFieldState.text.isNotEmpty()) {
+                    {
+                        TwilightIconButton(
+                            onClick = {
+                                textFieldState.setTextAndPlaceCursorAtEnd("")
+                                onQueryChange("")
+                            },
+                            icon = TwilightIcons.Close,
+                            contentDescription = stringResource(Res.string.action_clear),
+                            compact = true,
+                        )
+                    }
+                } else {
+                    null
+                },
             )
-        }
-        if (textFieldState.text.isNotEmpty()) {
-            Box(
-                modifier = Modifier
-                    .size(22.dp)
-                    .clip(CircleShape)
-                    .background(expressiveControlColor(colors))
-                    .handCursor()
-                    .clickable {
-                        textFieldState.setTextAndPlaceCursorAtEnd("")
-                        onQueryChange("")
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = TwilightIcons.Close,
-                    contentDescription = stringResource(Res.string.action_close),
-                    tint = colors.textSecondary,
-                    modifier = Modifier.size(13.dp),
-                )
-            }
-        }
-    }
+        },
+    )
 }
 
 @Composable
@@ -660,12 +659,12 @@ private fun SettingsSearchResultsList(
     hits: List<SettingsSearchEntry>,
     onSelectHit: (SettingsSearchEntry) -> Unit,
 ) {
-    val colors = LocalTwilightColors.current
+    val colorScheme = MaterialTheme.colorScheme
     if (hits.isEmpty()) {
         ExpressiveSettingsItem(position = ExpressivePosition.SINGLE) {
             Text(
                 text = stringResource(Res.string.settings_search_empty),
-                color = colors.textMuted,
+                color = colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
@@ -700,7 +699,8 @@ private fun SettingsCategoryListGroups(
     showChevrons: Boolean,
     onSelectCategory: (SettingsTab) -> Unit,
 ) {
-    val colors = LocalTwilightColors.current
+    val colorScheme = MaterialTheme.colorScheme
+    val extended = LocalTwilightExtendedColors.current
 
     val experienceCategories = listOf(
         SettingsCategoryDescriptor(
@@ -708,16 +708,16 @@ private fun SettingsCategoryListGroups(
             icon = TwilightIcons.Palette,
             title = stringResource(Res.string.settings_tab_appearance_display),
             subtitle = stringResource(Res.string.settings_desc_appearance_display),
-            badgeColor = colors.online.copy(alpha = 0.16f),
-            iconTint = colors.online,
+            badgeColor = extended.online.copy(alpha = 0.16f),
+            iconTint = extended.online,
         ),
         SettingsCategoryDescriptor(
             tab = SettingsTab.CHAT_INPUT,
             icon = TwilightIcons.ChatBubble,
             title = stringResource(Res.string.settings_tab_chat_input),
             subtitle = stringResource(Res.string.settings_desc_chat_input),
-            badgeColor = colors.idle.copy(alpha = 0.18f),
-            iconTint = colors.idle,
+            badgeColor = extended.idle.copy(alpha = 0.18f),
+            iconTint = extended.idle,
         ),
     )
 
@@ -727,16 +727,16 @@ private fun SettingsCategoryListGroups(
             icon = TwilightIcons.Notifications,
             title = stringResource(Res.string.settings_tab_notifications_presence),
             subtitle = stringResource(Res.string.settings_desc_notifications_presence),
-            badgeColor = colors.danger.copy(alpha = 0.16f),
-            iconTint = colors.danger,
+            badgeColor = colorScheme.errorContainer,
+            iconTint = colorScheme.onErrorContainer,
         ),
         SettingsCategoryDescriptor(
             tab = SettingsTab.VOICE_AUDIO,
             icon = TwilightIcons.VolumeUp,
             title = stringResource(Res.string.settings_tab_voice_audio),
             subtitle = stringResource(Res.string.settings_desc_voice_audio),
-            badgeColor = colors.online.copy(alpha = 0.16f),
-            iconTint = colors.online,
+            badgeColor = extended.online.copy(alpha = 0.16f),
+            iconTint = extended.online,
         ),
     )
 
@@ -746,32 +746,32 @@ private fun SettingsCategoryListGroups(
             icon = TwilightIcons.PublicGlobe,
             title = stringResource(Res.string.settings_tab_network_connection),
             subtitle = stringResource(Res.string.settings_desc_network_connection),
-            badgeColor = colors.accent.copy(alpha = 0.16f),
-            iconTint = colors.accent,
+            badgeColor = colorScheme.primaryContainer,
+            iconTint = colorScheme.onPrimaryContainer,
         ),
         SettingsCategoryDescriptor(
             tab = SettingsTab.STORAGE_DATA,
             icon = TwilightIcons.Storage,
             title = stringResource(Res.string.settings_tab_storage),
             subtitle = stringResource(Res.string.settings_desc_storage),
-            badgeColor = colors.idle.copy(alpha = 0.18f),
-            iconTint = colors.idle,
+            badgeColor = extended.idle.copy(alpha = 0.18f),
+            iconTint = extended.idle,
         ),
         SettingsCategoryDescriptor(
             tab = SettingsTab.ADVANCED,
             icon = TwilightIcons.Settings,
             title = stringResource(Res.string.settings_tab_advanced),
             subtitle = stringResource(Res.string.settings_desc_advanced),
-            badgeColor = colors.textSecondary.copy(alpha = 0.16f),
-            iconTint = colors.textSecondary,
+            badgeColor = colorScheme.surfaceContainerHighest,
+            iconTint = colorScheme.onSurfaceVariant,
         ),
         SettingsCategoryDescriptor(
             tab = SettingsTab.ABOUT,
             icon = TwilightIcons.Info,
             title = stringResource(Res.string.settings_tab_about),
             subtitle = stringResource(Res.string.settings_desc_about),
-            badgeColor = colors.accent.copy(alpha = 0.16f),
-            iconTint = colors.accent,
+            badgeColor = colorScheme.tertiaryContainer,
+            iconTint = colorScheme.onTertiaryContainer,
         ),
     )
 
