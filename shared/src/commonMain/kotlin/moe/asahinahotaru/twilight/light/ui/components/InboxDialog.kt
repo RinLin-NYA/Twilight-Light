@@ -9,48 +9,40 @@
  */
 package moe.asahinahotaru.twilight.light.ui.components
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import kotlinx.coroutines.delay
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import moe.asahinahotaru.twilight.light.protocol.alerts.AlertKind
 import moe.asahinahotaru.twilight.light.protocol.alerts.InboxAlertItem
 import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
-import moe.asahinahotaru.twilight.light.ui.kit.handCursor
-import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightColors
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightButtonDefaults
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightSegmentedListItem
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightStatusBadge
+import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightExtendedColors
 import org.jetbrains.compose.resources.stringResource
 import twilight_light.shared.generated.resources.Res
-import twilight_light.shared.generated.resources.action_close
 import twilight_light.shared.generated.resources.inbox_clear_all
 import twilight_light.shared.generated.resources.inbox_empty
 import twilight_light.shared.generated.resources.inbox_kind_dm
@@ -63,6 +55,7 @@ import twilight_light.shared.generated.resources.inbox_mark_all_read
 import twilight_light.shared.generated.resources.inbox_title
 import kotlin.time.Instant
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun InboxDialog(
     items: List<InboxAlertItem>,
@@ -71,251 +64,163 @@ fun InboxDialog(
     onClearAll: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val colors = LocalTwilightColors.current
+    val colorScheme = MaterialTheme.colorScheme
 
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            modifier = Modifier.widthIn(min = 340.dp, max = 540.dp).fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            color = colors.elevatedBg,
-            border = BorderStroke(1.dp, colors.divider),
-            shadowElevation = 14.dp,
-        ) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(
-                            imageVector = TwilightIcons.Notifications,
-                            contentDescription = null,
-                            tint = colors.accent,
-                            modifier = Modifier.size(19.dp),
-                        )
-                        Text(
-                            text = stringResource(Res.string.inbox_title),
-                            color = colors.textPrimary,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        if (items.any { it.unread }) {
-                            TextButton(onClick = onMarkAllRead) {
-                                Text(stringResource(Res.string.inbox_mark_all_read))
-                            }
-                        }
-                        if (items.isNotEmpty()) {
-                            TextButton(onClick = onClearAll) {
-                                Text(stringResource(Res.string.inbox_clear_all), color = colors.textSecondary)
-                            }
-                        }
-                        Icon(
-                            imageVector = TwilightIcons.Close,
-                            contentDescription = stringResource(Res.string.action_close),
-                            tint = colors.textSecondary,
-                            modifier = Modifier
-                                .size(28.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .handCursor()
-                                .clickable(onClick = onDismiss)
-                                .padding(4.dp),
-                        )
-                    }
-                }
-
-                HorizontalDivider(color = colors.divider)
-
-                if (items.isEmpty()) {
-                    Text(
-                        text = stringResource(Res.string.inbox_empty),
-                        color = colors.textMuted,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(vertical = 22.dp),
-                    )
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxWidth().heightIn(max = 380.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        items(items, key = { it.id }) { alert ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (alert.unread) colors.selectedBg else colors.sidebarBg)
-                                    .handCursor()
-                                    .clickable {
-                                        onSelectAlert(alert)
-                                        onDismiss()
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 9.dp),
-                                verticalAlignment = Alignment.Top,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                if (alert.unread) {
-                                    Box(
-                                        modifier = Modifier
-                                            .padding(top = 6.dp)
-                                            .size(8.dp)
-                                            .clip(CircleShape)
-                                            .background(colors.accent),
-                                    )
-                                }
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(3.dp),
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            modifier = Modifier.weight(1f),
-                                        ) {
-                                            AlertKindPill(alert.kind)
-                                            Text(
-                                                text = "${alert.senderName} · ${alert.channelLabel}",
-                                                color = colors.textPrimary,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                        Text(
-                                            text = formatInboxClock(alert.timestampMs),
-                                            color = colors.textMuted,
-                                            style = MaterialTheme.typography.labelSmall,
-                                        )
-                                    }
-                                    Text(
-                                        text = alert.preview,
-                                        color = colors.textSecondary,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                        }
-                    }
+    TwilightAdaptiveModal(
+        title = stringResource(Res.string.inbox_title),
+        headerIcon = TwilightIcons.Notifications,
+        onDismiss = onDismiss,
+        maxWidth = 540.dp,
+        maxBodyHeight = 440.dp,
+        scrollableBody = false,
+        headerActions = {
+            if (items.any { it.unread }) {
+                TextButton(onClick = onMarkAllRead) {
+                    Text(stringResource(Res.string.inbox_mark_all_read))
                 }
             }
-        }
-    }
-}
-
-@Composable
-fun FloatingAlertToast(
-    alert: InboxAlertItem,
-    onOpen: () -> Unit,
-    onDismiss: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = LocalTwilightColors.current
-    LaunchedEffect(alert.id) {
-        delay(4500L)
-        onDismiss()
-    }
-
-    Surface(
-        modifier = modifier
-            .widthIn(min = 260.dp, max = 360.dp)
-            .handCursor()
-            .clickable(onClick = onOpen),
-        shape = RoundedCornerShape(12.dp),
-        color = colors.elevatedBg,
-        border = BorderStroke(1.dp, colors.accent.copy(alpha = 0.55f)),
-        shadowElevation = 10.dp,
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Icon(
-                imageVector = TwilightIcons.Notifications,
-                contentDescription = null,
-                tint = colors.accent,
-                modifier = Modifier.padding(top = 2.dp).size(18.dp),
-            )
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+            if (items.isNotEmpty()) {
+                TextButton(
+                    onClick = onClearAll,
+                    colors = TwilightButtonDefaults.destructiveTextColors(),
                 ) {
-                    AlertKindPill(alert.kind)
-                    Text(
-                        text = alert.senderName,
-                        color = colors.textPrimary,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Text(stringResource(Res.string.inbox_clear_all))
                 }
+            }
+        },
+    ) {
+        if (items.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 28.dp),
+                contentAlignment = Alignment.Center,
+            ) {
                 Text(
-                    text = alert.preview,
-                    color = colors.textSecondary,
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+                    text = stringResource(Res.string.inbox_empty),
+                    color = colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
                 )
             }
-            Icon(
-                imageVector = TwilightIcons.Close,
-                contentDescription = stringResource(Res.string.action_close),
-                tint = colors.textMuted,
+        } else {
+            LazyColumn(
                 modifier = Modifier
-                    .size(20.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .handCursor()
-                    .clickable(onClick = onDismiss)
-                    .padding(2.dp),
-            )
+                    .fillMaxWidth()
+                    .heightIn(max = 390.dp),
+                verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
+            ) {
+                itemsIndexed(items, key = { _, it -> it.id }) { index, alert ->
+                    TwilightSegmentedListItem(
+                        index = index,
+                        count = items.size,
+                        onClick = {
+                            onSelectAlert(alert)
+                            onDismiss()
+                        },
+                        containerColor = if (alert.unread) {
+                            colorScheme.secondaryContainer
+                        } else {
+                            colorScheme.surfaceContainer
+                        },
+                        contentColor = if (alert.unread) {
+                            colorScheme.onSecondaryContainer
+                        } else {
+                            colorScheme.onSurface
+                        },
+                        leadingContent = if (alert.unread) {
+                            {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(colorScheme.primary),
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                        headlineContent = {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                AlertKindPill(alert.kind)
+                                Text(
+                                    text = "${alert.senderName} · ${alert.channelLabel}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    text = formatInboxClock(alert.timestampMs),
+                                    color = colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            }
+                        },
+                        supportingContent = {
+                            Text(
+                                text = alert.preview,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                    )
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun AlertKindPill(kind: AlertKind) {
-    val colors = LocalTwilightColors.current
+internal fun AlertKindPill(kind: AlertKind) {
+    val colorScheme = MaterialTheme.colorScheme
+    val extended = LocalTwilightExtendedColors.current
     val (label, bg, fg) = when (kind) {
-        AlertKind.MENTION -> Triple(stringResource(Res.string.inbox_kind_mention), colors.accentMuted, colors.accent)
-        AlertKind.REPLY -> Triple(stringResource(Res.string.inbox_kind_reply), colors.online.copy(alpha = 0.16f), colors.online)
-        AlertKind.EVERYONE -> Triple(stringResource(Res.string.inbox_kind_everyone), colors.idle.copy(alpha = 0.2f), colors.idle)
-        AlertKind.DIRECT_MESSAGE -> Triple(stringResource(Res.string.inbox_kind_dm), colors.accentMuted, colors.accent)
-        AlertKind.PRESENCE_ONLINE -> Triple(stringResource(Res.string.inbox_kind_online), colors.online.copy(alpha = 0.16f), colors.online)
-        AlertKind.PRESENCE_OFFLINE -> Triple(stringResource(Res.string.inbox_kind_offline), colors.sidebarBg, colors.textMuted)
-        AlertKind.MESSAGE -> Triple("#", colors.sidebarBg, colors.textMuted)
+        AlertKind.MENTION -> Triple(
+            stringResource(Res.string.inbox_kind_mention),
+            colorScheme.primaryContainer,
+            colorScheme.onPrimaryContainer,
+        )
+        AlertKind.REPLY -> Triple(
+            stringResource(Res.string.inbox_kind_reply),
+            extended.online.copy(alpha = 0.16f),
+            extended.online,
+        )
+        AlertKind.EVERYONE -> Triple(
+            stringResource(Res.string.inbox_kind_everyone),
+            extended.idle.copy(alpha = 0.2f),
+            extended.idle,
+        )
+        AlertKind.DIRECT_MESSAGE -> Triple(
+            stringResource(Res.string.inbox_kind_dm),
+            colorScheme.tertiaryContainer,
+            colorScheme.onTertiaryContainer,
+        )
+        AlertKind.PRESENCE_ONLINE -> Triple(
+            stringResource(Res.string.inbox_kind_online),
+            extended.online.copy(alpha = 0.16f),
+            extended.online,
+        )
+        AlertKind.PRESENCE_OFFLINE -> Triple(
+            stringResource(Res.string.inbox_kind_offline),
+            colorScheme.surfaceContainerHighest,
+            colorScheme.onSurfaceVariant,
+        )
+        AlertKind.MESSAGE -> Triple(
+            "#",
+            colorScheme.surfaceContainerHighest,
+            colorScheme.onSurfaceVariant,
+        )
     }
-    Text(
+    TwilightStatusBadge(
         text = label,
-        color = fg,
-        style = MaterialTheme.typography.labelSmall,
-        fontWeight = FontWeight.SemiBold,
-        modifier = Modifier
-            .clip(RoundedCornerShape(5.dp))
-            .background(bg)
-            .padding(horizontal = 5.dp, vertical = 1.dp),
+        containerColor = bg,
+        contentColor = fg,
     )
 }
 

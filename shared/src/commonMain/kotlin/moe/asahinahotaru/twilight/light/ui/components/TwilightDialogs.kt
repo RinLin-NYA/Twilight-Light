@@ -9,11 +9,7 @@
  */
 package moe.asahinahotaru.twilight.light.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,10 +20,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -44,9 +39,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -70,8 +64,18 @@ import moe.asahinahotaru.twilight.light.protocol.rooms.ServerConnectivityResult
 import moe.asahinahotaru.twilight.light.protocol.rooms.VisibilityConsentRequirement
 import moe.asahinahotaru.twilight.light.storage.repository.AccountSlotRecord
 import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightAnimatedVisibility
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightBannerTone
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightButtonDefaults
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightIconButton
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightIconButtonStyle
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightInlineBanner
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightSegmentedListGroup
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightSegmentedListItem
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightSelectableSegmentedListItem
+import moe.asahinahotaru.twilight.light.ui.kit.animateTwilightFloatAsState
 import moe.asahinahotaru.twilight.light.ui.kit.handCursor
-import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightColors
+import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightExtendedColors
 import org.jetbrains.compose.resources.stringResource
 import twilight_light.shared.generated.resources.Res
 import twilight_light.shared.generated.resources.account_guest_edit_nick
@@ -86,6 +90,11 @@ import twilight_light.shared.generated.resources.auth_sekai_pass_badge
 import twilight_light.shared.generated.resources.auth_sign_in_sekai_pass
 import twilight_light.shared.generated.resources.auth_sign_out
 import twilight_light.shared.generated.resources.auth_signing_in
+import twilight_light.shared.generated.resources.image_download
+import twilight_light.shared.generated.resources.image_reset_view
+import twilight_light.shared.generated.resources.image_rotate
+import twilight_light.shared.generated.resources.image_zoom_in
+import twilight_light.shared.generated.resources.image_zoom_out
 import twilight_light.shared.generated.resources.managed_create_room
 import twilight_light.shared.generated.resources.managed_room_desc_label
 import twilight_light.shared.generated.resources.managed_room_invite_join_button
@@ -167,7 +176,8 @@ fun ServerProfileDialog(
     onDelete: ((String) -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
-    val colors = LocalTwilightColors.current
+    val colorScheme = MaterialTheme.colorScheme
+    val extended = LocalTwilightExtendedColors.current
     val isEdit = existingServer != null
     val isOfficial = existingServer?.isOfficial == true
 
@@ -204,24 +214,33 @@ fun ServerProfileDialog(
         footer = {
             if (isEdit && !isOfficial && onDelete != null) {
                 if (!confirmDelete) {
-                    TextButton(onClick = { confirmDelete = true }) {
-                        Text(stringResource(Res.string.server_delete), color = colors.danger)
+                    TextButton(
+                        onClick = { confirmDelete = true },
+                        colors = TwilightButtonDefaults.destructiveTextColors(),
+                        modifier = Modifier.handCursor(),
+                    ) {
+                        Text(stringResource(Res.string.server_delete))
                     }
                 } else {
                     Button(
                         onClick = { onDelete(existingServer.id) },
-                        colors = ButtonDefaults.buttonColors(containerColor = colors.danger),
+                        colors = TwilightButtonDefaults.destructiveColors(),
+                        modifier = Modifier.handCursor(),
                     ) {
                         Text(stringResource(Res.string.server_delete_confirm))
                     }
                 }
             }
             Spacer(modifier = Modifier.weight(1f))
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.handCursor(),
+            ) {
                 Text(stringResource(Res.string.action_cancel))
             }
             Button(
                 enabled = chatUrlValid,
+                modifier = Modifier.handCursor(),
                 onClick = {
                     onSave(
                         existingServer?.id,
@@ -242,26 +261,19 @@ fun ServerProfileDialog(
         },
     ) {
         if (isOfficial) {
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = colors.accentMuted.copy(alpha = 0.45f),
-                border = BorderStroke(1.dp, colors.accent.copy(alpha = 0.4f)),
-            ) {
-                Text(
-                    text = stringResource(Res.string.server_official_readonly_hint),
-                    color = colors.textPrimary,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.fillMaxWidth().padding(10.dp),
-                )
-            }
+            TwilightInlineBanner(
+                message = stringResource(Res.string.server_official_readonly_hint),
+                icon = TwilightIcons.Info,
+                tone = TwilightBannerTone.INFO,
+            )
         }
 
-        // Core fields (2 items)
         OutlinedTextField(
             value = name,
             onValueChange = { if (!isOfficial) name = it },
             readOnly = isOfficial,
             label = { Text(stringResource(Res.string.server_name_label)) },
+            shape = MaterialTheme.shapes.small,
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -270,11 +282,11 @@ fun ServerProfileDialog(
             onValueChange = { if (!isOfficial) chatUrl = it },
             readOnly = isOfficial,
             label = { Text(stringResource(Res.string.server_chat_url_label)) },
+            shape = MaterialTheme.shapes.small,
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
 
-        // Derived WebSocket preview + Test Connection row
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -284,7 +296,7 @@ fun ServerProfileDialog(
                 if (derivedWs.isNotBlank()) {
                     Text(
                         text = derivedWs,
-                        color = colors.textMuted,
+                        color = colorScheme.onSurfaceVariant,
                         fontFamily = FontFamily.Monospace,
                         style = MaterialTheme.typography.labelSmall,
                         maxLines = 1,
@@ -299,7 +311,7 @@ fun ServerProfileDialog(
                     }
                     Text(
                         text = resultText,
-                        color = if (testResult.reachable) colors.online else colors.danger,
+                        color = if (testResult.reachable) extended.online else colorScheme.error,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Medium,
                         maxLines = 2,
@@ -310,6 +322,7 @@ fun ServerProfileDialog(
             OutlinedButton(
                 enabled = chatUrlValid && !testBusy,
                 onClick = { onTestConnection(cleanChat) },
+                modifier = Modifier.handCursor(),
             ) {
                 Text(
                     stringResource(
@@ -319,46 +332,42 @@ fun ServerProfileDialog(
             }
         }
 
-        // Collapsible Advanced Endpoints & OAuth
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .handCursor()
-                .clickable { showAdvanced = !showAdvanced },
-            shape = RoundedCornerShape(10.dp),
-            color = colors.sidebarBg,
-            border = BorderStroke(1.dp, colors.divider),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
+        val advancedChevronRotation by animateTwilightFloatAsState(
+            targetValue = if (showAdvanced) 90f else 0f,
+            fast = true,
+            label = "serverAdvancedChevron",
+        )
+        TwilightSegmentedListItem(
+            index = 0,
+            count = 1,
+            onClick = { showAdvanced = !showAdvanced },
+            containerColor = colorScheme.surfaceContainer,
+            headlineContent = {
                 Text(
                     text = stringResource(Res.string.server_advanced_toggle),
-                    color = colors.textPrimary,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
                 )
+            },
+            trailingContent = {
                 Icon(
-                    imageVector = if (showAdvanced) TwilightIcons.ExpandMore else TwilightIcons.ChevronRight,
+                    imageVector = TwilightIcons.ChevronRight,
                     contentDescription = null,
-                    tint = colors.textSecondary,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier
+                        .size(18.dp)
+                        .rotate(advancedChevronRotation),
                 )
-            }
-        }
+            },
+        )
 
-        AnimatedVisibility(visible = showAdvanced) {
+        TwilightAnimatedVisibility(visible = showAdvanced, expandVertically = true) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = origin,
                     onValueChange = { if (!isOfficial) origin = it },
                     readOnly = isOfficial,
                     label = { Text(stringResource(Res.string.server_origin_label)) },
+                    shape = MaterialTheme.shapes.small,
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -366,6 +375,7 @@ fun ServerProfileDialog(
                     value = authIssuer,
                     onValueChange = { authIssuer = it },
                     label = { Text(stringResource(Res.string.server_auth_issuer_label)) },
+                    shape = MaterialTheme.shapes.small,
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -373,6 +383,7 @@ fun ServerProfileDialog(
                     value = oauthClientId,
                     onValueChange = { oauthClientId = it },
                     label = { Text(stringResource(Res.string.server_oauth_client_id_label)) },
+                    shape = MaterialTheme.shapes.small,
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -380,6 +391,7 @@ fun ServerProfileDialog(
                     value = storageUrl,
                     onValueChange = { storageUrl = it },
                     label = { Text(stringResource(Res.string.server_storage_url_label)) },
+                    shape = MaterialTheme.shapes.small,
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -387,6 +399,7 @@ fun ServerProfileDialog(
                     value = mediaUrl,
                     onValueChange = { mediaUrl = it },
                     label = { Text(stringResource(Res.string.server_media_url_label)) },
+                    shape = MaterialTheme.shapes.small,
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -394,6 +407,7 @@ fun ServerProfileDialog(
                     value = stickerUrl,
                     onValueChange = { stickerUrl = it },
                     label = { Text(stringResource(Res.string.server_sticker_url_label)) },
+                    shape = MaterialTheme.shapes.small,
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -401,6 +415,7 @@ fun ServerProfileDialog(
                     value = nakoUrl,
                     onValueChange = { nakoUrl = it },
                     label = { Text(stringResource(Res.string.server_nako_url_label)) },
+                    shape = MaterialTheme.shapes.small,
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -423,12 +438,12 @@ fun JoinRoomDialog(
     onJoinPublicRoom: (String) -> Unit,
     onCreatePrivateRoom: () -> Unit,
 ) {
-    val colors = LocalTwilightColors.current
+    val colorScheme = MaterialTheme.colorScheme
+    val extended = LocalTwilightExtendedColors.current
     var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 1)) }
     var roomInput by remember { mutableStateOf("") }
     var inviteInput by remember { mutableStateOf("") }
 
-    // Smart auto-detection when pasting a Nightcord link into the opposite tab
     LaunchedEffect(roomInput) {
         if (selectedTab == 0 && RoomLinkParser.detectInputKind(roomInput) == RoomInputKind.MANAGED_INVITE) {
             inviteInput = roomInput.trim()
@@ -456,13 +471,17 @@ fun JoinRoomDialog(
         maxWidth = 480.dp,
         footer = {
             Spacer(modifier = Modifier.weight(1f))
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.handCursor(),
+            ) {
                 Text(stringResource(Res.string.action_cancel))
             }
             if (selectedTab == 0) {
                 Button(
                     enabled = parsedPublicRoomId != null,
                     onClick = { parsedPublicRoomId?.let(onJoinPublicRoom) },
+                    modifier = Modifier.handCursor(),
                 ) {
                     Text(stringResource(Res.string.action_confirm))
                 }
@@ -470,12 +489,14 @@ fun JoinRoomDialog(
                 OutlinedButton(
                     enabled = state.isAuthenticated && inviteInput.isNotBlank() && !state.invitePreviewBusy,
                     onClick = { store.previewManagedRoomInvite(inviteInput) },
+                    modifier = Modifier.handCursor(),
                 ) {
                     Text(stringResource(Res.string.managed_room_invite_preview))
                 }
                 Button(
                     enabled = state.isAuthenticated && inviteInput.isNotBlank() && !state.invitePreviewBusy,
                     onClick = { store.acceptManagedRoomInvite(inviteInput) },
+                    modifier = Modifier.handCursor(),
                 ) {
                     Text(stringResource(Res.string.managed_room_invite_join_button))
                 }
@@ -497,121 +518,108 @@ fun JoinRoomDialog(
                 onValueChange = { roomInput = it },
                 label = { Text(stringResource(Res.string.room_id_label)) },
                 placeholder = { Text(stringResource(Res.string.room_id_or_url_hint)) },
+                shape = MaterialTheme.shapes.small,
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
             if (parsedPublicRoomId != null && parsedPublicRoomId != roomInput.trim()) {
                 Text(
                     text = "# $parsedPublicRoomId",
-                    color = colors.online,
+                    color = extended.online,
                     fontFamily = FontFamily.Monospace,
                     style = MaterialTheme.typography.labelSmall,
                 )
             }
 
-            HorizontalDivider(color = colors.divider)
-
-            // Prominent Random Private Room card
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .handCursor()
-                    .clickable(onClick = onCreatePrivateRoom),
-                shape = RoundedCornerShape(12.dp),
-                color = colors.sidebarBg,
-                border = BorderStroke(1.dp, colors.accent.copy(alpha = 0.45f)),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(colors.accentMuted),
-                        contentAlignment = Alignment.Center,
+            TwilightSegmentedListItem(
+                index = 0,
+                count = 1,
+                onClick = onCreatePrivateRoom,
+                containerColor = colorScheme.secondaryContainer,
+                contentColor = colorScheme.onSecondaryContainer,
+                leadingContent = {
+                    Surface(
+                        modifier = Modifier.size(36.dp),
+                        shape = MaterialTheme.shapes.small,
+                        color = colorScheme.primaryContainer,
+                        contentColor = colorScheme.onPrimaryContainer,
                     ) {
-                        Icon(
-                            imageVector = TwilightIcons.Lock,
-                            contentDescription = null,
-                            tint = colors.accent,
-                            modifier = Modifier.size(18.dp),
-                        )
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = TwilightIcons.Lock,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                     }
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = stringResource(Res.string.room_create_private_action),
-                            color = colors.textPrimary,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = stringResource(Res.string.room_create_private_desc),
-                            color = colors.textMuted,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
+                },
+                headlineContent = {
+                    Text(
+                        text = stringResource(Res.string.room_create_private_action),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                },
+                supportingContent = {
+                    Text(
+                        text = stringResource(Res.string.room_create_private_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                },
+                trailingContent = {
                     Icon(
                         imageVector = TwilightIcons.ChevronRight,
                         contentDescription = null,
-                        tint = colors.accent,
                         modifier = Modifier.size(18.dp),
                     )
-                }
-            }
+                },
+            )
         } else {
             if (!state.isAuthenticated) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = colors.sidebarBg,
-                    border = BorderStroke(1.dp, colors.divider),
-                ) {
-                    Text(
-                        text = stringResource(Res.string.auth_requires_sekai_pass),
-                        color = colors.textSecondary,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.fillMaxWidth().padding(12.dp),
-                    )
-                }
+                TwilightInlineBanner(
+                    message = stringResource(Res.string.auth_requires_sekai_pass),
+                    icon = TwilightIcons.Info,
+                    tone = TwilightBannerTone.INFO,
+                )
             }
             OutlinedTextField(
                 value = inviteInput,
                 onValueChange = { inviteInput = it },
                 placeholder = { Text(stringResource(Res.string.managed_room_invite_join_hint)) },
                 enabled = state.isAuthenticated,
+                shape = MaterialTheme.shapes.small,
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
             state.invitePreviewError?.let { err ->
                 Text(
                     text = err,
-                    color = colors.danger,
+                    color = colorScheme.error,
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
             state.invitePreviewRoom?.let { preview ->
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = colors.sidebarBg,
-                    border = BorderStroke(1.dp, colors.accent.copy(alpha = 0.5f)),
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.medium,
+                    color = colorScheme.primaryContainer.copy(alpha = 0.45f),
                 ) {
                     Column(
-                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Text(
                             text = preview.name,
-                            color = colors.textPrimary,
+                            color = colorScheme.onSurface,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                         )
                         if (preview.description.isNotBlank()) {
                             Text(
                                 text = preview.description,
-                                color = colors.textSecondary,
+                                color = colorScheme.onSurfaceVariant,
                                 style = MaterialTheme.typography.bodySmall,
                                 maxLines = 3,
                                 overflow = TextOverflow.Ellipsis,
@@ -625,7 +633,7 @@ fun JoinRoomDialog(
 }
 
 /**
- * Clean-room Discord-style Managed Room creation dialog with descriptive single-choice cards.
+ * Managed Room creation dialog with segmented M3E single-choice option cards.
  */
 @Composable
 fun CreateManagedRoomDialog(
@@ -638,11 +646,11 @@ fun CreateManagedRoomDialog(
         visibilityPolicy: String,
     ) -> Unit,
 ) {
-    val colors = LocalTwilightColors.current
+    val colorScheme = MaterialTheme.colorScheme
     var name by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
-    var roomMode by remember { mutableStateOf("listed") } // listed | link | invite
-    var visibilityPolicy by remember { mutableStateOf("hidden") } // hidden | offline | online
+    var roomMode by remember { mutableStateOf("listed") }
+    var visibilityPolicy by remember { mutableStateOf("hidden") }
 
     TwilightModalDialog(
         title = stringResource(Res.string.managed_create_room),
@@ -652,11 +660,15 @@ fun CreateManagedRoomDialog(
         maxWidth = 540.dp,
         footer = {
             Spacer(modifier = Modifier.weight(1f))
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.handCursor(),
+            ) {
                 Text(stringResource(Res.string.action_cancel))
             }
             Button(
                 enabled = name.trim().isNotEmpty(),
+                modifier = Modifier.handCursor(),
                 onClick = {
                     val (disc, join) = when (roomMode) {
                         "listed" -> "listed" to "open"
@@ -674,7 +686,8 @@ fun CreateManagedRoomDialog(
             value = name,
             onValueChange = { if (it.length <= 60) name = it },
             label = { Text(stringResource(Res.string.managed_room_name_label)) },
-            supportingText = { Text("${name.length}/60", color = colors.textMuted) },
+            supportingText = { Text("${name.length}/60") },
+            shape = MaterialTheme.shapes.small,
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -682,7 +695,8 @@ fun CreateManagedRoomDialog(
             value = description,
             onValueChange = { if (it.length <= 280) description = it },
             label = { Text(stringResource(Res.string.managed_room_desc_label)) },
-            supportingText = { Text("${description.length}/280", color = colors.textMuted) },
+            supportingText = { Text("${description.length}/280") },
+            shape = MaterialTheme.shapes.small,
             minLines = 2,
             maxLines = 3,
             modifier = Modifier.fillMaxWidth(),
@@ -690,61 +704,77 @@ fun CreateManagedRoomDialog(
 
         Text(
             text = stringResource(Res.string.room_mode_section),
-            color = colors.textSecondary,
-            style = MaterialTheme.typography.labelLarge,
+            color = colorScheme.primary,
+            style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
         )
-        ModalOptionCard(
-            title = stringResource(Res.string.room_mode_listed_title),
-            description = stringResource(Res.string.room_mode_listed_desc),
-            leadingIcon = TwilightIcons.PublicGlobe,
-            selected = roomMode == "listed",
-            onClick = { roomMode = "listed" },
-        )
-        ModalOptionCard(
-            title = stringResource(Res.string.room_mode_link_title),
-            description = stringResource(Res.string.room_mode_link_desc),
-            leadingIcon = TwilightIcons.Hash,
-            selected = roomMode == "link",
-            onClick = { roomMode = "link" },
-        )
-        ModalOptionCard(
-            title = stringResource(Res.string.room_mode_invite_title),
-            description = stringResource(Res.string.room_mode_invite_desc),
-            leadingIcon = TwilightIcons.Lock,
-            selected = roomMode == "invite",
-            onClick = { roomMode = "invite" },
-        )
+        TwilightSegmentedListGroup {
+            ModalOptionCard(
+                index = 0,
+                count = 3,
+                title = stringResource(Res.string.room_mode_listed_title),
+                description = stringResource(Res.string.room_mode_listed_desc),
+                leadingIcon = TwilightIcons.PublicGlobe,
+                selected = roomMode == "listed",
+                onClick = { roomMode = "listed" },
+            )
+            ModalOptionCard(
+                index = 1,
+                count = 3,
+                title = stringResource(Res.string.room_mode_link_title),
+                description = stringResource(Res.string.room_mode_link_desc),
+                leadingIcon = TwilightIcons.Hash,
+                selected = roomMode == "link",
+                onClick = { roomMode = "link" },
+            )
+            ModalOptionCard(
+                index = 2,
+                count = 3,
+                title = stringResource(Res.string.room_mode_invite_title),
+                description = stringResource(Res.string.room_mode_invite_desc),
+                leadingIcon = TwilightIcons.Lock,
+                selected = roomMode == "invite",
+                onClick = { roomMode = "invite" },
+            )
+        }
 
         Text(
             text = stringResource(Res.string.room_visibility_section),
-            color = colors.textSecondary,
-            style = MaterialTheme.typography.labelLarge,
+            color = colorScheme.primary,
+            style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
         )
-        ModalOptionCard(
-            title = stringResource(Res.string.visibility_hidden),
-            description = stringResource(Res.string.room_visibility_hidden_desc),
-            selected = visibilityPolicy == "hidden",
-            onClick = { visibilityPolicy = "hidden" },
-        )
-        ModalOptionCard(
-            title = stringResource(Res.string.visibility_offline),
-            description = stringResource(Res.string.room_visibility_offline_desc),
-            selected = visibilityPolicy == "offline",
-            onClick = { visibilityPolicy = "offline" },
-        )
-        ModalOptionCard(
-            title = stringResource(Res.string.visibility_online),
-            description = stringResource(Res.string.room_visibility_online_desc),
-            selected = visibilityPolicy == "online",
-            onClick = { visibilityPolicy = "online" },
-        )
+        TwilightSegmentedListGroup {
+            ModalOptionCard(
+                index = 0,
+                count = 3,
+                title = stringResource(Res.string.visibility_hidden),
+                description = stringResource(Res.string.room_visibility_hidden_desc),
+                selected = visibilityPolicy == "hidden",
+                onClick = { visibilityPolicy = "hidden" },
+            )
+            ModalOptionCard(
+                index = 1,
+                count = 3,
+                title = stringResource(Res.string.visibility_offline),
+                description = stringResource(Res.string.room_visibility_offline_desc),
+                selected = visibilityPolicy == "offline",
+                onClick = { visibilityPolicy = "offline" },
+            )
+            ModalOptionCard(
+                index = 2,
+                count = 3,
+                title = stringResource(Res.string.visibility_online),
+                description = stringResource(Res.string.room_visibility_online_desc),
+                selected = visibilityPolicy == "online",
+                onClick = { visibilityPolicy = "online" },
+            )
+        }
     }
 }
 
 /**
- * Unified Account Switcher dialog with inline guest nickname editing.
+ * Unified Account Switcher modal with inline guest nickname editing.
  */
 @Composable
 fun AccountSwitcherDialog(
@@ -759,21 +789,28 @@ fun AccountSwitcherDialog(
     onSignOutAccount: (AccountSlotId) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val colors = LocalTwilightColors.current
+    val colorScheme = MaterialTheme.colorScheme
     var editingGuestNick by remember { mutableStateOf(false) }
     var nickDraft by remember(guestNickname) { mutableStateOf(guestNickname) }
 
-    TwilightModalDialog(
+    TwilightAdaptiveModal(
         title = stringResource(Res.string.auth_account_switcher_title, serverName),
         subtitle = stringResource(Res.string.account_switcher_subtitle, serverName),
         headerIcon = TwilightIcons.SwapHoriz,
         onDismiss = onDismiss,
         maxWidth = 460.dp,
         footer = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.handCursor(),
+            ) {
+                Text(stringResource(Res.string.action_close))
+            }
+            Spacer(modifier = Modifier.weight(1f))
             Button(
                 onClick = onSignInSekaiPass,
                 enabled = !authBusy,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.handCursor(),
             ) {
                 Text(
                     if (authBusy) {
@@ -783,56 +820,48 @@ fun AccountSwitcherDialog(
                     },
                 )
             }
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(Res.string.action_close))
-            }
         },
     ) {
-        for (account in accounts) {
-            val isActive = account.slotId == activeSlot
-            val isGuest = account.accountType == AccountType.GUEST
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = if (isActive) colors.selectedBg else colors.sidebarBg,
-                border = BorderStroke(if (isActive) 1.5.dp else 1.dp, if (isActive) colors.accent else colors.divider),
-            ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .handCursor()
-                            .clickable { onSwitchAccount(account.slotId) }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
+        TwilightSegmentedListGroup {
+            accounts.forEachIndexed { idx, account ->
+                val isActive = account.slotId == activeSlot
+                val isGuest = account.accountType == AccountType.GUEST
+                TwilightSelectableSegmentedListItem(
+                    index = idx,
+                    count = accounts.size,
+                    selected = isActive,
+                    onClick = { onSwitchAccount(account.slotId) },
+                    containerColor = colorScheme.surfaceContainer,
+                    leadingContent = {
                         UserAvatar(
                             displayName = account.displayName,
                             avatarUrl = account.avatarUrl,
                             size = 36.dp,
-                            containerColor = if (isActive) colors.accent else colors.elevatedBg,
-                            contentColor = if (isActive) colors.onAccent else colors.textPrimary,
+                            containerColor = if (isActive) colorScheme.primary else colorScheme.surfaceContainerHighest,
+                            contentColor = if (isActive) colorScheme.onPrimary else colorScheme.onSurface,
                         )
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = account.displayName,
-                                color = colors.textPrimary,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = if (isGuest) {
-                                    stringResource(Res.string.status_guest_mode)
-                                } else {
-                                    stringResource(Res.string.auth_sekai_pass_badge)
-                                },
-                                color = if (isGuest) colors.textMuted else colors.accent,
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
-                            )
-                        }
+                    },
+                    headlineContent = {
+                        Text(
+                            text = account.displayName,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    supportingContent = {
+                        Text(
+                            text = if (isGuest) {
+                                stringResource(Res.string.status_guest_mode)
+                            } else {
+                                stringResource(Res.string.auth_sekai_pass_badge)
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                        )
+                    },
+                    trailingContent = {
                         if (isGuest) {
                             TextButton(onClick = { editingGuestNick = !editingGuestNick }) {
                                 Text(
@@ -841,44 +870,43 @@ fun AccountSwitcherDialog(
                                 )
                             }
                         } else {
-                            TextButton(onClick = { onSignOutAccount(account.slotId) }) {
+                            TextButton(
+                                onClick = { onSignOutAccount(account.slotId) },
+                                colors = TwilightButtonDefaults.destructiveTextColors(),
+                            ) {
                                 Text(
                                     text = stringResource(Res.string.auth_sign_out),
-                                    color = colors.danger,
                                     style = MaterialTheme.typography.labelSmall,
                                 )
                             }
                         }
-                    }
+                    },
+                )
+            }
+        }
 
-                    if (isGuest) {
-                        AnimatedVisibility(visible = editingGuestNick) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                OutlinedTextField(
-                                    value = nickDraft,
-                                    onValueChange = { if (it.length <= 32) nickDraft = it },
-                                    label = { Text(stringResource(Res.string.settings_guest_nickname)) },
-                                    singleLine = true,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Button(
-                                    enabled = nickDraft.trim().isNotEmpty(),
-                                    onClick = {
-                                        onSaveGuestNickname(nickDraft)
-                                        editingGuestNick = false
-                                    },
-                                ) {
-                                    Text(stringResource(Res.string.action_save))
-                                }
-                            }
-                        }
-                    }
+        TwilightAnimatedVisibility(visible = editingGuestNick, expandVertically = true) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = nickDraft,
+                    onValueChange = { if (it.length <= 32) nickDraft = it },
+                    label = { Text(stringResource(Res.string.settings_guest_nickname)) },
+                    shape = MaterialTheme.shapes.small,
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                Button(
+                    enabled = nickDraft.trim().isNotEmpty(),
+                    onClick = {
+                        onSaveGuestNickname(nickDraft)
+                        editingGuestNick = false
+                    },
+                ) {
+                    Text(stringResource(Res.string.action_save))
                 }
             }
         }
@@ -886,7 +914,7 @@ fun AccountSwitcherDialog(
 }
 
 /**
- * Managed Room visibility consent dialog using descriptive option cards.
+ * Managed Room visibility consent dialog using segmented single-choice option cards.
  */
 @Composable
 fun VisibilityConsentDialog(
@@ -894,7 +922,7 @@ fun VisibilityConsentDialog(
     onConfirmVisibility: (String) -> Unit,
     onLeaveRoom: () -> Unit,
 ) {
-    val colors = LocalTwilightColors.current
+    val colorScheme = MaterialTheme.colorScheme
     var selected by remember(requirement) {
         mutableStateOf(requirement.allowedChoices.firstOrNull() ?: "online")
     }
@@ -909,40 +937,52 @@ fun VisibilityConsentDialog(
         maxWidth = 460.dp,
         footer = {
             Spacer(modifier = Modifier.weight(1f))
-            TextButton(onClick = onLeaveRoom) {
+            TextButton(
+                onClick = onLeaveRoom,
+                modifier = Modifier.handCursor(),
+            ) {
                 Text(stringResource(Res.string.action_cancel))
             }
-            Button(onClick = { onConfirmVisibility(selected) }) {
+            Button(
+                onClick = { onConfirmVisibility(selected) },
+                modifier = Modifier.handCursor(),
+            ) {
                 Text(stringResource(Res.string.action_confirm))
             }
         },
     ) {
         Text(
             text = stringResource(Res.string.managed_visibility_desc, requirement.requiredPolicy),
-            color = colors.textSecondary,
+            color = colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.bodySmall,
         )
-        for (choice in requirement.allowedChoices) {
-            val (label, desc) = when (choice) {
-                "online" -> stringResource(Res.string.visibility_online) to stringResource(Res.string.room_visibility_online_desc)
-                "offline" -> stringResource(Res.string.visibility_offline) to stringResource(Res.string.room_visibility_offline_desc)
-                else -> stringResource(Res.string.visibility_hidden) to stringResource(Res.string.room_visibility_hidden_desc)
+        TwilightSegmentedListGroup {
+            requirement.allowedChoices.forEachIndexed { idx, choice ->
+                val (label, desc) = when (choice) {
+                    "online" -> stringResource(Res.string.visibility_online) to stringResource(Res.string.room_visibility_online_desc)
+                    "offline" -> stringResource(Res.string.visibility_offline) to stringResource(Res.string.room_visibility_offline_desc)
+                    else -> stringResource(Res.string.visibility_hidden) to stringResource(Res.string.room_visibility_hidden_desc)
+                }
+                ModalOptionCard(
+                    index = idx,
+                    count = requirement.allowedChoices.size,
+                    title = label,
+                    description = desc,
+                    selected = selected == choice,
+                    onClick = { selected = choice },
+                )
             }
-            ModalOptionCard(
-                title = label,
-                description = desc,
-                selected = selected == choice,
-                onClick = { selected = choice },
-            )
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun FullscreenImagePreviewDialog(
     imageUrl: String,
     onDismiss: () -> Unit,
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     val uriHandler = LocalUriHandler.current
     var scale by remember(imageUrl) { mutableStateOf(1f) }
     var rotation by remember(imageUrl) { mutableStateOf(0f) }
@@ -961,7 +1001,7 @@ fun FullscreenImagePreviewDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.90f))
+                .background(colorScheme.scrim.copy(alpha = 0.90f))
                 .pointerInput(imageUrl) {
                     awaitPointerEventScope {
                         while (true) {
@@ -998,52 +1038,65 @@ fun FullscreenImagePreviewDialog(
                         translationY = offset.y
                     },
             )
-            Row(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color.Black.copy(alpha = 0.65f))
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
+
+            HorizontalFloatingToolbar(
+                expanded = true,
+                modifier = Modifier.align(Alignment.BottomCenter),
             ) {
-                TextButton(onClick = { scale = (scale / 1.25f).coerceIn(0.5f, 5f) }) {
-                    Text("−", color = Color.White, fontWeight = FontWeight.Bold)
-                }
+                TwilightIconButton(
+                    onClick = { scale = (scale / 1.25f).coerceIn(0.5f, 5f) },
+                    icon = TwilightIcons.ZoomOut,
+                    contentDescription = stringResource(Res.string.image_zoom_out),
+                    compact = true,
+                )
                 Text(
                     text = "${(scale * 100).toInt()}%",
-                    color = Color.White,
+                    color = colorScheme.onSurface,
                     style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 4.dp),
                 )
-                TextButton(onClick = { scale = (scale * 1.25f).coerceIn(0.5f, 5f) }) {
-                    Text("+", color = Color.White, fontWeight = FontWeight.Bold)
-                }
-                TextButton(onClick = { rotation = (rotation + 90f) % 360f }) {
-                    Text("↻", color = Color.White, fontWeight = FontWeight.Bold)
-                }
-                TextButton(
+                TwilightIconButton(
+                    onClick = { scale = (scale * 1.25f).coerceIn(0.5f, 5f) },
+                    icon = TwilightIcons.ZoomIn,
+                    contentDescription = stringResource(Res.string.image_zoom_in),
+                    compact = true,
+                )
+                TwilightIconButton(
+                    onClick = { rotation = (rotation + 90f) % 360f },
+                    icon = TwilightIcons.RotateRight,
+                    contentDescription = stringResource(Res.string.image_rotate),
+                    compact = true,
+                )
+                TwilightIconButton(
                     onClick = {
                         scale = 1f
                         rotation = 0f
                         offset = Offset.Zero
                     },
-                ) {
-                    Text("1:1", color = Color.White, style = MaterialTheme.typography.labelSmall)
-                }
-                TextButton(
+                    icon = TwilightIcons.FitScreen,
+                    contentDescription = stringResource(Res.string.image_reset_view),
+                    compact = true,
+                )
+                TwilightIconButton(
                     onClick = {
                         try {
                             uriHandler.openUri(downloadUrl)
                         } catch (_: Exception) {
-                            // Ignore unhandled URI errors
+                            // Ignore unhandled system URI schemes
                         }
                     },
-                ) {
-                    Text("↓", color = Color.White, fontWeight = FontWeight.Bold)
-                }
-                OutlinedButton(onClick = onDismiss) {
-                    Text(stringResource(Res.string.action_close), color = Color.White)
-                }
+                    icon = TwilightIcons.Download,
+                    contentDescription = stringResource(Res.string.image_download),
+                    compact = true,
+                )
+                TwilightIconButton(
+                    onClick = onDismiss,
+                    icon = TwilightIcons.Close,
+                    contentDescription = stringResource(Res.string.action_close),
+                    style = TwilightIconButtonStyle.TONAL,
+                    compact = true,
+                )
             }
         }
     }

@@ -9,52 +9,64 @@
  */
 package moe.asahinahotaru.twilight.light.ui.components
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.material3.ExpandedFullScreenSearchBar
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SearchBar
+import androidx.compose.material3.SearchBarDefaults
+import androidx.compose.material3.SearchBarValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberSearchBarState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import moe.asahinahotaru.twilight.light.storage.repository.CachedMessageModel
 import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
-import moe.asahinahotaru.twilight.light.ui.kit.handCursor
-import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightColors
+import moe.asahinahotaru.twilight.light.ui.kit.LocalUiDensity
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightIconButton
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightSegmentedListItem
 import org.jetbrains.compose.resources.stringResource
 import twilight_light.shared.generated.resources.Res
+import twilight_light.shared.generated.resources.action_back
+import twilight_light.shared.generated.resources.action_clear
 import twilight_light.shared.generated.resources.action_close
 import twilight_light.shared.generated.resources.search_messages_empty
 import twilight_light.shared.generated.resources.search_messages_hint
 import twilight_light.shared.generated.resources.search_messages_results_count
 import twilight_light.shared.generated.resources.search_messages_sender_hint
-import twilight_light.shared.generated.resources.search_messages_title
 import kotlin.time.Instant
 
 object MessageSearchEngine {
@@ -82,119 +94,168 @@ object MessageSearchEngine {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun MessageSearchDialog(
     messages: List<CachedMessageModel>,
     onJumpToMessage: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val colors = LocalTwilightColors.current
-    var query by remember { mutableStateOf("") }
+    val isTouch = LocalUiDensity.current.isTouch
+    val colorScheme = MaterialTheme.colorScheme
+    val textFieldState = rememberTextFieldState()
+    val searchBarState = rememberSearchBarState(initialValue = SearchBarValue.Expanded)
     var senderFilter by remember { mutableStateOf("") }
+    val focusRequester = remember { FocusRequester() }
+    val query = textFieldState.text.toString()
+
+    LaunchedEffect(Unit) {
+        try {
+            focusRequester.requestFocus()
+        } catch (_: Exception) {
+            // Best-effort initial focus
+        }
+    }
+
+    LaunchedEffect(searchBarState.targetValue) {
+        if (isTouch && searchBarState.targetValue == SearchBarValue.Collapsed) {
+            onDismiss()
+        }
+    }
 
     val results = remember(messages, query, senderFilter) {
         MessageSearchEngine.search(messages, query, senderFilter)
     }
 
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            modifier = Modifier.widthIn(min = 340.dp, max = 560.dp).fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            color = colors.elevatedBg,
-            border = BorderStroke(1.dp, colors.divider),
-            shadowElevation = 14.dp,
-        ) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(
-                            imageVector = TwilightIcons.Search,
-                            contentDescription = null,
-                            tint = colors.accent,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Text(
-                            text = stringResource(Res.string.search_messages_title),
-                            color = colors.textPrimary,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                    Icon(
-                        imageVector = TwilightIcons.Close,
-                        contentDescription = stringResource(Res.string.action_close),
-                        tint = colors.textSecondary,
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .handCursor()
-                            .clickable(onClick = onDismiss)
-                            .padding(4.dp),
-                    )
+    val inputField: @Composable () -> Unit = {
+        SearchBarDefaults.InputField(
+            textFieldState = textFieldState,
+            searchBarState = searchBarState,
+            onSearch = {
+                results.firstOrNull()?.let {
+                    onJumpToMessage(it.messageId)
+                    onDismiss()
                 }
-
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    placeholder = { Text(stringResource(Res.string.search_messages_hint)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+            },
+            placeholder = {
+                Text(
+                    text = stringResource(Res.string.search_messages_hint),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-
-                OutlinedTextField(
-                    value = senderFilter,
-                    onValueChange = { senderFilter = it },
-                    placeholder = { Text(stringResource(Res.string.search_messages_sender_hint)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
-                if (query.isNotBlank() || senderFilter.isNotBlank()) {
-                    Text(
-                        text = stringResource(Res.string.search_messages_results_count, results.size),
-                        color = colors.textMuted,
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                }
-
-                HorizontalDivider(color = colors.divider)
-
-                if (results.isEmpty()) {
-                    Text(
-                        text = stringResource(Res.string.search_messages_empty),
-                        color = colors.textMuted,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(vertical = 18.dp),
+            },
+            leadingIcon = {
+                if (isTouch) {
+                    TwilightIconButton(
+                        onClick = onDismiss,
+                        icon = TwilightIcons.ArrowBack,
+                        contentDescription = stringResource(Res.string.action_back),
+                        compact = true,
                     )
                 } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        items(results, key = { it.messageId }) { msg ->
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(colors.sidebarBg)
-                                    .handCursor()
-                                    .clickable {
-                                        onJumpToMessage(msg.messageId)
-                                        onDismiss()
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalArrangement = Arrangement.spacedBy(3.dp),
-                            ) {
+                    Icon(
+                        imageVector = TwilightIcons.Search,
+                        contentDescription = null,
+                        tint = colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            trailingIcon = {
+                if (query.isNotEmpty()) {
+                    TwilightIconButton(
+                        onClick = { textFieldState.clearText() },
+                        icon = TwilightIcons.Close,
+                        contentDescription = stringResource(Res.string.action_clear),
+                        compact = true,
+                    )
+                } else if (!isTouch) {
+                    TwilightIconButton(
+                        onClick = onDismiss,
+                        icon = TwilightIcons.Close,
+                        contentDescription = stringResource(Res.string.action_close),
+                        compact = true,
+                    )
+                }
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .focusRequester(focusRequester),
+        )
+    }
+
+    val bodyContent: @Composable () -> Unit = {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            OutlinedTextField(
+                value = senderFilter,
+                onValueChange = { senderFilter = it },
+                placeholder = { Text(stringResource(Res.string.search_messages_sender_hint)) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = TwilightIcons.AlternateEmail,
+                        contentDescription = null,
+                    )
+                },
+                trailingIcon = if (senderFilter.isNotEmpty()) {
+                    {
+                        TwilightIconButton(
+                            onClick = { senderFilter = "" },
+                            icon = TwilightIcons.Close,
+                            contentDescription = stringResource(Res.string.action_clear),
+                            compact = true,
+                        )
+                    }
+                } else {
+                    null
+                },
+                shape = MaterialTheme.shapes.small,
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+            )
+
+            if (query.isNotBlank() || senderFilter.isNotBlank()) {
+                Text(
+                    text = stringResource(Res.string.search_messages_results_count, results.size),
+                    color = colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+                )
+            }
+
+            if (results.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 28.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = stringResource(Res.string.search_messages_empty),
+                        color = colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(if (isTouch) Modifier else Modifier.heightIn(max = 360.dp)),
+                    contentPadding = PaddingValues(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
+                ) {
+                    itemsIndexed(results, key = { _, it -> it.messageId }) { idx, msg ->
+                        TwilightSegmentedListItem(
+                            index = idx,
+                            count = results.size,
+                            onClick = {
+                                onJumpToMessage(msg.messageId)
+                                onDismiss()
+                            },
+                            containerColor = colorScheme.surfaceContainer,
+                            headlineContent = {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -202,28 +263,75 @@ fun MessageSearchDialog(
                                 ) {
                                     Text(
                                         text = msg.senderName,
-                                        color = colors.accent,
-                                        style = MaterialTheme.typography.labelMedium,
+                                        color = colorScheme.primary,
+                                        style = MaterialTheme.typography.labelLarge,
                                         fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
                                     )
                                     Text(
                                         text = formatSearchTime(msg.createdAtMs),
-                                        color = colors.textMuted,
+                                        color = colorScheme.onSurfaceVariant,
                                         style = MaterialTheme.typography.labelSmall,
                                     )
                                 }
+                            },
+                            supportingContent = {
                                 Text(
                                     text = msg.content.replace(Regex("<\\\$SEKAI:Reply:[^>]*>\\s*"), ""),
-                                    color = colors.textPrimary,
+                                    color = colorScheme.onSurface,
                                     style = MaterialTheme.typography.bodySmall,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
-                            }
-                        }
+                            },
+                        )
                     }
+                }
+            }
+        }
+    }
+
+    if (isTouch) {
+        ExpandedFullScreenSearchBar(
+            state = searchBarState,
+            inputField = inputField,
+            colors = SearchBarDefaults.colors(
+                containerColor = colorScheme.surfaceContainerHigh,
+                dividerColor = colorScheme.outlineVariant,
+            ),
+        ) {
+            bodyContent()
+        }
+    } else {
+        Dialog(
+            onDismissRequest = onDismiss,
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Surface(
+                modifier = Modifier
+                    .padding(horizontal = 24.dp, vertical = 40.dp)
+                    .widthIn(min = 360.dp, max = 580.dp)
+                    .fillMaxWidth(),
+                shape = MaterialTheme.shapes.extraLarge,
+                color = colorScheme.surfaceContainerHigh,
+                contentColor = colorScheme.onSurface,
+                shadowElevation = 12.dp,
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    SearchBar(
+                        state = searchBarState,
+                        inputField = inputField,
+                        shape = MaterialTheme.shapes.extraLarge,
+                        colors = SearchBarDefaults.colors(
+                            containerColor = colorScheme.surfaceContainerHigh,
+                            dividerColor = colorScheme.outlineVariant,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    HorizontalDivider(color = colorScheme.outlineVariant)
+                    bodyContent()
                 }
             }
         }

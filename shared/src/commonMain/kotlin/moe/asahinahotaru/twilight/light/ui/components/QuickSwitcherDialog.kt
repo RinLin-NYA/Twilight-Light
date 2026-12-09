@@ -9,37 +9,40 @@
  */
 package moe.asahinahotaru.twilight.light.ui.components
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.material3.ExpandedFullScreenSearchBar
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SearchBar
+import androidx.compose.material3.SearchBarDefaults
+import androidx.compose.material3.SearchBarValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberSearchBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
@@ -51,10 +54,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import moe.asahinahotaru.twilight.light.domain.state.TwilightUiState
-import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightColors
+import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
+import moe.asahinahotaru.twilight.light.ui.kit.LocalUiDensity
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightIconButton
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightSelectableSegmentedListItem
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightStatusBadge
 import org.jetbrains.compose.resources.stringResource
 import twilight_light.shared.generated.resources.Res
+import twilight_light.shared.generated.resources.action_back
+import twilight_light.shared.generated.resources.action_clear
+import twilight_light.shared.generated.resources.action_close
 import twilight_light.shared.generated.resources.quick_switcher_empty
 import twilight_light.shared.generated.resources.quick_switcher_kind_dm
 import twilight_light.shared.generated.resources.quick_switcher_kind_friend
@@ -164,7 +175,6 @@ object QuickSwitcherEngine {
         if (titleLower.startsWith(needle) || titleLower.startsWith("#$needle")) return 80
         if (titleLower.contains(needle)) return 60
         if (haystack.contains(needle)) return 40
-        // Ordered character subsequence match
         var qi = 0
         for (ch in haystack) {
             if (ch == needle[qi]) {
@@ -176,14 +186,18 @@ object QuickSwitcherEngine {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun QuickSwitcherDialog(
     state: TwilightUiState,
     onDismiss: () -> Unit,
     onSelect: (QuickSwitcherItem) -> Unit,
 ) {
-    val palette = LocalTwilightColors.current
-    var query by remember { mutableStateOf("") }
+    val isTouch = LocalUiDensity.current.isTouch
+    val colorScheme = MaterialTheme.colorScheme
+    val textFieldState = rememberTextFieldState()
+    val searchBarState = rememberSearchBarState(initialValue = SearchBarValue.Expanded)
+    val query = textFieldState.text.toString()
     val allItems = remember(
         state.servers,
         state.rooms,
@@ -203,177 +217,253 @@ fun QuickSwitcherDialog(
         try {
             focusRequester.requestFocus()
         } catch (_: Exception) {
-            // Best-effort focus request
+            // Best-effort initial focus
         }
     }
 
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = palette.elevatedBg,
-            tonalElevation = 8.dp,
+    LaunchedEffect(searchBarState.targetValue) {
+        if (isTouch && searchBarState.targetValue == SearchBarValue.Collapsed) {
+            onDismiss()
+        }
+    }
+
+    val keyModifier = Modifier.onPreviewKeyEvent { keyEvent ->
+        if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+        when (keyEvent.key) {
+            Key.Escape -> {
+                onDismiss()
+                true
+            }
+            Key.DirectionDown -> {
+                if (filtered.isNotEmpty()) {
+                    selectedIndex = (selectedIndex + 1) % filtered.size
+                }
+                true
+            }
+            Key.DirectionUp -> {
+                if (filtered.isNotEmpty()) {
+                    selectedIndex = (selectedIndex - 1 + filtered.size) % filtered.size
+                }
+                true
+            }
+            Key.Enter, Key.NumPadEnter -> {
+                val target = filtered.getOrNull(selectedIndex)
+                if (target != null) {
+                    onSelect(target)
+                }
+                true
+            }
+            else -> false
+        }
+    }
+
+    val inputField: @Composable () -> Unit = {
+        SearchBarDefaults.InputField(
+            textFieldState = textFieldState,
+            searchBarState = searchBarState,
+            onSearch = {
+                filtered.getOrNull(selectedIndex)?.let(onSelect)
+            },
+            placeholder = {
+                Text(
+                    text = stringResource(Res.string.quick_switcher_placeholder),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
+            leadingIcon = {
+                if (isTouch) {
+                    TwilightIconButton(
+                        onClick = onDismiss,
+                        icon = TwilightIcons.ArrowBack,
+                        contentDescription = stringResource(Res.string.action_back),
+                        compact = true,
+                    )
+                } else {
+                    Icon(
+                        imageVector = TwilightIcons.Search,
+                        contentDescription = null,
+                        tint = colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            trailingIcon = {
+                if (query.isNotEmpty()) {
+                    TwilightIconButton(
+                        onClick = {
+                            textFieldState.clearText()
+                            selectedIndex = 0
+                        },
+                        icon = TwilightIcons.Close,
+                        contentDescription = stringResource(Res.string.action_clear),
+                        compact = true,
+                    )
+                } else if (!isTouch) {
+                    TwilightIconButton(
+                        onClick = onDismiss,
+                        icon = TwilightIcons.Close,
+                        contentDescription = stringResource(Res.string.action_close),
+                        compact = true,
+                    )
+                }
+            },
             modifier = Modifier
                 .fillMaxWidth()
-                .onPreviewKeyEvent { keyEvent ->
-                    if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                    when (keyEvent.key) {
-                        Key.Escape -> {
-                            onDismiss()
-                            true
-                        }
-                        Key.DirectionDown -> {
-                            if (filtered.isNotEmpty()) {
-                                selectedIndex = (selectedIndex + 1) % filtered.size
-                            }
-                            true
-                        }
-                        Key.DirectionUp -> {
-                            if (filtered.isNotEmpty()) {
-                                selectedIndex = (selectedIndex - 1 + filtered.size) % filtered.size
-                            }
-                            true
-                        }
-                        Key.Enter, Key.NumPadEnter -> {
-                            val target = filtered.getOrNull(selectedIndex)
-                            if (target != null) {
-                                onSelect(target)
-                            }
-                            true
-                        }
-                        else -> false
-                    }
-                },
-        ) {
-            Column(modifier = Modifier.padding(14.dp)) {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = {
-                        query = it
-                        selectedIndex = 0
-                    },
-                    singleLine = true,
-                    placeholder = {
-                        Text(
-                            text = stringResource(Res.string.quick_switcher_placeholder),
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusRequester(focusRequester),
-                )
-                Spacer(Modifier.height(10.dp))
-                HorizontalDivider(color = palette.divider)
-                Spacer(Modifier.height(6.dp))
+                .focusRequester(focusRequester),
+        )
+    }
 
-                if (filtered.isEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 24.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = stringResource(Res.string.quick_switcher_empty),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = palette.textMuted,
-                        )
+    val resultsContent: @Composable () -> Unit = {
+        if (filtered.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 28.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = stringResource(Res.string.quick_switcher_empty),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colorScheme.onSurfaceVariant,
+                )
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(if (isTouch) Modifier else Modifier.heightIn(max = 380.dp)),
+                contentPadding = PaddingValues(12.dp),
+                verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
+            ) {
+                itemsIndexed(
+                    items = filtered,
+                    key = { _, item -> "${item.kind.name}:${item.id}" },
+                ) { index, item ->
+                    val highlighted = !isTouch && index == selectedIndex
+                    val kindLabel = when (item.kind) {
+                        QuickSwitcherKind.PUBLIC_ROOM -> stringResource(Res.string.quick_switcher_kind_public)
+                        QuickSwitcherKind.MANAGED_ROOM -> stringResource(Res.string.quick_switcher_kind_managed)
+                        QuickSwitcherKind.DIRECT_MESSAGE -> stringResource(Res.string.quick_switcher_kind_dm)
+                        QuickSwitcherKind.FRIEND -> stringResource(Res.string.quick_switcher_kind_friend)
+                        QuickSwitcherKind.SERVER -> stringResource(Res.string.quick_switcher_kind_server)
                     }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 340.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        itemsIndexed(
-                            items = filtered,
-                            key = { _, item -> "${item.kind.name}:${item.id}" },
-                        ) { index, item ->
-                            val highlighted = index == selectedIndex
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(
-                                        if (highlighted) palette.accentMuted else palette.elevatedBg,
-                                    )
-                                    .clickable { onSelect(item) }
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                    val kindIcon = when (item.kind) {
+                        QuickSwitcherKind.PUBLIC_ROOM -> TwilightIcons.Hash
+                        QuickSwitcherKind.MANAGED_ROOM -> TwilightIcons.PublicGlobe
+                        QuickSwitcherKind.SERVER -> TwilightIcons.Dns
+                        QuickSwitcherKind.DIRECT_MESSAGE, QuickSwitcherKind.FRIEND -> TwilightIcons.AlternateEmail
+                    }
+
+                    TwilightSelectableSegmentedListItem(
+                        index = index,
+                        count = filtered.size,
+                        selected = highlighted,
+                        onClick = { onSelect(item) },
+                        containerColor = colorScheme.surfaceContainer,
+                        leadingContent = {
+                            if (item.avatarUrl != null ||
+                                item.kind == QuickSwitcherKind.DIRECT_MESSAGE ||
+                                item.kind == QuickSwitcherKind.FRIEND
                             ) {
-                                if (item.avatarUrl != null || item.kind == QuickSwitcherKind.DIRECT_MESSAGE || item.kind == QuickSwitcherKind.FRIEND) {
-                                    UserAvatar(
-                                        displayName = item.title,
-                                        avatarUrl = item.avatarUrl,
-                                        size = 24.dp,
-                                        containerColor = palette.sidebarBg,
-                                        contentColor = palette.accent,
-                                    )
-                                } else {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(24.dp)
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(palette.sidebarBg),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        val glyph = when (item.kind) {
-                                            QuickSwitcherKind.PUBLIC_ROOM -> "#"
-                                            QuickSwitcherKind.MANAGED_ROOM -> "C"
-                                            QuickSwitcherKind.SERVER -> "S"
-                                            QuickSwitcherKind.DIRECT_MESSAGE, QuickSwitcherKind.FRIEND -> "@"
-                                        }
-                                        Text(
-                                            text = glyph,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = palette.accent,
-                                            fontWeight = FontWeight.Bold,
-                                        )
-                                    }
-                                }
-                                Spacer(Modifier.width(10.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = item.title,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = palette.textPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    if (item.subtitle.isNotBlank()) {
-                                        Text(
-                                            text = item.subtitle,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = palette.textMuted,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                }
-                                Spacer(Modifier.width(8.dp))
-                                val kindLabel = when (item.kind) {
-                                    QuickSwitcherKind.PUBLIC_ROOM -> stringResource(Res.string.quick_switcher_kind_public)
-                                    QuickSwitcherKind.MANAGED_ROOM -> stringResource(Res.string.quick_switcher_kind_managed)
-                                    QuickSwitcherKind.DIRECT_MESSAGE -> stringResource(Res.string.quick_switcher_kind_dm)
-                                    QuickSwitcherKind.FRIEND -> stringResource(Res.string.quick_switcher_kind_friend)
-                                    QuickSwitcherKind.SERVER -> stringResource(Res.string.quick_switcher_kind_server)
-                                }
+                                UserAvatar(
+                                    displayName = item.title,
+                                    avatarUrl = item.avatarUrl,
+                                    size = 32.dp,
+                                    containerColor = colorScheme.primaryContainer,
+                                    contentColor = colorScheme.onPrimaryContainer,
+                                )
+                            } else {
                                 Surface(
-                                    shape = RoundedCornerShape(4.dp),
-                                    color = palette.sidebarBg,
+                                    modifier = Modifier.size(32.dp),
+                                    shape = MaterialTheme.shapes.extraSmall,
+                                    color = colorScheme.surfaceContainerHighest,
+                                    contentColor = colorScheme.primary,
                                 ) {
-                                    Text(
-                                        text = kindLabel,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = palette.textSecondary,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                    )
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = kindIcon,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
                                 }
                             }
-                        }
-                    }
+                        },
+                        headlineContent = {
+                            Text(
+                                text = item.title,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                        supportingContent = if (item.subtitle.isNotBlank()) {
+                            {
+                                Text(
+                                    text = item.subtitle,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                        trailingContent = {
+                            TwilightStatusBadge(
+                                text = kindLabel,
+                                containerColor = colorScheme.surfaceContainerHighest,
+                                contentColor = colorScheme.onSurfaceVariant,
+                            )
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    if (isTouch) {
+        ExpandedFullScreenSearchBar(
+            state = searchBarState,
+            inputField = inputField,
+            modifier = keyModifier,
+            colors = SearchBarDefaults.colors(
+                containerColor = colorScheme.surfaceContainerHigh,
+                dividerColor = colorScheme.outlineVariant,
+            ),
+        ) {
+            resultsContent()
+        }
+    } else {
+        Dialog(
+            onDismissRequest = onDismiss,
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Surface(
+                modifier = Modifier
+                    .padding(horizontal = 24.dp, vertical = 40.dp)
+                    .widthIn(min = 360.dp, max = 560.dp)
+                    .fillMaxWidth()
+                    .then(keyModifier),
+                shape = MaterialTheme.shapes.extraLarge,
+                color = colorScheme.surfaceContainerHigh,
+                contentColor = colorScheme.onSurface,
+                shadowElevation = 12.dp,
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    SearchBar(
+                        state = searchBarState,
+                        inputField = inputField,
+                        shape = MaterialTheme.shapes.extraLarge,
+                        colors = SearchBarDefaults.colors(
+                            containerColor = colorScheme.surfaceContainerHigh,
+                            dividerColor = colorScheme.outlineVariant,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    HorizontalDivider(color = colorScheme.outlineVariant)
+                    resultsContent()
                 }
             }
         }

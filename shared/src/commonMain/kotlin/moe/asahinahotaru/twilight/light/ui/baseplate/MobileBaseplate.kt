@@ -10,10 +10,6 @@
 package moe.asahinahotaru.twilight.light.ui.baseplate
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.AnimationSpec
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -31,12 +27,13 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -52,8 +49,6 @@ import moe.asahinahotaru.twilight.light.ui.members.MemberSidebar
 import moe.asahinahotaru.twilight.light.ui.sidebar.AccountAndVoiceDock
 import moe.asahinahotaru.twilight.light.ui.sidebar.ChannelSidebar
 import moe.asahinahotaru.twilight.light.ui.sidebar.ServerRail
-import moe.asahinahotaru.twilight.light.ui.theme.LocalReduceMotion
-import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightColors
 import moe.asahinahotaru.twilight.light.ui.theme.PlatformBackHandler
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -64,6 +59,7 @@ import kotlin.math.roundToInt
  * - Center -> Active Chat surface
  * - Swipe left (or tap members icon) -> Right MemberSidebar
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun MobileBaseplate(
     state: TwilightUiState,
@@ -71,8 +67,8 @@ fun MobileBaseplate(
     scrollRegistry: TimelineScrollRegistry,
     isTouchPlatform: Boolean,
 ) {
-    val colors = LocalTwilightColors.current
-    val reduceMotion = LocalReduceMotion.current
+    val colorScheme = MaterialTheme.colorScheme
+    val motionSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
     val density = LocalDensity.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -82,7 +78,7 @@ fun MobileBaseplate(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(colors.frameBg),
+            .background(colorScheme.surfaceContainerLowest),
     ) {
         val leftWidthDp = (maxWidth * 0.84f).coerceIn(280.dp, 360.dp)
         val rightWidthDp = (maxWidth * 0.78f).coerceIn(240.dp, 320.dp)
@@ -91,27 +87,22 @@ fun MobileBaseplate(
 
         // 0f = center chat, +leftWidthPx = left nav open, -rightWidthPx = right members open
         val offsetX = remember { Animatable(0f) }
-        val springSpec: AnimationSpec<Float> = if (reduceMotion) {
-            snap()
-        } else {
-            spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
-        }
 
         fun openLeft() {
             focusManager.clearFocus(force = true)
             keyboardController?.hide()
-            scope.launch { offsetX.animateTo(leftWidthPx, springSpec) }
+            scope.launch { offsetX.animateTo(leftWidthPx, motionSpec) }
         }
 
         fun openRight() {
             if (!canOpenMembers) return
             focusManager.clearFocus(force = true)
             keyboardController?.hide()
-            scope.launch { offsetX.animateTo(-rightWidthPx, springSpec) }
+            scope.launch { offsetX.animateTo(-rightWidthPx, motionSpec) }
         }
 
         fun closeToCenter() {
-            scope.launch { offsetX.animateTo(0f, springSpec) }
+            scope.launch { offsetX.animateTo(0f, motionSpec) }
         }
 
         val currentOffset = offsetX.value
@@ -143,15 +134,15 @@ fun MobileBaseplate(
                                 canOpenMembers && v < -rightWidthPx * 0.35f -> -rightWidthPx
                                 else -> 0f
                             }
-                            scope.launch { offsetX.animateTo(target, springSpec) }
+                            scope.launch { offsetX.animateTo(target, motionSpec) }
                         },
                         onDragCancel = {
-                            scope.launch { offsetX.animateTo(0f, springSpec) }
+                            scope.launch { offsetX.animateTo(0f, motionSpec) }
                         },
                     )
                 },
         ) {
-            // Left Drawer Pane: ServerRail + ChannelSidebar above a dedicated bottom AccountAndVoiceDock region
+            // Left Drawer Pane: ServerRail + ChannelSidebar above floating AccountAndVoiceDock
             if (currentOffset > 1f) {
                 Column(
                     modifier = Modifier
@@ -249,7 +240,7 @@ fun MobileBaseplate(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(Color.Black.copy(alpha = scrimAlpha))
+                            .background(colorScheme.scrim.copy(alpha = scrimAlpha))
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,

@@ -9,61 +9,64 @@
  */
 package moe.asahinahotaru.twilight.light.ui.components
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.hoverable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialogDefaults
+import androidx.compose.material3.BasicAlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
+import moe.asahinahotaru.twilight.light.ui.kit.LocalUiDensity
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightSelectableSegmentedListItem
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightStatusBadge
 import moe.asahinahotaru.twilight.light.ui.kit.handCursor
-import moe.asahinahotaru.twilight.light.ui.theme.LocalReduceMotion
-import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightColors
 import org.jetbrains.compose.resources.stringResource
 import twilight_light.shared.generated.resources.Res
 import twilight_light.shared.generated.resources.action_close
 
 /**
- * Unified Material 3 Expressive modal dialog shell (28dp rounded tonal surface,
- * clean divider-free header/body separation, and pill footer controls).
+ * Unified Material Design 3 Expressive modal dialog backed by native [BasicAlertDialog],
+ * following official M3 dialog anatomy:
+ * - `28.dp` (`shapes.extraLarge`) container with [AlertDialogDefaults.containerColor]
+ * - Centered `24.dp` secondary-tinted hero icon (when [headerIcon] is provided)
+ * - Standard `headlineSmall` title + `bodyMedium` supporting subtitle (no custom icon box or
+ *   top-right close button chrome)
+ * - `24.dp` perimeter spacing and standard M3 bottom action row
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TwilightModalDialog(
     title: String,
@@ -75,12 +78,14 @@ fun TwilightModalDialog(
     minWidth: Dp = 340.dp,
     maxWidth: Dp = 520.dp,
     maxBodyHeight: Dp = 500.dp,
+    scrollableBody: Boolean = true,
+    headerActions: (@Composable RowScope.() -> Unit)? = null,
     footer: (@Composable RowScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val colors = LocalTwilightColors.current
+    val colorScheme = MaterialTheme.colorScheme
 
-    Dialog(
+    BasicAlertDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
             dismissOnBackPress = dismissOnBackPress,
@@ -93,103 +98,240 @@ fun TwilightModalDialog(
                 .padding(horizontal = 20.dp, vertical = 24.dp)
                 .widthIn(min = minWidth, max = maxWidth)
                 .fillMaxWidth(),
-            shape = RoundedCornerShape(28.dp),
-            color = colors.elevatedBg,
-            border = if (colors.isAmoled) {
-                BorderStroke(1.dp, colors.divider.copy(alpha = 0.65f))
-            } else {
-                BorderStroke(1.dp, colors.divider.copy(alpha = 0.35f))
-            },
-            shadowElevation = 12.dp,
+            shape = MaterialTheme.shapes.extraLarge,
+            color = AlertDialogDefaults.containerColor,
+            contentColor = colorScheme.onSurface,
+            tonalElevation = AlertDialogDefaults.TonalElevation,
+            shadowElevation = 6.dp,
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                // Expressive Header
+            TwilightModalBodyLayout(
+                title = title,
+                subtitle = subtitle,
+                headerIcon = headerIcon,
+                centerHeader = headerIcon != null && headerActions == null,
+                showDefaultCloseAction = footer == null && (dismissOnClickOutside || dismissOnBackPress),
+                onDismiss = onDismiss,
+                maxBodyHeight = maxBodyHeight,
+                scrollableBody = scrollableBody,
+                headerActions = headerActions,
+                footer = footer,
+                content = content,
+            )
+        }
+    }
+}
+
+/**
+ * Adaptive Material 3 Expressive modal:
+ * - On touch platforms: renders a native [ModalBottomSheet] with drag handle and bottom safe insets.
+ * - On desktop: renders [TwilightModalDialog].
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TwilightAdaptiveModal(
+    title: String,
+    subtitle: String? = null,
+    headerIcon: ImageVector? = null,
+    onDismiss: () -> Unit,
+    minWidth: Dp = 340.dp,
+    maxWidth: Dp = 520.dp,
+    maxBodyHeight: Dp = 500.dp,
+    scrollableBody: Boolean = true,
+    headerActions: (@Composable RowScope.() -> Unit)? = null,
+    footer: (@Composable RowScope.() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val isTouch = LocalUiDensity.current.isTouch
+    if (!isTouch) {
+        TwilightModalDialog(
+            title = title,
+            subtitle = subtitle,
+            headerIcon = headerIcon,
+            onDismiss = onDismiss,
+            minWidth = minWidth,
+            maxWidth = maxWidth,
+            maxBodyHeight = maxBodyHeight,
+            scrollableBody = scrollableBody,
+            headerActions = headerActions,
+            footer = footer,
+            content = content,
+        )
+        return
+    }
+
+    val colorScheme = MaterialTheme.colorScheme
+    val sheetState = rememberBottomSheetState(
+        initialValue = SheetValue.Hidden,
+        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+    )
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = MaterialTheme.shapes.extraLarge,
+        containerColor = AlertDialogDefaults.containerColor,
+        contentColor = colorScheme.onSurface,
+    ) {
+        Box(modifier = Modifier.navigationBarsPadding()) {
+            TwilightModalBodyLayout(
+                title = title,
+                subtitle = subtitle,
+                headerIcon = headerIcon,
+                centerHeader = false,
+                showDefaultCloseAction = false,
+                onDismiss = onDismiss,
+                maxBodyHeight = maxBodyHeight,
+                scrollableBody = scrollableBody,
+                headerActions = headerActions,
+                footer = footer,
+                topPadding = 4.dp,
+                content = content,
+            )
+        }
+    }
+}
+
+@Composable
+private fun TwilightModalBodyLayout(
+    title: String,
+    subtitle: String?,
+    headerIcon: ImageVector?,
+    centerHeader: Boolean,
+    showDefaultCloseAction: Boolean,
+    onDismiss: () -> Unit,
+    maxBodyHeight: Dp,
+    scrollableBody: Boolean,
+    headerActions: (@Composable RowScope.() -> Unit)?,
+    footer: (@Composable RowScope.() -> Unit)?,
+    topPadding: Dp = 24.dp,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = topPadding, bottom = 20.dp),
+    ) {
+        // Authentic Material 3 Dialog Header (centered hero icon + headlineSmall, or start-aligned title)
+        if (centerHeader) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp)
+                    .padding(bottom = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (headerIcon != null) {
+                    Icon(
+                        imageVector = headerIcon,
+                        contentDescription = null,
+                        tint = AlertDialogDefaults.iconContentColor,
+                        modifier = Modifier
+                            .padding(bottom = 4.dp)
+                            .size(24.dp),
+                    )
+                }
+                Text(
+                    text = title,
+                    color = AlertDialogDefaults.titleContentColor,
+                    style = MaterialTheme.typography.headlineSmall,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        color = AlertDialogDefaults.textContentColor,
+                        style = MaterialTheme.typography.bodyMedium,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp)
+                    .padding(bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 24.dp, end = 18.dp, top = 22.dp, bottom = 12.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     if (headerIcon != null) {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(colors.primaryContainer),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = headerIcon,
-                                contentDescription = null,
-                                tint = colors.onPrimaryContainer,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                    }
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
-                    ) {
-                        Text(
-                            text = title,
-                            color = colors.textPrimary,
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                        Icon(
+                            imageVector = headerIcon,
+                            contentDescription = null,
+                            tint = AlertDialogDefaults.iconContentColor,
+                            modifier = Modifier.size(24.dp),
                         )
-                        if (!subtitle.isNullOrBlank()) {
-                            Text(
-                                text = subtitle,
-                                color = colors.textSecondary,
-                                style = MaterialTheme.typography.bodySmall,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
                     }
-                    if (dismissOnClickOutside || dismissOnBackPress) {
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(colors.highestBg.copy(alpha = 0.8f))
-                                .handCursor()
-                                .clickable(onClick = onDismiss),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = TwilightIcons.Close,
-                                contentDescription = stringResource(Res.string.action_close),
-                                tint = colors.textSecondary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
+                    Text(
+                        text = title,
+                        color = AlertDialogDefaults.titleContentColor,
+                        style = MaterialTheme.typography.headlineSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (headerActions != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            content = headerActions,
+                        )
                     }
                 }
-
-                // Scrollable Body
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = maxBodyHeight)
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 24.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    content = content,
-                )
-
-                // Soft Tonal Footer
-                if (footer != null) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 18.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        content = footer,
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        color = AlertDialogDefaults.textContentColor,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                     )
+                }
+            }
+        }
+
+        // Scrollable or lazy body
+        val bodyModifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = maxBodyHeight)
+            .then(if (scrollableBody) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+            .padding(horizontal = 24.dp)
+
+        Column(
+            modifier = bodyModifier,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            content = content,
+        )
+
+        // Material 3 bottom action row
+        if (footer != null || showDefaultCloseAction) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 24.dp, end = 24.dp, top = 20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (footer != null) {
+                    footer()
+                } else {
+                    Spacer(modifier = Modifier.weight(1f))
+                    TextButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.handCursor(),
+                    ) {
+                        Text(stringResource(Res.string.action_close))
+                    }
                 }
             }
         }
@@ -197,8 +339,8 @@ fun TwilightModalDialog(
 }
 
 /**
- * Material 3 Expressive single-choice descriptive option card used in room creation,
- * visibility consent, and forms.
+ * Material 3 Expressive single-choice descriptive option item backed by native
+ * [TwilightSelectableSegmentedListItem] and [RadioButton].
  */
 @Composable
 fun ModalOptionCard(
@@ -210,120 +352,66 @@ fun ModalOptionCard(
     enabled: Boolean = true,
     leadingIcon: ImageVector? = null,
     badge: String? = null,
+    index: Int = 0,
+    count: Int = 1,
 ) {
-    val colors = LocalTwilightColors.current
-    val reduceMotion = LocalReduceMotion.current
-    val interactionSource = remember { MutableInteractionSource() }
-    val isHovered by interactionSource.collectIsHoveredAsState()
-
-    val targetBg = when {
-        selected -> colors.selectedBg
-        isHovered && enabled -> colors.highestBg
-        else -> colors.sidebarBg
-    }
-    val bg by animateColorAsState(
-        targetValue = targetBg,
-        animationSpec = if (reduceMotion) snap() else tween(140),
-    )
-    val contentPrimary = if (selected) colors.onSelected else colors.textPrimary
-    val contentSecondary = if (selected) colors.onSelected.copy(alpha = 0.82f) else colors.textSecondary
-    val shape = RoundedCornerShape(18.dp)
-
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .hoverable(interactionSource, enabled = enabled)
-            .then(if (enabled) Modifier.handCursor().clickable(onClick = onClick) else Modifier),
-        shape = shape,
-        color = bg,
-        border = if (selected) {
-            BorderStroke(1.5.dp, colors.accent.copy(alpha = 0.65f))
-        } else if (colors.isAmoled) {
-            BorderStroke(1.dp, colors.divider.copy(alpha = 0.5f))
-        } else {
-            null
-        },
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            // Expressive Radio / Check indicator
-            Box(
-                modifier = Modifier
-                    .size(20.dp)
-                    .clip(CircleShape)
-                    .background(if (selected) colors.accent else Color.Transparent)
-                    .border(
-                        width = if (selected) 0.dp else 1.5.dp,
-                        color = if (selected) colors.accent else colors.textMuted,
-                        shape = CircleShape,
-                    ),
-                contentAlignment = Alignment.Center,
+    TwilightSelectableSegmentedListItem(
+        index = index,
+        count = count,
+        selected = selected,
+        enabled = enabled,
+        onClick = onClick,
+        modifier = modifier,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        leadingContent = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (selected) {
+                RadioButton(
+                    selected = selected,
+                    onClick = null,
+                    enabled = enabled,
+                )
+                if (leadingIcon != null) {
                     Icon(
-                        imageVector = TwilightIcons.Check,
+                        imageVector = leadingIcon,
                         contentDescription = null,
-                        tint = colors.onAccent,
-                        modifier = Modifier.size(12.dp),
+                        modifier = Modifier.size(19.dp),
                     )
                 }
             }
-            if (leadingIcon != null) {
-                Icon(
-                    imageVector = leadingIcon,
-                    contentDescription = null,
-                    tint = if (selected) colors.onSelected else colors.textSecondary,
-                    modifier = Modifier.size(19.dp),
-                )
-            }
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+        },
+        headlineContent = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        text = title,
-                        color = if (enabled) contentPrimary else colors.textMuted,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (!badge.isNullOrBlank()) {
-                        Text(
-                            text = badge,
-                            color = colors.onPrimaryContainer,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(colors.primaryContainer)
-                                .padding(horizontal = 7.dp, vertical = 2.dp),
-                        )
-                    }
-                }
                 Text(
-                    text = description,
-                    color = contentSecondary,
-                    style = MaterialTheme.typography.bodySmall,
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
+                if (!badge.isNullOrBlank()) {
+                    TwilightStatusBadge(text = badge)
+                }
             }
-        }
-    }
+        },
+        supportingContent = {
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        },
+    )
 }
 
 /**
- * Full-pill Material 3 Expressive segmented tab bar for multi-tab modals.
+ * Native Material 3 [SingleChoiceSegmentedButtonRow] tab selector for multi-tab modals.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ModalTabBar(
     tabs: List<String>,
@@ -331,45 +419,23 @@ fun ModalTabBar(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val colors = LocalTwilightColors.current
-    val reduceMotion = LocalReduceMotion.current
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(CircleShape)
-            .background(colors.sidebarBg)
-            .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    SingleChoiceSegmentedButtonRow(
+        modifier = modifier.fillMaxWidth(),
     ) {
         tabs.forEachIndexed { idx, label ->
-            val selected = idx == selectedIndex
-            val bg by animateColorAsState(
-                targetValue = if (selected) colors.selectedBg else Color.Transparent,
-                animationSpec = if (reduceMotion) snap() else tween(160),
+            SegmentedButton(
+                selected = idx == selectedIndex,
+                onClick = { onSelect(idx) },
+                shape = SegmentedButtonDefaults.itemShape(index = idx, count = tabs.size),
+                modifier = Modifier.handCursor(),
+                label = {
+                    Text(
+                        text = label,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
             )
-            val fg by animateColorAsState(
-                targetValue = if (selected) colors.onSelected else colors.textSecondary,
-                animationSpec = if (reduceMotion) snap() else tween(160),
-            )
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(CircleShape)
-                    .background(bg)
-                    .handCursor()
-                    .clickable { onSelect(idx) }
-                    .padding(horizontal = 12.dp, vertical = 9.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = label,
-                    color = fg,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
         }
     }
 }

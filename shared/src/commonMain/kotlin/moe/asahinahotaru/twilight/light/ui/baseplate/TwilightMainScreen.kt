@@ -9,20 +9,19 @@
  */
 package moe.asahinahotaru.twilight.light.ui.baseplate
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -52,7 +51,6 @@ import moe.asahinahotaru.twilight.light.domain.state.TwilightAppStore
 import moe.asahinahotaru.twilight.light.domain.state.WorkspaceSection
 import moe.asahinahotaru.twilight.light.ui.components.AccountSwitcherDialog
 import moe.asahinahotaru.twilight.light.ui.components.CreateManagedRoomDialog
-import moe.asahinahotaru.twilight.light.ui.components.FloatingAlertToast
 import moe.asahinahotaru.twilight.light.ui.components.FullscreenImagePreviewDialog
 import moe.asahinahotaru.twilight.light.ui.components.InboxDialog
 import moe.asahinahotaru.twilight.light.ui.components.JoinRoomDialog
@@ -65,11 +63,14 @@ import moe.asahinahotaru.twilight.light.ui.components.ServerProfileDialog
 import moe.asahinahotaru.twilight.light.ui.components.TimelineScrollRegistry
 import moe.asahinahotaru.twilight.light.ui.components.UserProfileDialog
 import moe.asahinahotaru.twilight.light.ui.components.VisibilityConsentDialog
+import moe.asahinahotaru.twilight.light.ui.kit.ProvideUiDensity
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightAnimatedVisibility
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightSnackbarHost
 import moe.asahinahotaru.twilight.light.ui.settings.SettingsScreen
-import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightColors
 import moe.asahinahotaru.twilight.light.ui.theme.TwilightTheme
 import org.jetbrains.compose.resources.stringResource
 import twilight_light.shared.generated.resources.Res
+import twilight_light.shared.generated.resources.action_open
 import twilight_light.shared.generated.resources.drop_files_overlay_subtitle
 import twilight_light.shared.generated.resources.drop_files_overlay_title
 
@@ -97,6 +98,7 @@ fun TwilightMainScreen(
         }
     }
     val scrollRegistry = remember { TimelineScrollRegistry() }
+    val snackbarHostState = remember { SnackbarHostState() }
     val baseDensity = LocalDensity.current
     val effectiveDensity = remember(baseDensity, state.uiScaleOverride, state.fontScale, platformInfo.isMobile) {
         val override = state.uiScaleOverride
@@ -119,253 +121,287 @@ fun TwilightMainScreen(
                 amoledPureBlack = state.amoledPureBlack,
                 reduceMotion = state.reduceMotion,
             ) {
-                val colors = LocalTwilightColors.current
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(colors.frameBg)
-                        .onPreviewKeyEvent { keyEvent ->
-                            if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                            when {
-                                keyEvent.key == Key.K && (keyEvent.isCtrlPressed || keyEvent.isMetaPressed) -> {
-                                    store.toggleQuickSwitcher()
-                                    true
-                                }
-                                keyEvent.key == Key.F && (keyEvent.isCtrlPressed || keyEvent.isMetaPressed) -> {
-                                    store.setShowMessageSearchDialog(!state.showMessageSearchDialog)
-                                    true
-                                }
-                                keyEvent.key == Key.Escape && state.showMessageSearchDialog -> {
-                                    store.setShowMessageSearchDialog(false)
-                                    true
-                                }
-                                keyEvent.key == Key.Escape && state.showSettingsDialog -> {
-                                    store.setShowSettingsDialog(false)
-                                    true
-                                }
-                                else -> false
+                ProvideUiDensity(isTouchPlatform = platformInfo.isMobile) {
+                    val colorScheme = MaterialTheme.colorScheme
+                    val openActionLabel = stringResource(Res.string.action_open)
+
+                    // Route transient incoming alert notifications through Material 3 SnackbarHost
+                    val activeAlert = state.activeAlertToast
+                    LaunchedEffect(activeAlert?.id) {
+                        if (activeAlert != null) {
+                            val result = snackbarHostState.showSnackbar(
+                                message = "${activeAlert.senderName}: ${activeAlert.preview}",
+                                actionLabel = openActionLabel,
+                                withDismissAction = true,
+                                duration = SnackbarDuration.Short,
+                            )
+                            if (result == SnackbarResult.ActionPerformed) {
+                                store.openInboxAlert(activeAlert)
                             }
-                        },
-                ) {
-                    if (topWindowBar != null) {
-                        topWindowBar()
-                    }
-                    Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                        val useDesktopLayout = if (platformInfo.isMobile) {
-                            maxWidth >= 840.dp
-                        } else {
-                            maxWidth >= 600.dp
-                        }
-
-                        if (useDesktopLayout) {
-                            DesktopBaseplate(
-                                state = state,
-                                store = store,
-                                scrollRegistry = scrollRegistry,
-                                windowWidth = maxWidth,
-                            )
-                        } else {
-                            MobileBaseplate(
-                                state = state,
-                                store = store,
-                                scrollRegistry = scrollRegistry,
-                                isTouchPlatform = platformInfo.isMobile,
-                            )
+                            store.dismissAlertToast()
                         }
                     }
 
-                    // Full-screen MD3E Settings overlay
-                    androidx.compose.animation.AnimatedVisibility(
-                        visible = state.showSettingsDialog,
-                        enter = fadeIn(),
-                        exit = fadeOut(),
+                    // Route transient status/error feedback through Material 3 SnackbarHost
+                    val activeStatusBanner = state.statusBanner
+                    LaunchedEffect(activeStatusBanner) {
+                        if (!activeStatusBanner.isNullOrBlank()) {
+                            snackbarHostState.showSnackbar(
+                                message = activeStatusBanner,
+                                withDismissAction = true,
+                                duration = SnackbarDuration.Short,
+                            )
+                            store.dismissBanner()
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(colorScheme.surfaceContainerLowest)
+                            .onPreviewKeyEvent { keyEvent ->
+                                if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                when {
+                                    keyEvent.key == Key.K && (keyEvent.isCtrlPressed || keyEvent.isMetaPressed) -> {
+                                        store.toggleQuickSwitcher()
+                                        true
+                                    }
+                                    keyEvent.key == Key.F && (keyEvent.isCtrlPressed || keyEvent.isMetaPressed) -> {
+                                        store.setShowMessageSearchDialog(!state.showMessageSearchDialog)
+                                        true
+                                    }
+                                    keyEvent.key == Key.Escape && state.showMessageSearchDialog -> {
+                                        store.setShowMessageSearchDialog(false)
+                                        true
+                                    }
+                                    keyEvent.key == Key.Escape && state.showSettingsDialog -> {
+                                        store.setShowSettingsDialog(false)
+                                        true
+                                    }
+                                    else -> false
+                                }
+                            },
                     ) {
-                        SettingsScreen(
-                            state = state,
-                            store = store,
-                            platformInfo = platformInfo,
-                            onClose = { store.setShowSettingsDialog(false) },
-                        )
-                    }
+                        if (topWindowBar != null) {
+                            topWindowBar()
+                        }
+                        Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                                val useDesktopLayout = if (platformInfo.isMobile) {
+                                    maxWidth >= 840.dp
+                                } else {
+                                    maxWidth >= 600.dp
+                                }
 
-                    // Desktop file drag-and-drop overlay
-                    if (isDragOverFiles) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(colors.frameBg.copy(alpha = 0.82f))
-                                .padding(24.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = colors.elevatedBg,
-                                modifier = Modifier.border(2.dp, colors.accent, RoundedCornerShape(16.dp)),
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(horizontal = 32.dp, vertical = 24.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Text(
-                                        text = stringResource(Res.string.drop_files_overlay_title),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = colors.textPrimary,
+                                if (useDesktopLayout) {
+                                    DesktopBaseplate(
+                                        state = state,
+                                        store = store,
+                                        scrollRegistry = scrollRegistry,
+                                        windowWidth = maxWidth,
                                     )
-                                    Text(
-                                        text = stringResource(Res.string.drop_files_overlay_subtitle),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = colors.textSecondary,
+                                } else {
+                                    MobileBaseplate(
+                                        state = state,
+                                        store = store,
+                                        scrollRegistry = scrollRegistry,
+                                        isTouchPlatform = platformInfo.isMobile,
                                     )
                                 }
                             }
-                        }
-                    }
 
-                    // Secondary modal dialogs
-                    if (state.showQuickSwitcher) {
-                        QuickSwitcherDialog(
-                            state = state,
-                            onDismiss = { store.setShowQuickSwitcher(false) },
-                            onSelect = { item ->
-                                store.setShowQuickSwitcher(false)
-                                when (item.kind) {
-                                    QuickSwitcherKind.SERVER -> store.selectServer(item.id)
-                                    QuickSwitcherKind.PUBLIC_ROOM -> store.selectRoom(item.id)
-                                    QuickSwitcherKind.MANAGED_ROOM -> {
-                                        store.selectWorkspaceSection(WorkspaceSection.MANAGED_ROOMS)
-                                        store.selectManagedRoom(item.id)
-                                    }
-                                    QuickSwitcherKind.DIRECT_MESSAGE -> {
-                                        store.selectWorkspaceSection(WorkspaceSection.DIRECT_MESSAGES)
-                                        store.selectDmConversation(item.id)
-                                    }
-                                    QuickSwitcherKind.FRIEND -> {
-                                        store.selectWorkspaceSection(WorkspaceSection.DIRECT_MESSAGES)
-                                        store.openDmWithPeer(item.id)
+                            // Full-screen MD3E Settings overlay
+                            TwilightAnimatedVisibility(
+                                visible = state.showSettingsDialog,
+                                fast = false,
+                            ) {
+                                SettingsScreen(
+                                    state = state,
+                                    store = store,
+                                    platformInfo = platformInfo,
+                                    onClose = { store.setShowSettingsDialog(false) },
+                                )
+                            }
+
+                            // Desktop file drag-and-drop overlay
+                            TwilightAnimatedVisibility(
+                                visible = isDragOverFiles,
+                                fast = true,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(colorScheme.scrim.copy(alpha = 0.65f))
+                                        .padding(24.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Surface(
+                                        shape = MaterialTheme.shapes.large,
+                                        color = colorScheme.surfaceContainerHigh,
+                                        contentColor = colorScheme.onSurface,
+                                        border = BorderStroke(2.dp, colorScheme.primary),
+                                        shadowElevation = 12.dp,
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 32.dp, vertical = 24.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Text(
+                                                text = stringResource(Res.string.drop_files_overlay_title),
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = colorScheme.onSurface,
+                                            )
+                                            Text(
+                                                text = stringResource(Res.string.drop_files_overlay_subtitle),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = colorScheme.onSurfaceVariant,
+                                            )
+                                        }
                                     }
                                 }
-                            },
-                        )
-                    }
-                    if (state.showRoleplayDialog) {
-                        RoleplaySelectorDialog(
-                            serverProfile = state.activeServer,
-                            selfDisplayName = state.activeDisplayName,
-                            selfAvatarUrl = state.currentUser?.avatarUrl ?: state.activeAccountRecord?.avatarUrl,
-                            customRoles = state.roleplayCustomRoles,
-                            activeRole = state.roleplayActiveRole,
-                            onSelectRole = store::selectRoleplayRole,
-                            onAddCustomRole = store::addRoleplayCustomRole,
-                            onRemoveCustomRole = store::removeRoleplayCustomRole,
-                            onDismiss = { store.setShowRoleplayDialog(false) },
-                        )
-                    }
-                    if (state.showServerDialog) {
-                        ServerProfileDialog(
-                            existingServer = state.editingServerProfile,
-                            testBusy = state.serverTestBusy,
-                            testResult = state.serverTestResult,
-                            onTestConnection = store::testServerConnectivity,
-                            onSave = store::saveServerProfile,
-                            onDelete = store::deleteServer,
-                            onDismiss = store::dismissServerDialog,
-                        )
-                    }
-                    if (state.showJoinRoomDialog) {
-                        JoinRoomDialog(
-                            initialTab = state.joinRoomInitialTab,
-                            state = state,
-                            store = store,
-                            onDismiss = { store.setShowJoinRoomDialog(false) },
-                            onJoinPublicRoom = { roomId -> store.selectRoom(roomId) },
-                            onCreatePrivateRoom = store::createRandomPrivateRoom,
-                        )
-                    }
-                    if (state.showCreateManagedRoomDialog) {
-                        CreateManagedRoomDialog(
-                            onDismiss = { store.setShowCreateManagedRoomDialog(false) },
-                            onCreate = { name, desc, discoverability, joinPolicy, visibilityPolicy ->
-                                store.createManagedRoom(name, desc, discoverability, joinPolicy, visibilityPolicy)
-                            },
-                        )
-                    }
-                    if (state.showAccountSwitcherDialog) {
-                        AccountSwitcherDialog(
-                            serverName = state.activeServer.name,
-                            activeSlot = state.activeSlot,
-                            accounts = state.accountsForServer,
-                            guestNickname = state.guestNickname,
-                            authBusy = state.authBusy,
-                            onSwitchAccount = store::switchAccount,
-                            onSaveGuestNickname = store::updateGuestNickname,
-                            onSignInSekaiPass = store::signInWithSekaiPass,
-                            onSignOutAccount = store::signOutAccount,
-                            onDismiss = { store.setShowAccountSwitcherDialog(false) },
-                        )
-                    }
-                    state.visibilityConsent?.let { requirement ->
-                        VisibilityConsentDialog(
-                            requirement = requirement,
-                            onConfirmVisibility = store::confirmManagedVisibility,
-                            onLeaveRoom = { store.selectWorkspaceSection(WorkspaceSection.PUBLIC_ROOMS) },
-                        )
-                    }
-                    state.previewImageUrl?.let { url ->
-                        FullscreenImagePreviewDialog(
-                            imageUrl = url,
-                            onDismiss = { store.setPreviewImageUrl(null) },
-                        )
-                    }
-                    if (state.showManagedRoomSettingsDialog) {
-                        state.activeManagedRoom?.let { managedRoom ->
-                            ManagedRoomSettingsDialog(
-                                room = managedRoom,
-                                state = state,
-                                store = store,
-                                onDismiss = { store.setShowManagedRoomSettingsDialog(false) },
+                            }
+
+                            // Secondary modals & SearchBars
+                            if (state.showQuickSwitcher) {
+                                QuickSwitcherDialog(
+                                    state = state,
+                                    onDismiss = { store.setShowQuickSwitcher(false) },
+                                    onSelect = { item ->
+                                        store.setShowQuickSwitcher(false)
+                                        when (item.kind) {
+                                            QuickSwitcherKind.SERVER -> store.selectServer(item.id)
+                                            QuickSwitcherKind.PUBLIC_ROOM -> store.selectRoom(item.id)
+                                            QuickSwitcherKind.MANAGED_ROOM -> {
+                                                store.selectWorkspaceSection(WorkspaceSection.MANAGED_ROOMS)
+                                                store.selectManagedRoom(item.id)
+                                            }
+                                            QuickSwitcherKind.DIRECT_MESSAGE -> {
+                                                store.selectWorkspaceSection(WorkspaceSection.DIRECT_MESSAGES)
+                                                store.selectDmConversation(item.id)
+                                            }
+                                            QuickSwitcherKind.FRIEND -> {
+                                                store.selectWorkspaceSection(WorkspaceSection.DIRECT_MESSAGES)
+                                                store.openDmWithPeer(item.id)
+                                            }
+                                        }
+                                    },
+                                )
+                            }
+                            if (state.showRoleplayDialog) {
+                                RoleplaySelectorDialog(
+                                    serverProfile = state.activeServer,
+                                    selfDisplayName = state.activeDisplayName,
+                                    selfAvatarUrl = state.currentUser?.avatarUrl ?: state.activeAccountRecord?.avatarUrl,
+                                    customRoles = state.roleplayCustomRoles,
+                                    activeRole = state.roleplayActiveRole,
+                                    onSelectRole = store::selectRoleplayRole,
+                                    onAddCustomRole = store::addRoleplayCustomRole,
+                                    onRemoveCustomRole = store::removeRoleplayCustomRole,
+                                    onDismiss = { store.setShowRoleplayDialog(false) },
+                                )
+                            }
+                            if (state.showServerDialog) {
+                                ServerProfileDialog(
+                                    existingServer = state.editingServerProfile,
+                                    testBusy = state.serverTestBusy,
+                                    testResult = state.serverTestResult,
+                                    onTestConnection = store::testServerConnectivity,
+                                    onSave = store::saveServerProfile,
+                                    onDelete = store::deleteServer,
+                                    onDismiss = store::dismissServerDialog,
+                                )
+                            }
+                            if (state.showJoinRoomDialog) {
+                                JoinRoomDialog(
+                                    initialTab = state.joinRoomInitialTab,
+                                    state = state,
+                                    store = store,
+                                    onDismiss = { store.setShowJoinRoomDialog(false) },
+                                    onJoinPublicRoom = { roomId -> store.selectRoom(roomId) },
+                                    onCreatePrivateRoom = store::createRandomPrivateRoom,
+                                )
+                            }
+                            if (state.showCreateManagedRoomDialog) {
+                                CreateManagedRoomDialog(
+                                    onDismiss = { store.setShowCreateManagedRoomDialog(false) },
+                                    onCreate = { name, desc, discoverability, joinPolicy, visibilityPolicy ->
+                                        store.createManagedRoom(name, desc, discoverability, joinPolicy, visibilityPolicy)
+                                    },
+                                )
+                            }
+                            if (state.showAccountSwitcherDialog) {
+                                AccountSwitcherDialog(
+                                    serverName = state.activeServer.name,
+                                    activeSlot = state.activeSlot,
+                                    accounts = state.accountsForServer,
+                                    guestNickname = state.guestNickname,
+                                    authBusy = state.authBusy,
+                                    onSwitchAccount = store::switchAccount,
+                                    onSaveGuestNickname = store::updateGuestNickname,
+                                    onSignInSekaiPass = store::signInWithSekaiPass,
+                                    onSignOutAccount = store::signOutAccount,
+                                    onDismiss = { store.setShowAccountSwitcherDialog(false) },
+                                )
+                            }
+                            state.visibilityConsent?.let { requirement ->
+                                VisibilityConsentDialog(
+                                    requirement = requirement,
+                                    onConfirmVisibility = store::confirmManagedVisibility,
+                                    onLeaveRoom = { store.selectWorkspaceSection(WorkspaceSection.PUBLIC_ROOMS) },
+                                )
+                            }
+                            state.previewImageUrl?.let { url ->
+                                FullscreenImagePreviewDialog(
+                                    imageUrl = url,
+                                    onDismiss = { store.setPreviewImageUrl(null) },
+                                )
+                            }
+                            if (state.showManagedRoomSettingsDialog) {
+                                state.activeManagedRoom?.let { managedRoom ->
+                                    ManagedRoomSettingsDialog(
+                                        room = managedRoom,
+                                        state = state,
+                                        store = store,
+                                        onDismiss = { store.setShowManagedRoomSettingsDialog(false) },
+                                    )
+                                }
+                            }
+                            state.activeProfileCard?.let { card ->
+                                UserProfileDialog(
+                                    card = card,
+                                    state = state,
+                                    store = store,
+                                    onDismiss = store::dismissProfileCard,
+                                )
+                            }
+                            if (state.showMessageSearchDialog) {
+                                MessageSearchDialog(
+                                    messages = state.messages,
+                                    onJumpToMessage = store::requestJumpToMessage,
+                                    onDismiss = { store.setShowMessageSearchDialog(false) },
+                                )
+                            }
+                            if (state.showInboxDialog) {
+                                InboxDialog(
+                                    items = state.inboxAlerts,
+                                    onSelectAlert = store::openInboxAlert,
+                                    onMarkAllRead = store::markAllInboxRead,
+                                    onClearAll = store::clearInboxAlerts,
+                                    onDismiss = { store.setShowInboxDialog(false) },
+                                )
+                            }
+
+                            // Unified Material 3 SnackbarHost for transient alerts & status errors
+                            TwilightSnackbarHost(
+                                hostState = snackbarHostState,
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .navigationBarsPadding()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
                             )
                         }
-                    }
-                    state.activeProfileCard?.let { card ->
-                        UserProfileDialog(
-                            card = card,
-                            state = state,
-                            store = store,
-                            onDismiss = store::dismissProfileCard,
-                        )
-                    }
-                    if (state.showMessageSearchDialog) {
-                        MessageSearchDialog(
-                            messages = state.messages,
-                            onJumpToMessage = store::requestJumpToMessage,
-                            onDismiss = { store.setShowMessageSearchDialog(false) },
-                        )
-                    }
-                    if (state.showInboxDialog) {
-                        InboxDialog(
-                            items = state.inboxAlerts,
-                            onSelectAlert = store::openInboxAlert,
-                            onMarkAllRead = store::markAllInboxRead,
-                            onClearAll = store::clearInboxAlerts,
-                            onDismiss = { store.setShowInboxDialog(false) },
-                        )
-                    }
-
-                    // Non-blocking floating in-app alert toast (top-right)
-                    state.activeAlertToast?.let { toast ->
-                        FloatingAlertToast(
-                            alert = toast,
-                            onOpen = { store.openInboxAlert(toast) },
-                            onDismiss = store::dismissAlertToast,
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .statusBarsPadding()
-                                .padding(top = 56.dp, end = 16.dp),
-                        )
-                    }
                     }
                 }
             }

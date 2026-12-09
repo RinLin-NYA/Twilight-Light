@@ -9,9 +9,8 @@
  */
 package moe.asahinahotaru.twilight.light.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,20 +18,19 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SliderState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -41,13 +39,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import moe.asahinahotaru.twilight.light.protocol.voice.VoiceMemberSnapshot
 import moe.asahinahotaru.twilight.light.protocol.voice.VoiceUiState
-import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightColors
+import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightBannerTone
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightCompactActionChip
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightInlineBanner
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightSegmentedListGroup
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightSelectableSegmentedListItem
+import moe.asahinahotaru.twilight.light.ui.kit.handCursor
+import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightExtendedColors
 import org.jetbrains.compose.resources.stringResource
 import twilight_light.shared.generated.resources.Res
 import twilight_light.shared.generated.resources.action_close
@@ -79,7 +83,7 @@ import twilight_light.shared.generated.resources.voice_input_device_section
 import twilight_light.shared.generated.resources.voice_join_button
 import twilight_light.shared.generated.resources.voice_joining
 import twilight_light.shared.generated.resources.voice_leave_button
-import twilight_light.shared.generated.resources.voice_master_volume
+import twilight_light.shared.generated.resources.voice_master_volume_label
 import twilight_light.shared.generated.resources.voice_member_volumes_section
 import twilight_light.shared.generated.resources.voice_mic_busy
 import twilight_light.shared.generated.resources.voice_mic_off
@@ -98,58 +102,24 @@ fun VoiceHeaderButton(
     onJoin: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
-    val colors = LocalTwilightColors.current
     if (!voice.available && !voice.joined && voice.members.isEmpty()) return
 
-    val (bgColor, fgColor, label) = when {
-        voice.joined -> Triple(
-            colors.online.copy(alpha = 0.2f),
-            colors.online,
-            stringResource(Res.string.voice_active_count, voice.members.size.coerceAtLeast(1)),
-        )
-        voice.busy -> Triple(
-            colors.elevatedBg,
-            colors.textSecondary,
-            stringResource(Res.string.voice_joining),
-        )
-        voice.members.isNotEmpty() -> Triple(
-            colors.accent.copy(alpha = 0.2f),
-            colors.accent,
-            stringResource(Res.string.voice_active_count, voice.members.size),
-        )
-        else -> Triple(
-            colors.elevatedBg,
-            colors.textSecondary,
-            stringResource(Res.string.voice_join_button),
-        )
+    val label = when {
+        voice.joined -> stringResource(Res.string.voice_active_count, voice.members.size.coerceAtLeast(1))
+        voice.busy -> stringResource(Res.string.voice_joining)
+        voice.members.isNotEmpty() -> stringResource(Res.string.voice_active_count, voice.members.size)
+        else -> stringResource(Res.string.voice_join_button)
     }
 
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(bgColor)
-            .clickable(enabled = !voice.busy) {
-                if (voice.joined) onOpenSettings() else onJoin()
-            }
-            .padding(horizontal = 8.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-    ) {
-        if (voice.joined) {
-            Box(
-                modifier = Modifier
-                    .size(7.dp)
-                    .clip(CircleShape)
-                    .background(colors.online),
-            )
-        }
-        Text(
-            text = label,
-            color = fgColor,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.Medium,
-        )
-    }
+    TwilightCompactActionChip(
+        label = label,
+        icon = if (voice.joined) TwilightIcons.VolumeUp else TwilightIcons.Headphones,
+        selected = voice.joined || voice.members.isNotEmpty(),
+        enabled = !voice.busy,
+        onClick = {
+            if (voice.joined) onOpenSettings() else onJoin()
+        },
+    )
 }
 
 @Composable
@@ -164,194 +134,187 @@ fun VoiceChannelStrip(
     onDismissNotice: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val colors = LocalTwilightColors.current
+    val colorScheme = MaterialTheme.colorScheme
+    val extended = LocalTwilightExtendedColors.current
     val showPreJoinBar = !voice.joined && voice.available && voice.members.isNotEmpty()
     val showNotice = voice.noticeCode != null
     if (!voice.joined && !showPreJoinBar && !showNotice) return
 
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(colors.sidebarBg),
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        color = colorScheme.surfaceContainerLow,
+        contentColor = colorScheme.onSurface,
     ) {
-        if (voice.joined) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            if (voice.joined) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(extended.online),
+                        )
+                        Text(
+                            text = "${stringResource(Res.string.voice_connected_title)} (${voice.members.size}/${voice.capacity})",
+                            color = extended.online,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        voice.usage?.daily?.let { daily ->
+                            val remaining = (daily.limitMinutes - daily.usedMinutes - daily.reservedMinutes)
+                                .coerceAtLeast(0.0)
+                                .roundToInt()
+                            if (daily.limitMinutes > 0.0) {
+                                Text(
+                                    text = stringResource(Res.string.voice_daily_remaining, remaining),
+                                    color = colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.weight(1f))
+
+                        TwilightCompactActionChip(
+                            label = when {
+                                voice.micBusy -> stringResource(Res.string.voice_mic_busy)
+                                voice.microphone -> stringResource(Res.string.voice_mic_on)
+                                else -> stringResource(Res.string.voice_mic_off)
+                            },
+                            icon = if (voice.microphone) TwilightIcons.Mic else TwilightIcons.MicOff,
+                            selected = voice.microphone,
+                            enabled = !voice.micBusy,
+                            onClick = onToggleMic,
+                        )
+
+                        TwilightCompactActionChip(
+                            label = if (voice.outputMuted) {
+                                stringResource(Res.string.voice_output_muted)
+                            } else {
+                                stringResource(Res.string.voice_output_on)
+                            },
+                            icon = if (voice.outputMuted) TwilightIcons.HeadsetOff else TwilightIcons.Headphones,
+                            destructive = voice.outputMuted,
+                            selected = voice.outputMuted,
+                            onClick = onToggleOutputMute,
+                        )
+
+                        TwilightCompactActionChip(
+                            label = stringResource(Res.string.voice_audio_settings),
+                            icon = TwilightIcons.Settings,
+                            onClick = onOpenAudioSettings,
+                        )
+
+                        if (voice.recoveryNeeded) {
+                            TwilightCompactActionChip(
+                                label = stringResource(Res.string.voice_recover_button),
+                                icon = TwilightIcons.Refresh,
+                                emphasized = true,
+                                onClick = onRecoverReceiver,
+                            )
+                        }
+
+                        TwilightCompactActionChip(
+                            label = stringResource(Res.string.voice_leave_button),
+                            icon = TwilightIcons.CallEnd,
+                            destructive = true,
+                            onClick = onLeave,
+                        )
+                    }
+
+                    if (voice.members.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            for (member in voice.members) {
+                                val isSelf = member.memberId == voice.selfMemberId
+                                val isSpeaking = member.memberId in voice.speakingMemberIds
+                                VoiceParticipantChip(
+                                    member = member,
+                                    isSelf = isSelf,
+                                    isSpeaking = isSpeaking,
+                                    onClick = {
+                                        if (!isSelf) onOpenAudioSettings()
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            } else if (showPreJoinBar) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(9.dp)
-                            .clip(CircleShape)
-                            .background(colors.online),
-                    )
-                    Text(
-                        text = "${stringResource(Res.string.voice_connected_title)} (${voice.members.size}/${voice.capacity})",
-                        color = colors.online,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    voice.usage?.daily?.let { daily ->
-                        val remaining = (daily.limitMinutes - daily.usedMinutes - daily.reservedMinutes)
-                            .coerceAtLeast(0.0)
-                            .roundToInt()
-                        if (daily.limitMinutes > 0.0) {
-                            Text(
-                                text = stringResource(Res.string.voice_daily_remaining, remaining),
-                                color = colors.textMuted,
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.weight(1f))
-
-                    // Mic toggle pill
-                    VoiceActionChip(
-                        label = when {
-                            voice.micBusy -> stringResource(Res.string.voice_mic_busy)
-                            voice.microphone -> stringResource(Res.string.voice_mic_on)
-                            else -> stringResource(Res.string.voice_mic_off)
-                        },
-                        bgColor = if (voice.microphone) colors.online.copy(alpha = 0.22f) else colors.elevatedBg,
-                        fgColor = if (voice.microphone) colors.online else colors.textSecondary,
-                        enabled = !voice.micBusy,
-                        onClick = onToggleMic,
-                    )
-
-                    // Output mute / deafen pill
-                    VoiceActionChip(
-                        label = if (voice.outputMuted) {
-                            stringResource(Res.string.voice_output_muted)
-                        } else {
-                            stringResource(Res.string.voice_output_on)
-                        },
-                        bgColor = if (voice.outputMuted) colors.danger.copy(alpha = 0.2f) else colors.elevatedBg,
-                        fgColor = if (voice.outputMuted) colors.danger else colors.textSecondary,
-                        onClick = onToggleOutputMute,
-                    )
-
-                    // Audio settings pill
-                    VoiceActionChip(
-                        label = stringResource(Res.string.voice_audio_settings),
-                        bgColor = colors.elevatedBg,
-                        fgColor = colors.textSecondary,
-                        onClick = onOpenAudioSettings,
-                    )
-
-                    if (voice.recoveryNeeded) {
-                        VoiceActionChip(
-                            label = stringResource(Res.string.voice_recover_button),
-                            bgColor = colors.idle.copy(alpha = 0.22f),
-                            fgColor = colors.idle,
-                            onClick = onRecoverReceiver,
-                        )
-                    }
-
-                    // Disconnect pill
-                    VoiceActionChip(
-                        label = stringResource(Res.string.voice_leave_button),
-                        bgColor = colors.danger.copy(alpha = 0.2f),
-                        fgColor = colors.danger,
-                        onClick = onLeave,
-                    )
-                }
-
-                if (voice.members.isNotEmpty()) {
                     Row(
                         modifier = Modifier
-                            .fillMaxWidth()
+                            .weight(1f)
                             .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        Text(
+                            text = "${stringResource(Res.string.voice_active_count, voice.members.size)}:",
+                            color = colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
                         for (member in voice.members) {
-                            val isSelf = member.memberId == voice.selfMemberId
-                            val isSpeaking = member.memberId in voice.speakingMemberIds
                             VoiceParticipantChip(
                                 member = member,
-                                isSelf = isSelf,
-                                isSpeaking = isSpeaking,
-                                onClick = {
-                                    if (!isSelf) onOpenAudioSettings()
-                                },
+                                isSelf = false,
+                                isSpeaking = false,
+                                onClick = onJoin,
                             )
                         }
                     }
-                }
-            }
-        } else if (showPreJoinBar) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "${stringResource(Res.string.voice_active_count, voice.members.size)}:",
-                        color = colors.textSecondary,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
+                    TwilightCompactActionChip(
+                        label = if (voice.busy) {
+                            stringResource(Res.string.voice_joining)
+                        } else {
+                            stringResource(Res.string.voice_join_button)
+                        },
+                        icon = TwilightIcons.VolumeUp,
+                        emphasized = true,
+                        enabled = !voice.busy,
+                        onClick = onJoin,
                     )
-                    for (member in voice.members) {
-                        VoiceParticipantChip(
-                            member = member,
-                            isSelf = false,
-                            isSpeaking = false,
-                            onClick = onJoin,
-                        )
-                    }
                 }
-                VoiceActionChip(
-                    label = if (voice.busy) stringResource(Res.string.voice_joining) else stringResource(Res.string.voice_join_button),
-                    bgColor = colors.online.copy(alpha = 0.2f),
-                    fgColor = colors.online,
-                    enabled = !voice.busy,
-                    onClick = onJoin,
-                )
             }
-        }
 
-        voice.noticeCode?.let { code ->
-            val noticeText = localizedVoiceNotice(code)
-            val isWarning = code == "network_recovering" || code == "cleanup_pending"
-            val tint = if (isWarning) colors.idle else colors.danger
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(tint.copy(alpha = 0.14f))
-                    .padding(horizontal = 14.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = noticeText,
-                    color = tint,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.weight(1f),
+            voice.noticeCode?.let { code ->
+                val isWarning = code == "network_recovering" || code == "cleanup_pending"
+                TwilightInlineBanner(
+                    message = localizedVoiceNotice(code),
+                    icon = if (isWarning) TwilightIcons.Info else TwilightIcons.ErrorOutline,
+                    tone = if (isWarning) TwilightBannerTone.WARNING else TwilightBannerTone.ERROR,
+                    actions = {
+                        TextButton(onClick = onDismissNotice) {
+                            Text(stringResource(Res.string.action_dismiss))
+                        }
+                    },
                 )
-                TextButton(onClick = onDismissNotice) {
-                    Text(stringResource(Res.string.action_dismiss))
-                }
             }
+            HorizontalDivider(color = colorScheme.outlineVariant)
         }
-        HorizontalDivider(color = colors.divider)
     }
 }
 
@@ -362,69 +325,49 @@ private fun VoiceParticipantChip(
     isSpeaking: Boolean,
     onClick: () -> Unit,
 ) {
-    val colors = LocalTwilightColors.current
+    val colorScheme = MaterialTheme.colorScheme
+    val extended = LocalTwilightExtendedColors.current
     val borderColor = when {
-        isSpeaking -> colors.online
-        member.microphone -> colors.accent.copy(alpha = 0.55f)
-        else -> colors.divider
+        isSpeaking -> extended.online
+        member.microphone -> colorScheme.primary.copy(alpha = 0.55f)
+        else -> colorScheme.outlineVariant
     }
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(if (isSpeaking) colors.online.copy(alpha = 0.14f) else colors.elevatedBg)
-            .border(
-                width = if (isSpeaking) 1.5.dp else 1.dp,
-                color = borderColor,
-                shape = RoundedCornerShape(999.dp),
-            )
-            .clickable(onClick = onClick)
-            .padding(start = 4.dp, end = 9.dp, top = 3.dp, bottom = 3.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        UserAvatar(
-            displayName = member.user.displayName.ifBlank { member.memberId },
-            avatarUrl = member.user.avatarUrl,
-            size = 22.dp,
-            containerColor = if (isSpeaking) colors.online else colors.accent,
-            contentColor = Color.White,
-        )
-        Text(
-            text = member.user.displayName.ifBlank { member.memberId } + if (isSelf) " ·" else "",
-            color = colors.textPrimary,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = if (isSpeaking) FontWeight.SemiBold else FontWeight.Normal,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-            text = if (member.microphone) "ON" else "OFF",
-            color = if (member.microphone) colors.online else colors.textMuted,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
-        )
-    }
-}
 
-@Composable
-private fun VoiceActionChip(
-    label: String,
-    bgColor: Color,
-    fgColor: Color,
-    enabled: Boolean = true,
-    onClick: () -> Unit,
-) {
-    Text(
-        text = label,
-        color = if (enabled) fgColor else fgColor.copy(alpha = 0.5f),
-        style = MaterialTheme.typography.labelMedium,
-        fontWeight = FontWeight.Medium,
-        modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(bgColor)
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 9.dp, vertical = 5.dp),
-    )
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.handCursor(),
+        shape = CircleShape,
+        color = if (isSpeaking) extended.online.copy(alpha = 0.16f) else colorScheme.surfaceContainerHigh,
+        contentColor = colorScheme.onSurface,
+        border = BorderStroke(if (isSpeaking) 1.5.dp else 1.dp, borderColor),
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 4.dp, end = 9.dp, top = 3.dp, bottom = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            UserAvatar(
+                displayName = member.user.displayName.ifBlank { member.memberId },
+                avatarUrl = member.user.avatarUrl,
+                size = 22.dp,
+                containerColor = if (isSpeaking) extended.online else colorScheme.primary,
+                contentColor = colorScheme.onPrimary,
+            )
+            Text(
+                text = member.user.displayName.ifBlank { member.memberId } + if (isSelf) " ·" else "",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (isSpeaking) FontWeight.SemiBold else FontWeight.Normal,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Icon(
+                imageVector = if (member.microphone) TwilightIcons.Mic else TwilightIcons.MicOff,
+                contentDescription = null,
+                tint = if (member.microphone) extended.online else colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(14.dp),
+            )
+        }
+    }
 }
 
 @Composable
@@ -438,116 +381,146 @@ fun VoiceAudioSettingsDialog(
     onRefreshDevices: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val colors = LocalTwilightColors.current
+    val colorScheme = MaterialTheme.colorScheme
     val remoteMembers = voice.members.filter { it.memberId != voice.selfMemberId }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = colors.elevatedBg,
-        title = {
-            Text(
-                text = stringResource(Res.string.voice_dialog_title),
-                color = colors.textPrimary,
-            )
+    TwilightAdaptiveModal(
+        title = stringResource(Res.string.voice_dialog_title),
+        headerIcon = TwilightIcons.Headphones,
+        onDismiss = onDismiss,
+        maxWidth = 480.dp,
+        maxBodyHeight = 460.dp,
+        footer = {
+            Spacer(modifier = Modifier.weight(1f))
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(Res.string.action_close))
+            }
         },
-        text = {
+    ) {
+        // Master volume
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.large,
+            color = colorScheme.surfaceContainer,
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 440.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                // Master volume
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        val pct = if (voice.outputMuted) 0 else (voice.outputVolume * 100f).roundToInt()
-                        Text(
-                            text = stringResource(Res.string.voice_master_volume, pct),
-                            color = colors.textPrimary,
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                        TextButton(onClick = onToggleOutputMute) {
-                            Text(
-                                if (voice.outputMuted) {
-                                    stringResource(Res.string.voice_output_on)
-                                } else {
-                                    stringResource(Res.string.voice_output_muted)
-                                },
-                            )
-                        }
-                    }
-                    VoiceVolumeSlider(
-                        value = if (voice.outputMuted) 0f else voice.outputVolume,
-                        valueRange = 0f..2f,
-                        onValueChange = onSetOutputVolume,
-                    )
-                }
-
-                // Desktop / enumerated audio input devices
-                if (voice.inputDevices.isNotEmpty() || voice.outputDevices.isNotEmpty()) {
-                    HorizontalDivider(color = colors.divider)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = stringResource(Res.string.voice_input_device_section),
-                            color = colors.textPrimary,
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                        TextButton(onClick = onRefreshDevices) {
-                            Text(stringResource(Res.string.voice_refresh_devices))
-                        }
-                    }
-                    DeviceOptionRow(
-                        label = stringResource(Res.string.voice_system_default_device),
-                        selected = voice.selectedInputDeviceId == null,
-                        onClick = { onSelectInputDevice(null) },
-                    )
-                    for (dev in voice.inputDevices) {
-                        DeviceOptionRow(
-                            label = dev.label,
-                            selected = voice.selectedInputDeviceId == dev.id,
-                            onClick = { onSelectInputDevice(dev.id) },
-                        )
-                    }
-
-                    if (voice.outputDevices.isNotEmpty()) {
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = stringResource(Res.string.voice_output_device_section),
-                            color = colors.textPrimary,
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                        DeviceOptionRow(
-                            label = stringResource(Res.string.voice_system_default_device),
-                            selected = voice.selectedOutputDeviceId == null,
-                            onClick = { onSelectOutputDevice(null) },
-                        )
-                        for (dev in voice.outputDevices) {
-                            DeviceOptionRow(
-                                label = dev.label,
-                                selected = voice.selectedOutputDeviceId == dev.id,
-                                onClick = { onSelectOutputDevice(dev.id) },
-                            )
-                        }
-                    }
-                }
-
-                // Per-member volumes
-                if (remoteMembers.isNotEmpty()) {
-                    HorizontalDivider(color = colors.divider)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val pct = if (voice.outputMuted) 0 else (voice.outputVolume * 100f).roundToInt()
                     Text(
-                        text = stringResource(Res.string.voice_member_volumes_section),
-                        color = colors.textPrimary,
-                        style = MaterialTheme.typography.labelLarge,
+                        text = stringResource(Res.string.voice_master_volume_label),
+                        color = colorScheme.onSurface,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f),
                     )
+                    Text(
+                        text = "$pct%",
+                        color = colorScheme.primary,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    TwilightCompactActionChip(
+                        label = stringResource(
+                            if (voice.outputMuted) Res.string.voice_output_muted else Res.string.voice_output_on,
+                        ),
+                        icon = if (voice.outputMuted) TwilightIcons.HeadsetOff else TwilightIcons.Headphones,
+                        destructive = voice.outputMuted,
+                        selected = voice.outputMuted,
+                        onClick = onToggleOutputMute,
+                    )
+                }
+                VoiceVolumeSlider(
+                    value = if (voice.outputMuted) 0f else voice.outputVolume,
+                    valueRange = 0f..2f,
+                    onValueChange = onSetOutputVolume,
+                )
+            }
+        }
+
+        // Desktop / enumerated audio input & output devices
+        if (voice.inputDevices.isNotEmpty() || voice.outputDevices.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(Res.string.voice_input_device_section),
+                    color = colorScheme.primary,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                TextButton(onClick = onRefreshDevices) {
+                    Text(stringResource(Res.string.voice_refresh_devices))
+                }
+            }
+            val inputEntries: List<Pair<String?, String>> = listOf(
+                null to stringResource(Res.string.voice_system_default_device),
+            ) + voice.inputDevices.map { it.id to it.label }
+            TwilightSegmentedListGroup {
+                inputEntries.forEachIndexed { idx, (id, label) ->
+                    DeviceOptionRow(
+                        index = idx,
+                        count = inputEntries.size,
+                        label = label,
+                        selected = voice.selectedInputDeviceId == id,
+                        onClick = { onSelectInputDevice(id) },
+                    )
+                }
+            }
+
+            if (voice.outputDevices.isNotEmpty()) {
+                Text(
+                    text = stringResource(Res.string.voice_output_device_section),
+                    color = colorScheme.primary,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                val outputEntries: List<Pair<String?, String>> = listOf(
+                    null to stringResource(Res.string.voice_system_default_device),
+                ) + voice.outputDevices.map { it.id to it.label }
+                TwilightSegmentedListGroup {
+                    outputEntries.forEachIndexed { idx, (id, label) ->
+                        DeviceOptionRow(
+                            index = idx,
+                            count = outputEntries.size,
+                            label = label,
+                            selected = voice.selectedOutputDeviceId == id,
+                            onClick = { onSelectOutputDevice(id) },
+                        )
+                    }
+                }
+            }
+        }
+
+        // Per-member volumes
+        if (remoteMembers.isNotEmpty()) {
+            Text(
+                text = stringResource(Res.string.voice_member_volumes_section),
+                color = colorScheme.primary,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.medium,
+                color = colorScheme.surfaceContainer,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     for (member in remoteMembers) {
                         val vol = voice.memberVolumes[member.memberId] ?: 1f
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -557,7 +530,7 @@ fun VoiceAudioSettingsDialog(
                             ) {
                                 Text(
                                     text = member.user.displayName.ifBlank { member.memberId },
-                                    color = colors.textPrimary,
+                                    color = colorScheme.onSurface,
                                     style = MaterialTheme.typography.bodySmall,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -565,8 +538,9 @@ fun VoiceAudioSettingsDialog(
                                 )
                                 Text(
                                     text = "${(vol * 100f).roundToInt()}%",
-                                    color = colors.textSecondary,
+                                    color = colorScheme.primary,
                                     style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
                                 )
                             }
                             VoiceVolumeSlider(
@@ -578,13 +552,8 @@ fun VoiceAudioSettingsDialog(
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(Res.string.action_close))
-            }
-        },
-    )
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -607,50 +576,49 @@ private fun VoiceVolumeSlider(
             sliderState.value = clamped
         }
     }
+    val colorScheme = MaterialTheme.colorScheme
     Slider(
         state = sliderState,
         onValueChange = { next ->
             sliderState.value = next
             onValueChange(next)
         },
+        colors = SliderDefaults.colors(
+            thumbColor = colorScheme.primary,
+            activeTrackColor = colorScheme.primary,
+            inactiveTrackColor = colorScheme.surfaceContainerHighest,
+        ),
+        modifier = Modifier.fillMaxWidth(),
     )
 }
 
 @Composable
 private fun DeviceOptionRow(
+    index: Int,
+    count: Int,
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
 ) {
-    val colors = LocalTwilightColors.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .background(if (selected) colors.accentMuted else colors.sidebarBg)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Text(
-            text = label,
-            color = if (selected) colors.textPrimary else colors.textSecondary,
-            style = MaterialTheme.typography.bodySmall,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        if (selected) {
+    TwilightSelectableSegmentedListItem(
+        index = index,
+        count = count,
+        selected = selected,
+        onClick = onClick,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        leadingContent = {
+            RadioButton(selected = selected, onClick = null)
+        },
+        headlineContent = {
             Text(
-                text = "✓",
-                color = colors.accent,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
+                text = label,
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
-        }
-    }
+        },
+    )
 }
 
 @Composable
