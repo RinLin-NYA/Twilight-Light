@@ -56,6 +56,8 @@ import twilight_light.shared.generated.resources.inbox_empty
 import twilight_light.shared.generated.resources.inbox_kind_dm
 import twilight_light.shared.generated.resources.inbox_kind_everyone
 import twilight_light.shared.generated.resources.inbox_kind_mention
+import twilight_light.shared.generated.resources.inbox_kind_offline
+import twilight_light.shared.generated.resources.inbox_kind_online
 import twilight_light.shared.generated.resources.inbox_kind_reply
 import twilight_light.shared.generated.resources.inbox_mark_all_read
 import twilight_light.shared.generated.resources.inbox_title
@@ -301,6 +303,8 @@ private fun AlertKindPill(kind: AlertKind) {
         AlertKind.REPLY -> Triple(stringResource(Res.string.inbox_kind_reply), colors.online.copy(alpha = 0.16f), colors.online)
         AlertKind.EVERYONE -> Triple(stringResource(Res.string.inbox_kind_everyone), colors.idle.copy(alpha = 0.2f), colors.idle)
         AlertKind.DIRECT_MESSAGE -> Triple(stringResource(Res.string.inbox_kind_dm), colors.accentMuted, colors.accent)
+        AlertKind.PRESENCE_ONLINE -> Triple(stringResource(Res.string.inbox_kind_online), colors.online.copy(alpha = 0.16f), colors.online)
+        AlertKind.PRESENCE_OFFLINE -> Triple(stringResource(Res.string.inbox_kind_offline), colors.sidebarBg, colors.textMuted)
         AlertKind.MESSAGE -> Triple("#", colors.sidebarBg, colors.textMuted)
     }
     Text(

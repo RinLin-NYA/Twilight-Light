@@ -90,6 +90,12 @@ DELETE FROM cached_message WHERE message_id = ?;
 deleteMessagesByChannel:
 DELETE FROM cached_message WHERE channel_kind = ? AND channel_id = ?;
 
+countAllMessages:
+SELECT COUNT(*) FROM cached_message;
+
+deleteAllMessages:
+DELETE FROM cached_message;
+
 selectAllDmConversations:
 SELECT * FROM cached_dm_conversation ORDER BY last_activity_at_ms DESC;
 

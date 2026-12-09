@@ -71,6 +71,8 @@ import twilight_light.shared.generated.resources.member_guest_badge
 import twilight_light.shared.generated.resources.mention_user_action
 import twilight_light.shared.generated.resources.profile_bio_empty
 import twilight_light.shared.generated.resources.profile_copied_id
+import twilight_light.shared.generated.resources.profile_follow_presence
+import twilight_light.shared.generated.resources.profile_following_presence
 import twilight_light.shared.generated.resources.profile_verified_badge
 
 /**
@@ -325,6 +327,25 @@ fun UserProfileDialog(
                                 },
                             ) {
                                 Text(stringResource(Res.string.mention_user_action))
+                            }
+                        }
+
+                        if (!isSelf && profile.id.isNotBlank()) {
+                            val isWatching = state.alertPreferences.followedMembers.containsKey(profile.id)
+                            OutlinedButton(
+                                onClick = {
+                                    store.toggleFollowMember(
+                                        userId = profile.id,
+                                        displayName = profile.displayName.ifBlank { profile.id },
+                                    )
+                                },
+                            ) {
+                                Text(
+                                    text = stringResource(
+                                        if (isWatching) Res.string.profile_following_presence else Res.string.profile_follow_presence,
+                                    ),
+                                    color = if (isWatching) colors.accent else colors.textPrimary,
+                                )
                             }
                         }
                     }

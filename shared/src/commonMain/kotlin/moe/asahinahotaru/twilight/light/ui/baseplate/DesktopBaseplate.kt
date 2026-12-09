@@ -133,7 +133,8 @@ fun DesktopBaseplate(
                         bottomDockPadding = bottomDockPadding,
                         onSelectDms = { store.selectWorkspaceSection(WorkspaceSection.DIRECT_MESSAGES) },
                         onSelectServer = store::selectServer,
-                        onAddServer = { store.setShowAddServerDialog(true) },
+                        onEditServer = store::openEditServerDialog,
+                        onAddServer = store::openAddServerDialog,
                     )
                     ChannelSidebar(
                         state = state,

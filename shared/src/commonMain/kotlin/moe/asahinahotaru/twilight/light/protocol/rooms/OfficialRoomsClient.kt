@@ -17,6 +17,15 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.isSuccess
 import kotlinx.serialization.Serializable
 import moe.asahinahotaru.twilight.light.config.ServerProfile
+import kotlin.time.Clock
+
+data class ServerConnectivityResult(
+    val reachable: Boolean,
+    val latencyMs: Long,
+    val officialRoomCount: Int = 0,
+    val managedRoomsEnabled: Boolean = false,
+    val errorMessage: String? = null,
+)
 
 @Serializable
 data class OfficialRoomInfo(
@@ -67,6 +76,50 @@ class OfficialRoomsClient {
             throw IllegalStateException("Failed to create private room (HTTP ${response.status.value})")
         }
         return text
+    }
+
+    /**
+     * Probes GET /api/rooms/config on a target chat backend URL to verify connectivity and latency.
+     */
+    suspend fun testConnectivity(
+        chatBaseUrl: String,
+        httpClient: HttpClient,
+    ): ServerConnectivityResult {
+        val normalized = chatBaseUrl.trim().trimEnd('/')
+        if (!normalized.startsWith("http://") && !normalized.startsWith("https://")) {
+            return ServerConnectivityResult(
+                reachable = false,
+                latencyMs = 0L,
+                errorMessage = "URL must start with http:// or https://",
+            )
+        }
+        val started = Clock.System.now().toEpochMilliseconds()
+        return try {
+            val response = httpClient.get("$normalized/api/rooms/config")
+            val elapsed = (Clock.System.now().toEpochMilliseconds() - started).coerceAtLeast(1L)
+            if (!response.status.isSuccess()) {
+                ServerConnectivityResult(
+                    reachable = false,
+                    latencyMs = elapsed,
+                    errorMessage = "HTTP ${response.status.value}",
+                )
+            } else {
+                val parsed = runCatching { response.body<RoomsConfigResponse>() }.getOrNull()
+                ServerConnectivityResult(
+                    reachable = true,
+                    latencyMs = elapsed,
+                    officialRoomCount = parsed?.official?.size ?: 0,
+                    managedRoomsEnabled = parsed?.mode == "on",
+                )
+            }
+        } catch (e: Exception) {
+            val elapsed = (Clock.System.now().toEpochMilliseconds() - started).coerceAtLeast(1L)
+            ServerConnectivityResult(
+                reachable = false,
+                latencyMs = elapsed,
+                errorMessage = e.message ?: "Connection failed",
+            )
+        }
     }
 
     companion object {

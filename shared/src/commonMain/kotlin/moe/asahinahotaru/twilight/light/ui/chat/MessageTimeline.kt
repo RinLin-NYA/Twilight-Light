@@ -84,7 +84,9 @@ import moe.asahinahotaru.twilight.light.config.ServerProfile
 import moe.asahinahotaru.twilight.light.domain.state.TwilightAppStore
 import moe.asahinahotaru.twilight.light.domain.state.TwilightUiState
 import moe.asahinahotaru.twilight.light.domain.state.WorkspaceSection
+import moe.asahinahotaru.twilight.light.protocol.alerts.ChatDisplayPreferences
 import moe.asahinahotaru.twilight.light.protocol.alerts.MessageFoldPolicy
+import moe.asahinahotaru.twilight.light.protocol.alerts.TimestampFormatMode
 import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatUserProfile
 import moe.asahinahotaru.twilight.light.protocol.chatroom.MentionCandidate
 import moe.asahinahotaru.twilight.light.protocol.chatroom.MentionKind
@@ -123,6 +125,7 @@ import twilight_light.shared.generated.resources.nako_ai_badge
 import twilight_light.shared.generated.resources.nako_forwarded_by
 import twilight_light.shared.generated.resources.roleplay_badge
 import kotlin.math.roundToInt
+import kotlin.time.Clock
 import kotlin.time.Instant
 
 private const val MESSAGE_GROUP_WINDOW_MS = 7L * 60L * 1000L
@@ -224,6 +227,7 @@ fun MessageTimeline(
         }
             .distinctUntilChanged()
             .collect { (atBottom, layoutCount, scrolling) ->
+                store.setTimelineAtBottom(atBottom)
                 scrollEntry.snapshot = TimelineScrollEngine.onViewportPositionChanged(
                     previous = scrollEntry.snapshot,
                     isAtBottom = atBottom,
@@ -344,6 +348,7 @@ fun MessageTimeline(
                     message = message,
                     isGrouped = grouped,
                     density = state.messageDensity,
+                    displayPrefs = state.chatDisplayPreferences,
                     serverProfile = state.activeServer,
                     currentUserId = currentUserId,
                     currentDisplayName = currentDisplayName,
@@ -428,6 +433,7 @@ private fun DiscordMessageRow(
     message: CachedMessageModel,
     isGrouped: Boolean,
     density: MessageDensity,
+    displayPrefs: ChatDisplayPreferences,
     serverProfile: ServerProfile,
     currentUserId: String?,
     currentDisplayName: String,
@@ -613,7 +619,7 @@ private fun DiscordMessageRow(
                 ) {
                     if (isHovered) {
                         Text(
-                            text = formatShortClock(message.createdAtMs),
+                            text = formatShortClock(message.createdAtMs, displayPrefs.timestampFormat),
                             color = colors.textMuted,
                             style = MaterialTheme.typography.labelSmall,
                             textAlign = TextAlign.End,
@@ -674,7 +680,7 @@ private fun DiscordMessageRow(
                             MessageIdentityBadge.NONE -> Unit
                         }
                         Text(
-                            text = formatTimestamp(message.createdAtMs),
+                            text = formatTimestamp(message.createdAtMs, displayPrefs.timestampFormat),
                             color = colors.textMuted,
                             style = MaterialTheme.typography.labelSmall,
                         )
@@ -701,8 +707,8 @@ private fun DiscordMessageRow(
                     }
                 }
 
-                val shouldFold = remember(message.messageId, identity.displayContent) {
-                    MessageFoldPolicy.shouldFold(identity.displayContent)
+                val shouldFold = remember(message.messageId, identity.displayContent, displayPrefs.foldLongMessages) {
+                    displayPrefs.foldLongMessages && MessageFoldPolicy.shouldFold(identity.displayContent)
                 }
                 var expandedLong by remember(message.messageId) { mutableStateOf(false) }
                 val effectiveContent = if (shouldFold && !expandedLong) {
@@ -714,6 +720,8 @@ private fun DiscordMessageRow(
                 RichMessageView(
                     rawContent = effectiveContent,
                     serverProfile = serverProfile,
+                    collapseCodeBlocksByDefault = displayPrefs.collapseCodeBlocksByDefault,
+                    maskSpoilersByDefault = displayPrefs.maskSpoilersByDefault,
                     lookupReplyMessage = lookupReply,
                     lookupReplyBySeq = lookupReplyBySeq,
                     onJumpToReply = onJumpToReply,
@@ -872,18 +880,53 @@ private fun HoverActionIcon(
     }
 }
 
-private fun formatTimestamp(epochMs: Long): String {
-    val dt = Instant.fromEpochMilliseconds(epochMs).toLocalDateTime(TimeZone.currentSystemDefault())
+internal fun formatTimestamp(
+    epochMs: Long,
+    mode: TimestampFormatMode = TimestampFormatMode.SMART_RELATIVE,
+    nowMs: Long = Clock.System.now().toEpochMilliseconds(),
+): String {
+    val tz = TimeZone.currentSystemDefault()
+    val dt = Instant.fromEpochMilliseconds(epochMs).toLocalDateTime(tz)
+    val nowDt = Instant.fromEpochMilliseconds(nowMs).toLocalDateTime(tz)
+    val yr = dt.year.toString().padStart(4, '0')
     val mo = dt.month.number.toString().padStart(2, '0')
     val day = dt.day.toString().padStart(2, '0')
-    val hr = dt.hour.toString().padStart(2, '0')
+    val hr24 = dt.hour.toString().padStart(2, '0')
     val min = dt.minute.toString().padStart(2, '0')
-    return "$mo-$day $hr:$min"
+    val clock12 = format12HourClock(dt.hour, dt.minute)
+
+    return when (mode) {
+        TimestampFormatMode.SMART_RELATIVE -> {
+            val sameDay = dt.year == nowDt.year && dt.month == nowDt.month && dt.day == nowDt.day
+            if (sameDay) "$hr24:$min" else "$mo-$day $hr24:$min"
+        }
+        TimestampFormatMode.HOUR_24 -> "$mo-$day $hr24:$min"
+        TimestampFormatMode.HOUR_12 -> "$mo-$day $clock12"
+        TimestampFormatMode.FULL_DATE_TIME -> "$yr-$mo-$day $hr24:$min"
+    }
 }
 
-private fun formatShortClock(epochMs: Long): String {
+private fun formatShortClock(
+    epochMs: Long,
+    mode: TimestampFormatMode = TimestampFormatMode.SMART_RELATIVE,
+): String {
     val dt = Instant.fromEpochMilliseconds(epochMs).toLocalDateTime(TimeZone.currentSystemDefault())
-    val hr = dt.hour.toString().padStart(2, '0')
-    val min = dt.minute.toString().padStart(2, '0')
-    return "$hr:$min"
+    return if (mode == TimestampFormatMode.HOUR_12) {
+        format12HourClock(dt.hour, dt.minute)
+    } else {
+        val hr = dt.hour.toString().padStart(2, '0')
+        val min = dt.minute.toString().padStart(2, '0')
+        "$hr:$min"
+    }
+}
+
+private fun format12HourClock(hour24: Int, minute: Int): String {
+    val suffix = if (hour24 < 12) "AM" else "PM"
+    val hr12 = when {
+        hour24 == 0 -> 12
+        hour24 > 12 -> hour24 - 12
+        else -> hour24
+    }
+    val min = minute.toString().padStart(2, '0')
+    return "$hr12:$min $suffix"
 }

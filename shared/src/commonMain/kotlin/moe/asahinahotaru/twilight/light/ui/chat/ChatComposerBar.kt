@@ -72,6 +72,7 @@ import coil3.compose.AsyncImage
 import moe.asahinahotaru.twilight.light.domain.state.TwilightAppStore
 import moe.asahinahotaru.twilight.light.domain.state.TwilightUiState
 import moe.asahinahotaru.twilight.light.domain.state.WorkspaceSection
+import moe.asahinahotaru.twilight.light.protocol.alerts.SendShortcutMode
 import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatRoomProtocol
 import moe.asahinahotaru.twilight.light.protocol.chatroom.MAX_CHAT_MESSAGE_UTF16
 import moe.asahinahotaru.twilight.light.protocol.chatroom.MentionCandidate
@@ -582,8 +583,15 @@ fun ChatComposerBar(
                                         false
                                     }
                                 }
-                                // Enter sends; Shift+Enter inserts newline
-                                if (keyEvent.key == Key.Enter && !keyEvent.isShiftPressed) {
+                                // Send shortcut preference (Enter vs Ctrl/Cmd+Enter)
+                                val sendShortcut = state.chatDisplayPreferences.sendShortcut
+                                val triggerSend = when (sendShortcut) {
+                                    SendShortcutMode.ENTER_TO_SEND ->
+                                        keyEvent.key == Key.Enter && !keyEvent.isShiftPressed
+                                    SendShortcutMode.CTRL_ENTER_TO_SEND ->
+                                        keyEvent.key == Key.Enter && (keyEvent.isCtrlPressed || keyEvent.isMetaPressed)
+                                }
+                                if (triggerSend) {
                                     if (canSend) {
                                         store.sendCurrentDraft()
                                     }

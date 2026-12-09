@@ -85,6 +85,8 @@ fun RichMessageView(
     currentDisplayName: String? = null,
     onMentionClick: ((MessageSegment.Mention) -> Unit)? = null,
     onImageClick: (String) -> Unit = {},
+    collapseCodeBlocksByDefault: Boolean = false,
+    maskSpoilersByDefault: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val parsed = remember(rawContent) { SekaiMessageParser.parse(rawContent) }
@@ -184,6 +186,7 @@ fun RichMessageView(
                         currentDisplayName = currentDisplayName,
                         onMentionClick = onMentionClick,
                         onOpenUrl = openExternalUrl,
+                        maskSpoilersByDefault = maskSpoilersByDefault,
                     )
                 }
             }
@@ -198,7 +201,14 @@ fun RichMessageView(
                 is MessageSegment.Blockquote,
                 -> {
                     flushInline()
-                    RenderBlockSegment(seg, serverProfile, onImageClick, openExternalUrl)
+                    RenderBlockSegment(
+                        segment = seg,
+                        serverProfile = serverProfile,
+                        onImageClick = onImageClick,
+                        onOpenUrl = openExternalUrl,
+                        collapseCodeBlocksByDefault = collapseCodeBlocksByDefault,
+                        maskSpoilersByDefault = maskSpoilersByDefault,
+                    )
                 }
                 else -> inlineBuffer.add(seg)
             }
@@ -215,6 +225,7 @@ private fun RenderInlineSegment(
     currentDisplayName: String?,
     onMentionClick: ((MessageSegment.Mention) -> Unit)?,
     onOpenUrl: (String) -> Unit,
+    maskSpoilersByDefault: Boolean,
 ) {
     val colors = LocalTwilightColors.current
     when (segment) {
@@ -273,7 +284,9 @@ private fun RenderInlineSegment(
             )
         }
         is MessageSegment.FormattedText -> {
-            var revealed by remember(segment) { mutableStateOf(!segment.spoiler) }
+            var revealed by remember(segment, maskSpoilersByDefault) {
+                mutableStateOf(!segment.spoiler || !maskSpoilersByDefault)
+            }
             val textColor = parseHexColor(segment.colorHex) ?: colors.textPrimary
             if (revealed) {
                 Text(
@@ -370,11 +383,15 @@ private fun RenderBlockSegment(
     serverProfile: ServerProfile,
     onImageClick: (String) -> Unit,
     onOpenUrl: (String) -> Unit,
+    collapseCodeBlocksByDefault: Boolean,
+    maskSpoilersByDefault: Boolean,
 ) {
     val colors = LocalTwilightColors.current
     when (segment) {
         is MessageSegment.ImageItem -> {
-            var revealed by remember(segment) { mutableStateOf(!segment.spoiler) }
+            var revealed by remember(segment, maskSpoilersByDefault) {
+                mutableStateOf(!segment.spoiler || !maskSpoilersByDefault)
+            }
             val thumbUrl = remember(serverProfile, segment) {
                 segment.directUrl ?: SekaiResourceResolver.resolveImageUrl(serverProfile, segment.uuid, previewWidth = 960)
             }
@@ -525,7 +542,9 @@ private fun RenderBlockSegment(
             }
         }
         is MessageSegment.CodeBlock -> {
-            var isCollapsed by remember(segment) { mutableStateOf(segment.collapsed) }
+            var isCollapsed by remember(segment, collapseCodeBlocksByDefault) {
+                mutableStateOf(segment.collapsed || collapseCodeBlocksByDefault)
+            }
             Column(
                 modifier = Modifier
                     .widthIn(max = 560.dp)

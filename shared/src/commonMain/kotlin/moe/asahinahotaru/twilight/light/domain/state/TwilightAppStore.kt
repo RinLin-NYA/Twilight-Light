@@ -22,6 +22,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.datetime.DatePeriod
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.atStartOfDayIn
+import kotlinx.datetime.plus
+import kotlinx.datetime.toLocalDateTime
 import moe.asahinahotaru.twilight.light.auth.guest.GuestAuthService
 import moe.asahinahotaru.twilight.light.auth.model.AccountSlotId
 import moe.asahinahotaru.twilight.light.auth.model.AccountType
@@ -40,6 +46,8 @@ import moe.asahinahotaru.twilight.light.core.voice.VoiceMediaEngine
 import moe.asahinahotaru.twilight.light.protocol.alerts.AlertKind
 import moe.asahinahotaru.twilight.light.protocol.alerts.AlertLevel
 import moe.asahinahotaru.twilight.light.protocol.alerts.AlertPreferences
+import moe.asahinahotaru.twilight.light.protocol.alerts.ChatDisplayPreferences
+import moe.asahinahotaru.twilight.light.protocol.alerts.FollowedMemberEntry
 import moe.asahinahotaru.twilight.light.protocol.alerts.InboxAlertItem
 import moe.asahinahotaru.twilight.light.protocol.alerts.MessageAlertClassifier
 import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatRoomProtocol
@@ -76,6 +84,7 @@ import moe.asahinahotaru.twilight.light.protocol.rooms.ManagedRoomSummary
 import moe.asahinahotaru.twilight.light.protocol.rooms.ManagedRoomsClient
 import moe.asahinahotaru.twilight.light.protocol.rooms.OfficialRoomInfo
 import moe.asahinahotaru.twilight.light.protocol.rooms.OfficialRoomsClient
+import moe.asahinahotaru.twilight.light.protocol.rooms.ServerConnectivityResult
 import moe.asahinahotaru.twilight.light.protocol.rooms.VisibilityConsentRequirement
 import moe.asahinahotaru.twilight.light.protocol.sticker.StickerCatalogClient
 import moe.asahinahotaru.twilight.light.protocol.sticker.StickerEntry
@@ -94,6 +103,7 @@ import moe.asahinahotaru.twilight.light.storage.repository.DeliveryState
 import moe.asahinahotaru.twilight.light.ui.theme.MessageDensity
 import moe.asahinahotaru.twilight.light.ui.theme.ThemePreset
 import kotlin.time.Clock
+import kotlin.time.Instant
 
 enum class WorkspaceSection {
     PUBLIC_ROOMS,
@@ -102,11 +112,12 @@ enum class WorkspaceSection {
 }
 
 enum class SettingsTab {
-    APPEARANCE,
-    LANGUAGE_SCALE,
-    ACCOUNT_SERVER,
+    MY_ACCOUNT,
+    APPEARANCE_DISPLAY,
+    CHAT_INPUT,
+    NOTIFICATIONS_PRESENCE,
     VOICE_AUDIO,
-    NOTIFICATIONS,
+    STORAGE_ABOUT,
 }
 
 data class NakoStreamingState(
@@ -174,9 +185,12 @@ data class TwilightUiState(
     val showMessageSearchDialog: Boolean = false,
     val jumpToMessageId: String? = null,
     val alertPreferences: AlertPreferences = AlertPreferences(),
+    val chatDisplayPreferences: ChatDisplayPreferences = ChatDisplayPreferences(),
     val inboxAlerts: List<InboxAlertItem> = emptyList(),
     val activeAlertToast: InboxAlertItem? = null,
     val showInboxDialog: Boolean = false,
+    val isTimelineAtBottom: Boolean = true,
+    val cachedMessageCount: Long = 0L,
     val draftText: String = "",
     val replyTarget: CachedMessageModel? = null,
     val uploadProgress: Float? = null,
@@ -184,10 +198,14 @@ data class TwilightUiState(
     val statusBanner: String? = null,
     val showMembersPane: Boolean = true,
     val showStickerPicker: Boolean = false,
-    val showAddServerDialog: Boolean = false,
+    val showServerDialog: Boolean = false,
+    val editingServerProfile: ServerProfile? = null,
+    val serverTestBusy: Boolean = false,
+    val serverTestResult: ServerConnectivityResult? = null,
     val showSettingsDialog: Boolean = false,
-    val settingsTab: SettingsTab = SettingsTab.APPEARANCE,
+    val settingsTab: SettingsTab = SettingsTab.MY_ACCOUNT,
     val showJoinRoomDialog: Boolean = false,
+    val joinRoomInitialTab: Int = 0,
     val showAccountSwitcherDialog: Boolean = false,
     val showCreateManagedRoomDialog: Boolean = false,
     val showQuickSwitcher: Boolean = false,
@@ -294,6 +312,7 @@ class TwilightAppStore(
 
     private var accountScope: CoroutineScope? = null
     private var activeHttpClient: HttpClient? = null
+    private val presenceDebounceJobs = mutableMapOf<String, Job>()
     private var publicSocket: ChatRoomSocketClient? = null
     private var managedSocket: ManagedRoomSocketClient? = null
     private var inboxSocket: UserInboxSocketClient? = null
@@ -317,6 +336,7 @@ class TwilightAppStore(
         val appLanguage = metaRepository.getAppLanguage()
         val uiScale = metaRepository.getUiScaleOverride()
         val alertPrefs = metaRepository.getAlertPreferences()
+        val chatDisplayPrefs = metaRepository.getChatDisplayPreferences()
 
         _state.update {
             it.copy(
@@ -327,6 +347,7 @@ class TwilightAppStore(
                 appLanguage = appLanguage,
                 uiScaleOverride = uiScale,
                 alertPreferences = alertPrefs,
+                chatDisplayPreferences = chatDisplayPrefs,
             )
         }
         val savedAccountKey = metaRepository.getActiveAccountKey(activeServer.id)
@@ -346,53 +367,111 @@ class TwilightAppStore(
         activateAccountSession(target, AccountSlotId(target.id, savedAccountKey))
     }
 
-    fun addServer(
+    fun openAddServerDialog() {
+        _state.update {
+            it.copy(
+                showServerDialog = true,
+                editingServerProfile = null,
+                serverTestBusy = false,
+                serverTestResult = null,
+            )
+        }
+    }
+
+    fun openEditServerDialog(server: ServerProfile) {
+        _state.update {
+            it.copy(
+                showServerDialog = true,
+                editingServerProfile = server,
+                serverTestBusy = false,
+                serverTestResult = null,
+            )
+        }
+    }
+
+    fun dismissServerDialog() {
+        _state.update {
+            it.copy(
+                showServerDialog = false,
+                editingServerProfile = null,
+                serverTestBusy = false,
+                serverTestResult = null,
+            )
+        }
+    }
+
+    fun testServerConnectivity(chatBaseUrl: String) {
+        val client = activeHttpClient ?: return
+        rootScope.launch {
+            _state.update { it.copy(serverTestBusy = true, serverTestResult = null) }
+            val result = officialRoomsClient.testConnectivity(chatBaseUrl, client)
+            _state.update { it.copy(serverTestBusy = false, serverTestResult = result) }
+        }
+    }
+
+    fun saveServerProfile(
+        existingId: String?,
         name: String,
         chatBaseUrl: String,
         origin: String,
         authIssuer: String?,
         oauthClientId: String?,
-        stickerBaseUrl: String?,
+        storageBaseUrl: String?,
         mediaBaseUrl: String?,
+        stickerBaseUrl: String?,
+        nakoBaseUrl: String?,
     ) {
-        val cleanName = name.trim().ifEmpty { "Custom Nightcord" }
         val cleanChat = chatBaseUrl.trim().trimEnd('/')
         if (cleanChat.isBlank()) return
         val cleanOrigin = origin.trim().trimEnd('/').ifEmpty { cleanChat }
         val now = Clock.System.now().toEpochMilliseconds()
-        val id = "srv_${now.toString(36)}"
-        val profile = ServerProfile(
-            id = id,
-            name = cleanName,
-            chatBaseUrl = cleanChat,
-            origin = cleanOrigin,
-            authIssuer = authIssuer?.trim()?.trimEnd('/')?.ifEmpty { null },
-            oauthClientId = oauthClientId?.trim()?.ifEmpty { null },
-            stickerBaseUrl = stickerBaseUrl?.trim()?.trimEnd('/')?.ifEmpty { null },
-            mediaBaseUrl = mediaBaseUrl?.trim()?.trimEnd('/')?.ifEmpty { null },
-            isOfficial = false,
-            sortOrder = _state.value.servers.size,
-            createdAtMs = now,
-        )
+        val existing = existingId?.let { metaRepository.getServer(it) }
+        val profile = if (existing != null) {
+            existing.copy(
+                name = if (existing.isOfficial) existing.name else name.trim().ifEmpty { existing.name },
+                chatBaseUrl = if (existing.isOfficial) existing.chatBaseUrl else cleanChat,
+                origin = if (existing.isOfficial) existing.origin else cleanOrigin,
+                authIssuer = authIssuer?.trim()?.trimEnd('/')?.ifEmpty { null },
+                oauthClientId = oauthClientId?.trim()?.ifEmpty { null },
+                storageBaseUrl = storageBaseUrl?.trim()?.trimEnd('/')?.ifEmpty { null },
+                mediaBaseUrl = mediaBaseUrl?.trim()?.trimEnd('/')?.ifEmpty { null },
+                stickerBaseUrl = stickerBaseUrl?.trim()?.trimEnd('/')?.ifEmpty { null },
+                nakoBaseUrl = nakoBaseUrl?.trim()?.trimEnd('/')?.ifEmpty { null },
+            )
+        } else {
+            ServerProfile(
+                id = "srv_${now.toString(36)}",
+                name = name.trim().ifEmpty { "Custom Nightcord" },
+                chatBaseUrl = cleanChat,
+                origin = cleanOrigin,
+                authIssuer = authIssuer?.trim()?.trimEnd('/')?.ifEmpty { null },
+                oauthClientId = oauthClientId?.trim()?.ifEmpty { null },
+                storageBaseUrl = storageBaseUrl?.trim()?.trimEnd('/')?.ifEmpty { null },
+                mediaBaseUrl = mediaBaseUrl?.trim()?.trimEnd('/')?.ifEmpty { null },
+                stickerBaseUrl = stickerBaseUrl?.trim()?.trimEnd('/')?.ifEmpty { null },
+                nakoBaseUrl = nakoBaseUrl?.trim()?.trimEnd('/')?.ifEmpty { null },
+                isOfficial = false,
+                sortOrder = _state.value.servers.size,
+                createdAtMs = now,
+            )
+        }
         metaRepository.upsertServer(profile)
         val servers = metaRepository.getAllServers()
-        _state.update { it.copy(servers = servers, showAddServerDialog = false) }
-        selectServer(profile.id)
-    }
-
-    fun updateServerOAuthConfig(serverId: String, authIssuer: String?, oauthClientId: String?) {
-        val existing = metaRepository.getServer(serverId) ?: return
-        val updated = existing.copy(
-            authIssuer = authIssuer?.trim()?.trimEnd('/')?.ifEmpty { null },
-            oauthClientId = oauthClientId?.trim()?.ifEmpty { null },
-        )
-        metaRepository.upsertServer(updated)
-        val servers = metaRepository.getAllServers()
+        val wasEditingActive = existing != null && _state.value.activeServer.id == profile.id
         _state.update { current ->
             current.copy(
                 servers = servers,
-                activeServer = if (current.activeServer.id == serverId) updated else current.activeServer,
+                activeServer = if (wasEditingActive) profile else current.activeServer,
+                showServerDialog = false,
+                editingServerProfile = null,
+                serverTestBusy = false,
+                serverTestResult = null,
             )
+        }
+        if (existing == null) {
+            selectServer(profile.id)
+        } else if (wasEditingActive && existing.chatBaseUrl != profile.chatBaseUrl) {
+            activateAccountSession(profile, _state.value.activeSlot)
         }
     }
 
@@ -400,7 +479,14 @@ class TwilightAppStore(
         if (serverId == OfficialServerPresets.OFFICIAL_ID) return
         metaRepository.deleteServer(serverId)
         val servers = metaRepository.ensureDefaultServerSeeded()
-        _state.update { it.copy(servers = servers, showSettingsDialog = false) }
+        _state.update {
+            it.copy(
+                servers = servers,
+                showServerDialog = false,
+                editingServerProfile = null,
+                showSettingsDialog = false,
+            )
+        }
         if (_state.value.activeServer.id == serverId) {
             selectServer(servers.first().id)
         }
@@ -416,9 +502,11 @@ class TwilightAppStore(
         _state.update { it.copy(messageDensity = density) }
     }
 
-    fun openSettings(tab: SettingsTab = SettingsTab.APPEARANCE) {
+    fun openSettings(tab: SettingsTab = SettingsTab.MY_ACCOUNT) {
         if (tab == SettingsTab.VOICE_AUDIO) {
             voiceController.refreshAudioDevices()
+        } else if (tab == SettingsTab.STORAGE_ABOUT) {
+            refreshStorageStats()
         }
         _state.update { it.copy(showSettingsDialog = true, settingsTab = tab) }
     }
@@ -426,8 +514,58 @@ class TwilightAppStore(
     fun selectSettingsTab(tab: SettingsTab) {
         if (tab == SettingsTab.VOICE_AUDIO) {
             voiceController.refreshAudioDevices()
+        } else if (tab == SettingsTab.STORAGE_ABOUT) {
+            refreshStorageStats()
         }
         _state.update { it.copy(settingsTab = tab) }
+    }
+
+    fun updateChatDisplayPreferences(transform: (ChatDisplayPreferences) -> ChatDisplayPreferences) {
+        val next = transform(_state.value.chatDisplayPreferences)
+        metaRepository.setChatDisplayPreferences(next)
+        _state.update { it.copy(chatDisplayPreferences = next) }
+    }
+
+    fun refreshStorageStats() {
+        val slot = _state.value.activeSlot
+        val count = runCatching { cacheRepository.countAllMessages(slot) }.getOrDefault(0L)
+        _state.update { it.copy(cachedMessageCount = count) }
+    }
+
+    fun clearCurrentChannelCache() {
+        val current = _state.value
+        val (kind, id) = when (current.workspaceSection) {
+            WorkspaceSection.PUBLIC_ROOMS -> AccountCacheRepository.CHANNEL_ROOM to current.activeRoomId
+            WorkspaceSection.MANAGED_ROOMS -> {
+                val mid = current.activeManagedRoomId ?: return
+                AccountCacheRepository.CHANNEL_MANAGED_ROOM to mid
+            }
+            WorkspaceSection.DIRECT_MESSAGES -> {
+                val did = current.activeDmId ?: return
+                AccountCacheRepository.CHANNEL_DM to did
+            }
+        }
+        cacheRepository.clearChannelMessages(current.activeSlot, kind, id)
+        val remaining = runCatching { cacheRepository.countAllMessages(current.activeSlot) }.getOrDefault(0L)
+        _state.update {
+            it.copy(
+                messages = emptyList(),
+                cachedMessageCount = remaining,
+                statusBanner = "Cleared local cache for current channel",
+            )
+        }
+    }
+
+    fun clearAllLocalCache() {
+        val slot = _state.value.activeSlot
+        cacheRepository.clearAllMessages(slot)
+        _state.update {
+            it.copy(
+                messages = emptyList(),
+                cachedMessageCount = 0L,
+                statusBanner = "Cleared all locally cached messages for this account",
+            )
+        }
     }
 
     fun setAppLanguage(language: AppLanguage) {
@@ -458,7 +596,6 @@ class TwilightAppStore(
             it.copy(
                 guestNickname = saved,
                 accountsForServer = metaRepository.getAccountsForServer(server.id),
-                showSettingsDialog = false,
             )
         }
         if (!_state.value.isAuthenticated && _state.value.workspaceSection == WorkspaceSection.PUBLIC_ROOMS) {
@@ -1200,11 +1337,21 @@ class TwilightAppStore(
     }
 
     fun setShowJoinByInviteDialog(show: Boolean) {
+        if (show) {
+            openJoinRoomDialog(initialTab = 1)
+        } else {
+            setShowJoinRoomDialog(false)
+        }
+    }
+
+    fun openJoinRoomDialog(initialTab: Int = 0) {
         _state.update {
             it.copy(
-                showJoinByInviteDialog = show,
-                invitePreviewRoom = if (show) it.invitePreviewRoom else null,
-                invitePreviewError = if (show) it.invitePreviewError else null,
+                showJoinRoomDialog = true,
+                joinRoomInitialTab = initialTab.coerceIn(0, 1),
+                showJoinByInviteDialog = false,
+                invitePreviewRoom = null,
+                invitePreviewError = null,
                 invitePreviewBusy = false,
             )
         }
@@ -1280,6 +1427,7 @@ class TwilightAppStore(
                     state.copy(
                         invitePreviewBusy = false,
                         showJoinByInviteDialog = false,
+                        showJoinRoomDialog = false,
                         invitePreviewRoom = null,
                         myManagedRooms = nextRooms,
                     )
@@ -1760,9 +1908,118 @@ class TwilightAppStore(
         updateAlertPreferences { it.copy(dndUntilMs = until) }
     }
 
-    fun testAlertSound() {
+    fun setDndUntilTomorrow() {
+        val tz = TimeZone.currentSystemDefault()
+        val nowLdt = Instant.fromEpochMilliseconds(Clock.System.now().toEpochMilliseconds()).toLocalDateTime(tz)
+        val tomorrowStart = LocalDate(nowLdt.year, nowLdt.month, nowLdt.day)
+            .plus(DatePeriod(days = 1))
+            .atStartOfDayIn(tz)
+            .toEpochMilliseconds()
+        updateAlertPreferences { it.copy(dndUntilMs = tomorrowStart) }
+    }
+
+    fun setDndPermanent() {
+        updateAlertPreferences { it.copy(dndUntilMs = AlertPreferences.DND_PERMANENT_MS) }
+    }
+
+    fun previewAlertSound(cue: SoundCue = SoundCue.MENTION) {
         val prefs = _state.value.alertPreferences
-        PlatformSoundEffects.play(SoundCue.MENTION, prefs.soundVolume, bypassThrottle = true)
+        PlatformSoundEffects.play(cue, prefs.soundVolume, bypassThrottle = true)
+    }
+
+    fun testAlertSound() = previewAlertSound(SoundCue.MENTION)
+
+    fun toggleFollowMember(userId: String, displayName: String) {
+        if (userId.isBlank()) return
+        updateAlertPreferences { prefs ->
+            val updated = prefs.followedMembers.toMutableMap()
+            if (updated.containsKey(userId)) {
+                updated.remove(userId)
+            } else {
+                updated[userId] = FollowedMemberEntry(
+                    userId = userId,
+                    displayName = displayName.ifBlank { userId },
+                    online = true,
+                    offline = true,
+                )
+            }
+            prefs.copy(followedMembers = updated)
+        }
+    }
+
+    fun unfollowMember(userId: String) {
+        updateAlertPreferences { prefs ->
+            val updated = prefs.followedMembers.toMutableMap()
+            updated.remove(userId)
+            prefs.copy(followedMembers = updated)
+        }
+    }
+
+    fun setTimelineAtBottom(atBottom: Boolean) {
+        if (_state.value.isTimelineAtBottom != atBottom) {
+            _state.update { it.copy(isTimelineAtBottom = atBottom) }
+        }
+    }
+
+    fun resetAllRoomAlertOverrides() {
+        updateAlertPreferences { it.copy(roomOverrides = emptyMap()) }
+    }
+
+    private fun cancelPresenceDebounceJobs() {
+        presenceDebounceJobs.values.forEach { it.cancel() }
+        presenceDebounceJobs.clear()
+    }
+
+    private fun schedulePresenceAlert(
+        userId: String,
+        displayName: String,
+        online: Boolean,
+        channelKind: String,
+        channelId: String,
+        channelLabel: String,
+    ) {
+        if (userId.isBlank()) return
+        val current = _state.value
+        val selfId = if (current.isAuthenticated) current.activeSlot.accountKey else current.currentUser?.id
+        if (userId == selfId) return
+        val scope = accountScope ?: return
+        presenceDebounceJobs.remove(userId)?.cancel()
+        val delayMs = if (online) 2_000L else 15_000L
+        presenceDebounceJobs[userId] = scope.launch {
+            delay(delayMs)
+            presenceDebounceJobs.remove(userId)
+            val snapshot = _state.value
+            val now = Clock.System.now().toEpochMilliseconds()
+            val (showNotice, playSound) = snapshot.alertPreferences.shouldAlertPresence(userId, online, now)
+            if (!showNotice && !playSound) return@launch
+            if (playSound) {
+                PlatformSoundEffects.play(
+                    if (online) SoundCue.PRESENCE_ONLINE else SoundCue.PRESENCE_OFFLINE,
+                    snapshot.alertPreferences.soundVolume,
+                )
+            }
+            if (showNotice) {
+                val label = displayName.ifBlank { snapshot.alertPreferences.followedMembers[userId]?.displayName ?: userId }
+                val alert = InboxAlertItem(
+                    id = "presence:$userId:$online:$now",
+                    kind = if (online) AlertKind.PRESENCE_ONLINE else AlertKind.PRESENCE_OFFLINE,
+                    channelKind = channelKind,
+                    channelId = channelId,
+                    channelLabel = channelLabel,
+                    messageId = "",
+                    senderName = label,
+                    preview = if (online) "Online" else "Offline",
+                    timestampMs = now,
+                    unread = true,
+                )
+                _state.update { st ->
+                    st.copy(
+                        inboxAlerts = (listOf(alert) + st.inboxAlerts).take(60),
+                        activeAlertToast = alert,
+                    )
+                }
+            }
+        }
     }
 
     fun setShowInboxDialog(show: Boolean) {
@@ -1852,14 +2109,29 @@ class TwilightAppStore(
 
         val now = Clock.System.now().toEpochMilliseconds()
         val prefs = current.alertPreferences
-        if (!prefs.shouldAlert(kind, channelKey, now)) return
+        val activeChannelKey = when (current.workspaceSection) {
+            WorkspaceSection.PUBLIC_ROOMS -> "pub:${current.activeRoomId}"
+            WorkspaceSection.MANAGED_ROOMS -> "mgd:${current.activeManagedRoomId}"
+            WorkspaceSection.DIRECT_MESSAGES -> "dm:${current.activeDmId}"
+        }
+        val isActivelyViewingChannel = activeChannelKey == channelKey &&
+            current.isTimelineAtBottom &&
+            !current.showSettingsDialog
 
-        if (prefs.soundEnabled) {
-            val cue = if (kind == AlertKind.MESSAGE) SoundCue.MESSAGE else SoundCue.MENTION
+        val playSound = prefs.shouldPlaySound(kind, channelKey, now, isActivelyViewingChannel)
+        val showNotice = prefs.shouldShowNotice(kind, channelKey, now, isActivelyViewingChannel)
+
+        if (playSound) {
+            val cue = when (kind) {
+                AlertKind.MESSAGE -> SoundCue.MESSAGE
+                AlertKind.REPLY -> SoundCue.REPLY
+                AlertKind.EVERYONE -> SoundCue.EVERYONE
+                else -> SoundCue.MENTION
+            }
             PlatformSoundEffects.play(cue, prefs.soundVolume)
         }
 
-        if (kind != AlertKind.MESSAGE) {
+        if (kind != AlertKind.MESSAGE || showNotice) {
             val alert = InboxAlertItem(
                 id = "${message.messageId}:$now",
                 kind = kind,
@@ -1874,8 +2146,12 @@ class TwilightAppStore(
             )
             _state.update { state ->
                 state.copy(
-                    inboxAlerts = (listOf(alert) + state.inboxAlerts).take(60),
-                    activeAlertToast = alert,
+                    inboxAlerts = if (kind != AlertKind.MESSAGE) {
+                        (listOf(alert) + state.inboxAlerts).take(60)
+                    } else {
+                        state.inboxAlerts
+                    },
+                    activeAlertToast = if (showNotice) alert else state.activeAlertToast,
                 )
             }
         }
@@ -2387,9 +2663,21 @@ class TwilightAppStore(
 
     fun toggleMembersPane() = _state.update { it.copy(showMembersPane = !it.showMembersPane) }
     fun toggleStickerPicker() = _state.update { it.copy(showStickerPicker = !it.showStickerPicker) }
-    fun setShowAddServerDialog(show: Boolean) = _state.update { it.copy(showAddServerDialog = show) }
+    fun setShowAddServerDialog(show: Boolean) {
+        if (show) openAddServerDialog() else dismissServerDialog()
+    }
     fun setShowSettingsDialog(show: Boolean) = _state.update { it.copy(showSettingsDialog = show) }
-    fun setShowJoinRoomDialog(show: Boolean) = _state.update { it.copy(showJoinRoomDialog = show) }
+    fun setShowJoinRoomDialog(show: Boolean) {
+        _state.update {
+            it.copy(
+                showJoinRoomDialog = show,
+                showJoinByInviteDialog = false,
+                invitePreviewRoom = if (show) it.invitePreviewRoom else null,
+                invitePreviewError = if (show) it.invitePreviewError else null,
+                invitePreviewBusy = false,
+            )
+        }
+    }
     fun setShowAccountSwitcherDialog(show: Boolean) = _state.update { it.copy(showAccountSwitcherDialog = show) }
     fun setShowCreateManagedRoomDialog(show: Boolean) = _state.update { it.copy(showCreateManagedRoomDialog = show) }
     fun setShowQuickSwitcher(show: Boolean) = _state.update { it.copy(showQuickSwitcher = show) }
@@ -2754,9 +3042,31 @@ class TwilightAppStore(
             }
             is ChatRoomServerEvent.MemberJoined -> {
                 _state.update { it.copy(presence = it.presence.onMemberJoined(event.name, event.user)) }
+                val uid = event.user?.id?.takeIf { it.isNotBlank() }
+                if (uid != null) {
+                    schedulePresenceAlert(
+                        userId = uid,
+                        displayName = event.user.displayName.ifBlank { event.name },
+                        online = true,
+                        channelKind = AccountCacheRepository.CHANNEL_ROOM,
+                        channelId = roomId,
+                        channelLabel = "#${_state.value.activeRoom.name}",
+                    )
+                }
             }
             is ChatRoomServerEvent.MemberLeft -> {
                 _state.update { it.copy(presence = it.presence.onMemberLeft(event.name, event.user)) }
+                val uid = event.user?.id?.takeIf { it.isNotBlank() }
+                if (uid != null) {
+                    schedulePresenceAlert(
+                        userId = uid,
+                        displayName = event.user.displayName.ifBlank { event.name },
+                        online = false,
+                        channelKind = AccountCacheRepository.CHANNEL_ROOM,
+                        channelId = roomId,
+                        channelLabel = "#${_state.value.activeRoom.name}",
+                    )
+                }
             }
             is ChatRoomServerEvent.MemberProfileUpdated -> {
                 _state.update { it.copy(presence = it.presence.onMemberProfileUpdated(event.user)) }
@@ -2931,8 +3241,33 @@ class TwilightAppStore(
                 }
             }
             is ManagedRoomEvent.PresenceUpdated -> {
+                val prevOnline = _state.value.presence.onlineMembers.mapNotNull { it.id.takeIf(String::isNotBlank) }.toSet()
                 val members = event.members ?: (_state.value.presence.onlineMembers + _state.value.presence.offlineMembers)
-                _state.update { it.copy(presence = buildManagedPresence(event.onlineIds, members)) }
+                val nextPresence = buildManagedPresence(event.onlineIds, members)
+                _state.update { it.copy(presence = nextPresence) }
+                val roomLabel = "#${_state.value.activeManagedRoom?.name ?: roomId}"
+                val memberById = members.associateBy { it.id }
+                val nextOnline = event.onlineIds.toSet()
+                for (joinedId in nextOnline - prevOnline) {
+                    schedulePresenceAlert(
+                        userId = joinedId,
+                        displayName = memberById[joinedId]?.displayName ?: joinedId,
+                        online = true,
+                        channelKind = AccountCacheRepository.CHANNEL_MANAGED_ROOM,
+                        channelId = roomId,
+                        channelLabel = roomLabel,
+                    )
+                }
+                for (leftId in prevOnline - nextOnline) {
+                    schedulePresenceAlert(
+                        userId = leftId,
+                        displayName = memberById[leftId]?.displayName ?: leftId,
+                        online = false,
+                        channelKind = AccountCacheRepository.CHANNEL_MANAGED_ROOM,
+                        channelId = roomId,
+                        channelLabel = roomLabel,
+                    )
+                }
             }
             is ManagedRoomEvent.RoomChanged -> {
                 _state.update { current ->
@@ -3162,6 +3497,7 @@ class TwilightAppStore(
         nakoStreamJob?.cancel()
         nakoStreamJob = null
         collectorJobs.forEach { it.cancel() }
+        cancelPresenceDebounceJobs()
         collectorJobs.clear()
         publicSocket?.disconnect()
         managedSocket?.disconnect()

@@ -119,6 +119,16 @@ class AccountCacheRepository(
         queries.deleteMessagesByChannel(channelKind, channelId)
     }
 
+    fun countAllMessages(slotId: AccountSlotId): Long {
+        val queries = databaseManager.openAccountDatabase(slotId).accountCacheQueries
+        return queries.countAllMessages().executeAsOne()
+    }
+
+    fun clearAllMessages(slotId: AccountSlotId) {
+        val queries = databaseManager.openAccountDatabase(slotId).accountCacheQueries
+        queries.deleteAllMessages()
+    }
+
     /**
      * Returns messages ordered chronologically (oldest first) for chat timeline display.
      */

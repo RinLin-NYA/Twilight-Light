@@ -46,6 +46,7 @@ import moe.asahinahotaru.twilight.light.domain.state.SettingsTab
 import moe.asahinahotaru.twilight.light.domain.state.TwilightAppStore
 import moe.asahinahotaru.twilight.light.domain.state.TwilightUiState
 import moe.asahinahotaru.twilight.light.domain.state.WorkspaceSection
+import moe.asahinahotaru.twilight.light.protocol.alerts.AlertLevel
 import moe.asahinahotaru.twilight.light.protocol.chatroom.RoomConnectionState
 import moe.asahinahotaru.twilight.light.ui.components.UserAvatar
 import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
@@ -53,6 +54,11 @@ import moe.asahinahotaru.twilight.light.ui.kit.handCursor
 import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightColors
 import org.jetbrains.compose.resources.stringResource
 import twilight_light.shared.generated.resources.Res
+import twilight_light.shared.generated.resources.alert_level_all
+import twilight_light.shared.generated.resources.alert_level_default
+import twilight_light.shared.generated.resources.alert_level_mentions
+import twilight_light.shared.generated.resources.alert_level_muted
+import twilight_light.shared.generated.resources.channel_alert_level_menu
 import twilight_light.shared.generated.resources.dm_allow_incoming
 import twilight_light.shared.generated.resources.dm_hide_conversation
 import twilight_light.shared.generated.resources.dm_refuse_incoming
@@ -65,6 +71,7 @@ import twilight_light.shared.generated.resources.nav_managed_rooms_tab
 import twilight_light.shared.generated.resources.nav_members
 import twilight_light.shared.generated.resources.profile_view_action
 import twilight_light.shared.generated.resources.search_messages_title
+import twilight_light.shared.generated.resources.settings_tab_notifications_presence
 import twilight_light.shared.generated.resources.status_connected
 import twilight_light.shared.generated.resources.status_connecting
 import twilight_light.shared.generated.resources.status_disconnected
@@ -301,15 +308,86 @@ fun ChannelHeaderBar(
             }
         }
 
-        // Mentions & Replies Inbox bell button
+        // Channel Notification Level & Inbox bell dropdown
         val unreadInboxCount = state.inboxAlerts.count { it.unread }
-        HeaderIconButton(
-            icon = TwilightIcons.Notifications,
-            contentDescription = stringResource(Res.string.inbox_title),
-            active = state.showInboxDialog,
-            badgeCount = unreadInboxCount.takeIf { it > 0 },
-            onClick = { store.setShowInboxDialog(true) },
-        )
+        val currentChannelKey = when (state.workspaceSection) {
+            WorkspaceSection.PUBLIC_ROOMS -> "pub:${state.activeRoomId}"
+            WorkspaceSection.MANAGED_ROOMS -> "mgd:${state.activeManagedRoomId}"
+            WorkspaceSection.DIRECT_MESSAGES -> "dm:${state.activeDmId}"
+        }
+        val overrideLevel = state.alertPreferences.roomOverrides[currentChannelKey]
+        val effectiveLevel = state.alertPreferences.effectiveLevelFor(currentChannelKey)
+        var showBellMenu by remember { mutableStateOf(false) }
+        Box {
+            HeaderIconButton(
+                icon = if (effectiveLevel == AlertLevel.MUTED) TwilightIcons.NotificationsOff else TwilightIcons.Notifications,
+                contentDescription = stringResource(Res.string.channel_alert_level_menu),
+                active = state.showInboxDialog || showBellMenu,
+                tintOverride = if (effectiveLevel == AlertLevel.MUTED) colors.danger else null,
+                badgeCount = unreadInboxCount.takeIf { it > 0 },
+                onClick = { showBellMenu = true },
+            )
+            DropdownMenu(
+                expanded = showBellMenu,
+                onDismissRequest = { showBellMenu = false },
+                containerColor = colors.elevatedBg,
+            ) {
+                DropdownMenuItem(
+                    text = {
+                        val suffix = if (unreadInboxCount > 0) " ($unreadInboxCount)" else ""
+                        Text(
+                            text = "${stringResource(Res.string.inbox_title)}$suffix",
+                            color = colors.textPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    },
+                    onClick = {
+                        showBellMenu = false
+                        store.setShowInboxDialog(true)
+                    },
+                )
+                androidx.compose.material3.HorizontalDivider(color = colors.divider)
+                val levelOptions: List<Pair<AlertLevel?, String>> = listOf(
+                    null to stringResource(Res.string.alert_level_default),
+                    AlertLevel.ALL to stringResource(Res.string.alert_level_all),
+                    AlertLevel.MENTIONS_ONLY to stringResource(Res.string.alert_level_mentions),
+                    AlertLevel.MUTED to stringResource(Res.string.alert_level_muted),
+                )
+                for ((lvl, lvlLabel) in levelOptions) {
+                    val selected = overrideLevel == lvl
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = if (selected) "✓ $lvlLabel" else lvlLabel,
+                                color = when {
+                                    selected && lvl == AlertLevel.MUTED -> colors.danger
+                                    selected -> colors.accent
+                                    else -> colors.textPrimary
+                                },
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            )
+                        },
+                        onClick = {
+                            showBellMenu = false
+                            store.setRoomAlertLevel(currentChannelKey, lvl)
+                        },
+                    )
+                }
+                androidx.compose.material3.HorizontalDivider(color = colors.divider)
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = stringResource(Res.string.settings_tab_notifications_presence),
+                            color = colors.textSecondary,
+                        )
+                    },
+                    onClick = {
+                        showBellMenu = false
+                        store.openSettings(SettingsTab.NOTIFICATIONS_PRESENCE)
+                    },
+                )
+            }
+        }
 
         // In-room message search button (Ctrl/Cmd+F)
         HeaderIconButton(

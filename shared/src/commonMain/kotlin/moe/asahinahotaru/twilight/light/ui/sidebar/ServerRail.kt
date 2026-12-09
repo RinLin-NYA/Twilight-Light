@@ -33,16 +33,23 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -54,6 +61,8 @@ import org.jetbrains.compose.resources.stringResource
 import twilight_light.shared.generated.resources.Res
 import twilight_light.shared.generated.resources.nav_add_server_tooltip
 import twilight_light.shared.generated.resources.nav_dms_home_tooltip
+import twilight_light.shared.generated.resources.server_menu_add
+import twilight_light.shared.generated.resources.server_menu_edit
 
 /**
  * 72dp Discord-style vertical server rail with a dedicated top DMs & Friends icon
@@ -68,6 +77,7 @@ fun ServerRail(
     bottomDockPadding: Dp,
     onSelectDms: () -> Unit,
     onSelectServer: (String) -> Unit,
+    onEditServer: (ServerProfile) -> Unit = {},
     onAddServer: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -123,18 +133,52 @@ fun ServerRail(
                     .ifEmpty { "N" }
                     .uppercase()
 
-                RailIconSlot(
-                    selected = selected,
-                    selectedContainer = colors.accent,
-                    idleContainer = colors.elevatedBg,
-                    onClick = { onSelectServer(server.id) },
+                var showContextMenu by remember(server.id) { mutableStateOf(false) }
+                Box(
+                    modifier = Modifier.pointerInput(server.id) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
+                                    showContextMenu = true
+                                }
+                            }
+                        }
+                    },
                 ) {
-                    Text(
-                        text = monogram,
-                        color = if (selected) colors.onAccent else colors.textPrimary,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                    )
+                    RailIconSlot(
+                        selected = selected,
+                        selectedContainer = colors.accent,
+                        idleContainer = colors.elevatedBg,
+                        onClick = { onSelectServer(server.id) },
+                    ) {
+                        Text(
+                            text = monogram,
+                            color = if (selected) colors.onAccent else colors.textPrimary,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showContextMenu,
+                        onDismissRequest = { showContextMenu = false },
+                        containerColor = colors.elevatedBg,
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("${server.name} · ${stringResource(Res.string.server_menu_edit)}", color = colors.textPrimary) },
+                            onClick = {
+                                showContextMenu = false
+                                onEditServer(server)
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(Res.string.server_menu_add), color = colors.accent) },
+                            onClick = {
+                                showContextMenu = false
+                                onAddServer()
+                            },
+                        )
+                    }
                 }
             }
 

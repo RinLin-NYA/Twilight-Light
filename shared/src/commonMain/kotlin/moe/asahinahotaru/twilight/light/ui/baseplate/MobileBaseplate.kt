@@ -143,9 +143,13 @@ fun MobileBaseplate(
                             bottomDockPadding = bottomDockPadding,
                             onSelectDms = { store.selectWorkspaceSection(WorkspaceSection.DIRECT_MESSAGES) },
                             onSelectServer = store::selectServer,
+                            onEditServer = { server ->
+                                closeToCenter()
+                                store.openEditServerDialog(server)
+                            },
                             onAddServer = {
                                 closeToCenter()
-                                store.setShowAddServerDialog(true)
+                                store.openAddServerDialog()
                             },
                         )
                         ChannelSidebar(

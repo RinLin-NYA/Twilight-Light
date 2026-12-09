@@ -18,6 +18,10 @@ import kotlin.time.Clock
 enum class SoundCue {
     MESSAGE,
     MENTION,
+    REPLY,
+    EVERYONE,
+    PRESENCE_ONLINE,
+    PRESENCE_OFFLINE,
     VOICE_JOIN,
     VOICE_LEAVE,
     ROOM_ENTER,
@@ -47,6 +51,35 @@ object SoundPcmSynthesizer {
                     Tone(880.0, 0.075, 0.145),
                 ),
                 gain,
+            )
+            SoundCue.REPLY -> renderTones(
+                listOf(
+                    Tone(587.33, 0.0, 0.085),
+                    Tone(783.99, 0.065, 0.13),
+                ),
+                gain,
+            )
+            SoundCue.EVERYONE -> renderTones(
+                listOf(
+                    Tone(523.25, 0.0, 0.08),
+                    Tone(659.25, 0.06, 0.08),
+                    Tone(880.0, 0.12, 0.15),
+                ),
+                gain,
+            )
+            SoundCue.PRESENCE_ONLINE -> renderTones(
+                listOf(
+                    Tone(493.88, 0.0, 0.07),
+                    Tone(659.25, 0.055, 0.11),
+                ),
+                gain * 0.85f,
+            )
+            SoundCue.PRESENCE_OFFLINE -> renderTones(
+                listOf(
+                    Tone(587.33, 0.0, 0.075),
+                    Tone(440.0, 0.06, 0.11),
+                ),
+                gain * 0.8f,
             )
             SoundCue.VOICE_JOIN -> renderTones(
                 listOf(

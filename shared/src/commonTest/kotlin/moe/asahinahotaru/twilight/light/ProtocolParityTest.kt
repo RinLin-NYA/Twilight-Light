@@ -16,8 +16,16 @@ import moe.asahinahotaru.twilight.light.core.network.TwilightJson
 import moe.asahinahotaru.twilight.light.protocol.alerts.AlertKind
 import moe.asahinahotaru.twilight.light.protocol.alerts.AlertLevel
 import moe.asahinahotaru.twilight.light.protocol.alerts.AlertPreferences
+import moe.asahinahotaru.twilight.light.protocol.alerts.ChatDisplayPreferences
+import moe.asahinahotaru.twilight.light.protocol.alerts.FollowedMemberEntry
 import moe.asahinahotaru.twilight.light.protocol.alerts.MessageAlertClassifier
+import moe.asahinahotaru.twilight.light.protocol.alerts.MessageAlertMode
 import moe.asahinahotaru.twilight.light.protocol.alerts.MessageFoldPolicy
+import moe.asahinahotaru.twilight.light.protocol.alerts.PresenceWatchScope
+import moe.asahinahotaru.twilight.light.protocol.alerts.RoomInputKind
+import moe.asahinahotaru.twilight.light.protocol.alerts.RoomLinkParser
+import moe.asahinahotaru.twilight.light.protocol.alerts.SendShortcutMode
+import moe.asahinahotaru.twilight.light.protocol.alerts.TimestampFormatMode
 import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatRoomProtocol
 import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatRoomServerEvent
 import moe.asahinahotaru.twilight.light.protocol.chatroom.RoomVisibilityFrame
@@ -273,5 +281,72 @@ class ProtocolParityTest {
             assertTrue(samples.isNotEmpty(), "Expected PCM samples for $cue")
         }
         assertEquals(0, SoundPcmSynthesizer.synthesize(SoundCue.MENTION, volume = 0f).size)
+    }
+
+    @Test
+    fun fineGrainedAlertRulesPresenceWatchAndRoomLinkParser() {
+        val prefs = AlertPreferences(
+            soundEnabled = true,
+            soundVolume = 0.8f,
+            awayOnly = true,
+            defaultLevel = AlertLevel.ALL,
+            messageNoticeMode = MessageAlertMode.AWAY,
+            messageSoundMode = MessageAlertMode.AWAY,
+            replySound = true,
+            everyoneSound = false,
+            presenceScope = PresenceWatchScope.FOLLOWED,
+            onlineNotice = true,
+            onlineSound = true,
+            offlineNotice = true,
+            offlineSound = false,
+            followedMembers = mapOf(
+                "sekai:kanade" to FollowedMemberEntry("sekai:kanade", "Kanade", online = true, offline = true),
+            ),
+        )
+        // awayOnly suppresses sound while actively viewing channel
+        assertTrue(!prefs.shouldPlaySound(AlertKind.REPLY, "pub:general", nowMs = 1000L, isActivelyViewingChannel = true))
+        assertTrue(prefs.shouldPlaySound(AlertKind.REPLY, "pub:general", nowMs = 1000L, isActivelyViewingChannel = false))
+        assertTrue(!prefs.shouldPlaySound(AlertKind.EVERYONE, "pub:general", nowMs = 1000L, isActivelyViewingChannel = false))
+        assertTrue(!prefs.shouldShowNotice(AlertKind.MESSAGE, "pub:general", nowMs = 1000L, isActivelyViewingChannel = true))
+        assertTrue(prefs.shouldShowNotice(AlertKind.MESSAGE, "pub:general", nowMs = 1000L, isActivelyViewingChannel = false))
+
+        // Presence watching matches followed members only
+        assertEquals(true to true, prefs.shouldAlertPresence("sekai:kanade", online = true, nowMs = 1000L))
+        assertEquals(true to false, prefs.shouldAlertPresence("sekai:kanade", online = false, nowMs = 1000L))
+        assertEquals(false to false, prefs.shouldAlertPresence("sekai:stranger", online = true, nowMs = 1000L))
+
+        val permanentDnd = prefs.copy(dndUntilMs = AlertPreferences.DND_PERMANENT_MS)
+        assertTrue(permanentDnd.isDndPermanent())
+        assertEquals(false to false, permanentDnd.shouldAlertPresence("sekai:kanade", online = true, nowMs = 1000L))
+
+        // Room link parser
+        assertEquals("nightcord-default", RoomLinkParser.parsePublicRoomInput("nightcord-default"))
+        assertEquals(
+            "roleplay-sekai",
+            RoomLinkParser.parsePublicRoomInput("https://nightcord.de5.net/?chat=roleplay-sekai"),
+        )
+        assertEquals(
+            RoomInputKind.PUBLIC_OR_PRIVATE_ROOM,
+            RoomLinkParser.detectInputKind("https://nightcord.de5.net/?chat=nightcord-default"),
+        )
+        assertEquals(
+            RoomInputKind.MANAGED_INVITE,
+            RoomLinkParser.detectInputKind("https://nightcord.de5.net/?room=r_0123456789abcdef#invite=0123456789abcdef0123456789abcdef"),
+        )
+        assertEquals(
+            RoomInputKind.MANAGED_INVITE,
+            RoomLinkParser.detectInputKind("r_0123456789abcdef#0123456789abcdef0123456789abcdef"),
+        )
+
+        // ChatDisplayPreferences round-trip
+        val display = ChatDisplayPreferences(
+            foldLongMessages = false,
+            collapseCodeBlocksByDefault = true,
+            maskSpoilersByDefault = false,
+            sendShortcut = SendShortcutMode.CTRL_ENTER_TO_SEND,
+            timestampFormat = TimestampFormatMode.FULL_DATE_TIME,
+        )
+        val encoded = TwilightJson.encodeToString(ChatDisplayPreferences.serializer(), display)
+        assertEquals(display, TwilightJson.decodeFromString(ChatDisplayPreferences.serializer(), encoded))
     }
 }

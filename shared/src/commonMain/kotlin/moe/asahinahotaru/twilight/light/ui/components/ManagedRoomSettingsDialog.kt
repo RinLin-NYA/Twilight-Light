@@ -79,10 +79,6 @@ import twilight_light.shared.generated.resources.managed_room_discover_unlisted
 import twilight_light.shared.generated.resources.managed_room_invite_create
 import twilight_light.shared.generated.resources.managed_room_invite_created_hint
 import twilight_light.shared.generated.resources.managed_room_invite_empty
-import twilight_light.shared.generated.resources.managed_room_invite_join_button
-import twilight_light.shared.generated.resources.managed_room_invite_join_hint
-import twilight_light.shared.generated.resources.managed_room_invite_join_title
-import twilight_light.shared.generated.resources.managed_room_invite_preview
 import twilight_light.shared.generated.resources.managed_room_invite_revoke
 import twilight_light.shared.generated.resources.managed_room_join_invite
 import twilight_light.shared.generated.resources.managed_room_join_open
@@ -642,102 +638,6 @@ fun ManagedRoomSettingsDialog(
                                 }
                             }
                         }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun JoinByInviteDialog(
-    state: TwilightUiState,
-    store: TwilightAppStore,
-    onDismiss: () -> Unit,
-) {
-    val colors = LocalTwilightColors.current
-    var rawInvite by remember { mutableStateOf("") }
-
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            modifier = Modifier.widthIn(min = 320.dp, max = 460.dp).fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            color = colors.elevatedBg,
-            border = BorderStroke(1.dp, colors.divider),
-            shadowElevation = 12.dp,
-        ) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text(
-                    text = stringResource(Res.string.managed_room_invite_join_title),
-                    color = colors.textPrimary,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                )
-                OutlinedTextField(
-                    value = rawInvite,
-                    onValueChange = { rawInvite = it },
-                    placeholder = { Text(stringResource(Res.string.managed_room_invite_join_hint)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                state.invitePreviewError?.let { err ->
-                    Text(
-                        text = err,
-                        color = colors.danger,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-                state.invitePreviewRoom?.let { preview ->
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = colors.sidebarBg,
-                        border = BorderStroke(1.dp, colors.accent.copy(alpha = 0.4f)),
-                    ) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth().padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Text(
-                                text = preview.name,
-                                color = colors.textPrimary,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            if (preview.description.isNotBlank()) {
-                                Text(
-                                    text = preview.description,
-                                    color = colors.textSecondary,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    maxLines = 3,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TextButton(onClick = onDismiss) {
-                        Text(stringResource(Res.string.action_cancel))
-                    }
-                    OutlinedButton(
-                        enabled = rawInvite.isNotBlank() && !state.invitePreviewBusy,
-                        onClick = { store.previewManagedRoomInvite(rawInvite) },
-                    ) {
-                        Text(stringResource(Res.string.managed_room_invite_preview))
-                    }
-                    Spacer(modifier = Modifier.size(8.dp))
-                    Button(
-                        enabled = rawInvite.isNotBlank() && !state.invitePreviewBusy,
-                        onClick = { store.acceptManagedRoomInvite(rawInvite) },
-                    ) {
-                        Text(stringResource(Res.string.managed_room_invite_join_button))
                     }
                 }
             }

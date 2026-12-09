@@ -49,18 +49,17 @@ import moe.asahinahotaru.twilight.light.core.platform.ProvideAppLocale
 import moe.asahinahotaru.twilight.light.domain.state.TwilightAppStore
 import moe.asahinahotaru.twilight.light.domain.state.WorkspaceSection
 import moe.asahinahotaru.twilight.light.ui.components.AccountSwitcherDialog
-import moe.asahinahotaru.twilight.light.ui.components.AddServerDialog
 import moe.asahinahotaru.twilight.light.ui.components.CreateManagedRoomDialog
 import moe.asahinahotaru.twilight.light.ui.components.FloatingAlertToast
 import moe.asahinahotaru.twilight.light.ui.components.FullscreenImagePreviewDialog
 import moe.asahinahotaru.twilight.light.ui.components.InboxDialog
-import moe.asahinahotaru.twilight.light.ui.components.JoinByInviteDialog
 import moe.asahinahotaru.twilight.light.ui.components.JoinRoomDialog
 import moe.asahinahotaru.twilight.light.ui.components.ManagedRoomSettingsDialog
 import moe.asahinahotaru.twilight.light.ui.components.MessageSearchDialog
 import moe.asahinahotaru.twilight.light.ui.components.QuickSwitcherDialog
 import moe.asahinahotaru.twilight.light.ui.components.QuickSwitcherKind
 import moe.asahinahotaru.twilight.light.ui.components.RoleplaySelectorDialog
+import moe.asahinahotaru.twilight.light.ui.components.ServerProfileDialog
 import moe.asahinahotaru.twilight.light.ui.components.TimelineScrollRegistry
 import moe.asahinahotaru.twilight.light.ui.components.UserProfileDialog
 import moe.asahinahotaru.twilight.light.ui.components.VisibilityConsentDialog
@@ -246,18 +245,24 @@ fun TwilightMainScreen(
                             onDismiss = { store.setShowRoleplayDialog(false) },
                         )
                     }
-                    if (state.showAddServerDialog) {
-                        AddServerDialog(
-                            onDismiss = { store.setShowAddServerDialog(false) },
-                            onAdd = { name, chatUrl, origin, authIssuer, oauthClientId, stickerUrl, mediaUrl ->
-                                store.addServer(name, chatUrl, origin, authIssuer, oauthClientId, stickerUrl, mediaUrl)
-                            },
+                    if (state.showServerDialog) {
+                        ServerProfileDialog(
+                            existingServer = state.editingServerProfile,
+                            testBusy = state.serverTestBusy,
+                            testResult = state.serverTestResult,
+                            onTestConnection = store::testServerConnectivity,
+                            onSave = store::saveServerProfile,
+                            onDelete = store::deleteServer,
+                            onDismiss = store::dismissServerDialog,
                         )
                     }
                     if (state.showJoinRoomDialog) {
                         JoinRoomDialog(
+                            initialTab = state.joinRoomInitialTab,
+                            state = state,
+                            store = store,
                             onDismiss = { store.setShowJoinRoomDialog(false) },
-                            onJoin = { roomId -> store.selectRoom(roomId) },
+                            onJoinPublicRoom = { roomId -> store.selectRoom(roomId) },
                             onCreatePrivateRoom = store::createRandomPrivateRoom,
                         )
                     }
@@ -274,8 +279,10 @@ fun TwilightMainScreen(
                             serverName = state.activeServer.name,
                             activeSlot = state.activeSlot,
                             accounts = state.accountsForServer,
+                            guestNickname = state.guestNickname,
                             authBusy = state.authBusy,
                             onSwitchAccount = store::switchAccount,
+                            onSaveGuestNickname = store::updateGuestNickname,
                             onSignInSekaiPass = store::signInWithSekaiPass,
                             onSignOutAccount = store::signOutAccount,
                             onDismiss = { store.setShowAccountSwitcherDialog(false) },
@@ -303,13 +310,6 @@ fun TwilightMainScreen(
                                 onDismiss = { store.setShowManagedRoomSettingsDialog(false) },
                             )
                         }
-                    }
-                    if (state.showJoinByInviteDialog) {
-                        JoinByInviteDialog(
-                            state = state,
-                            store = store,
-                            onDismiss = { store.setShowJoinByInviteDialog(false) },
-                        )
                     }
                     state.activeProfileCard?.let { card ->
                         UserProfileDialog(

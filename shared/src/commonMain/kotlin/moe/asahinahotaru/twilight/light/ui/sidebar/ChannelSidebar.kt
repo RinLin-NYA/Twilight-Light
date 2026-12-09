@@ -41,6 +41,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -99,6 +101,9 @@ import twilight_light.shared.generated.resources.nav_lobby_managed_rooms
 import twilight_light.shared.generated.resources.nav_my_managed_rooms
 import twilight_light.shared.generated.resources.nav_official_rooms
 import twilight_light.shared.generated.resources.quick_switcher_button
+import twilight_light.shared.generated.resources.server_menu_add
+import twilight_light.shared.generated.resources.server_menu_edit
+import twilight_light.shared.generated.resources.server_menu_refresh
 
 /**
  * 16dp rounded channel/DM sidebar card.
@@ -126,48 +131,125 @@ fun ChannelSidebar(
         tonalElevation = 0.dp,
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Top 48dp header
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .padding(horizontal = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (isDmMode) stringResource(Res.string.nav_dm_tab) else state.activeServer.name,
-                        color = colors.textPrimary,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (isDmMode) {
-                        Text(
-                            text = state.activeServer.name,
-                            color = colors.textMuted,
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+            // Top 48dp header (clickable server dropdown menu when in Server mode)
+            var showServerMenu by remember { mutableStateOf(false) }
+            Box(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .then(
+                            if (!isDmMode) {
+                                Modifier.handCursor().clickable { showServerMenu = true }
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = if (isDmMode) stringResource(Res.string.nav_dm_tab) else state.activeServer.name,
+                                color = colors.textPrimary,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (!isDmMode) {
+                                Icon(
+                                    imageVector = TwilightIcons.ExpandMore,
+                                    contentDescription = stringResource(Res.string.server_menu_edit),
+                                    tint = colors.textMuted,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                        if (isDmMode) {
+                            Text(
+                                text = state.activeServer.name,
+                                color = colors.textMuted,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    if (!isDmMode) {
+                        SmallIconButton(
+                            icon = TwilightIcons.Refresh,
+                            contentDescription = stringResource(Res.string.server_menu_refresh),
+                            tint = colors.textMuted,
+                            onClick = store::refreshManagedRooms,
+                        )
+                    } else if (state.isAuthenticated) {
+                        SmallIconButton(
+                            icon = TwilightIcons.Refresh,
+                            contentDescription = null,
+                            tint = colors.textMuted,
+                            onClick = store::refreshSocialAndDms,
                         )
                     }
                 }
                 if (!isDmMode) {
-                    SmallIconButton(
-                        icon = TwilightIcons.Refresh,
-                        contentDescription = null,
-                        tint = colors.textMuted,
-                        onClick = store::refreshManagedRooms,
-                    )
-                } else if (state.isAuthenticated) {
-                    SmallIconButton(
-                        icon = TwilightIcons.Refresh,
-                        contentDescription = null,
-                        tint = colors.textMuted,
-                        onClick = store::refreshSocialAndDms,
-                    )
+                    DropdownMenu(
+                        expanded = showServerMenu,
+                        onDismissRequest = { showServerMenu = false },
+                        containerColor = colors.elevatedBg,
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(Res.string.server_menu_edit), color = colors.textPrimary) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = TwilightIcons.Settings,
+                                    contentDescription = null,
+                                    tint = colors.textSecondary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            },
+                            onClick = {
+                                showServerMenu = false
+                                store.openEditServerDialog(state.activeServer)
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(Res.string.server_menu_refresh), color = colors.textPrimary) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = TwilightIcons.Refresh,
+                                    contentDescription = null,
+                                    tint = colors.textSecondary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            },
+                            onClick = {
+                                showServerMenu = false
+                                store.refreshManagedRooms()
+                            },
+                        )
+                        HorizontalDivider(color = colors.divider)
+                        DropdownMenuItem(
+                            text = { Text(stringResource(Res.string.server_menu_add), color = colors.accent) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = TwilightIcons.Add,
+                                    contentDescription = null,
+                                    tint = colors.accent,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            },
+                            onClick = {
+                                showServerMenu = false
+                                store.openAddServerDialog()
+                            },
+                        )
+                    }
                 }
             }
 
