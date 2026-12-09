@@ -9,19 +9,19 @@
  */
 package moe.asahinahotaru.twilight.light.renderer.compose
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -29,12 +29,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SliderState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -47,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontFamily
@@ -62,14 +64,24 @@ import moe.asahinahotaru.twilight.light.renderer.ast.MessageSegment
 import moe.asahinahotaru.twilight.light.renderer.parser.SekaiMessageParser
 import moe.asahinahotaru.twilight.light.renderer.parser.SekaiResourceResolver
 import moe.asahinahotaru.twilight.light.storage.repository.CachedMessageModel
+import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightAnimatedVisibility
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightCompactActionChip
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightIconButton
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightIconButtonStyle
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightLoadingIndicator
 import moe.asahinahotaru.twilight.light.ui.kit.copyTextToPlatformClipboard
 import moe.asahinahotaru.twilight.light.ui.kit.handCursor
-import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightColors
+import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightExtendedColors
+import moe.asahinahotaru.twilight.light.ui.theme.parseHexColorArgb
 import org.jetbrains.compose.resources.stringResource
 import twilight_light.shared.generated.resources.Res
 import twilight_light.shared.generated.resources.action_copy
+import twilight_light.shared.generated.resources.audio_pause
+import twilight_light.shared.generated.resources.audio_play
 import twilight_light.shared.generated.resources.chat_reply_unknown
 import twilight_light.shared.generated.resources.chat_spoiler_tap
+import twilight_light.shared.generated.resources.image_download
 import twilight_light.shared.generated.resources.message_fold_collapse
 import twilight_light.shared.generated.resources.message_fold_expand
 
@@ -90,7 +102,7 @@ fun RichMessageView(
     modifier: Modifier = Modifier,
 ) {
     val parsed = remember(rawContent) { SekaiMessageParser.parse(rawContent) }
-    val colors = LocalTwilightColors.current
+    val colorScheme = MaterialTheme.colorScheme
     val uriHandler = LocalUriHandler.current
     val openExternalUrl: (String) -> Unit = { url ->
         if (url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true)) {
@@ -113,7 +125,7 @@ fun RichMessageView(
             contentScale = ContentScale.Fit,
             modifier = modifier
                 .size(128.dp)
-                .clip(RoundedCornerShape(10.dp)),
+                .clip(MaterialTheme.shapes.small),
         )
         return
     }
@@ -131,37 +143,44 @@ fun RichMessageView(
             } else {
                 lookupReplyMessage(reply.timestampMs)
             }
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(colors.sidebarBg)
-                    .then(
-                        if (referenced != null && onJumpToReply != null) {
-                            Modifier.handCursor().clickable { onJumpToReply(referenced.messageId) }
-                        } else {
-                            Modifier
-                        },
+            val replyContent: @Composable () -> Unit = {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = 3.dp, height = 16.dp)
+                            .clip(CircleShape)
+                            .background(colorScheme.primary),
                     )
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(width = 3.dp, height = 16.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(colors.accent),
+                    Text(
+                        text = if (referenced != null) {
+                            "${referenced.senderName}: ${referenced.content.take(50)}"
+                        } else {
+                            stringResource(Res.string.chat_reply_unknown)
+                        },
+                        color = colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (referenced != null && onJumpToReply != null) {
+                Surface(
+                    onClick = { onJumpToReply(referenced.messageId) },
+                    shape = MaterialTheme.shapes.extraSmall,
+                    color = colorScheme.surfaceContainer,
+                    modifier = Modifier.handCursor(),
+                    content = replyContent,
                 )
-                Text(
-                    text = if (referenced != null) {
-                        "${referenced.senderName}: ${referenced.content.take(50)}"
-                    } else {
-                        stringResource(Res.string.chat_reply_unknown)
-                    },
-                    color = colors.textSecondary,
-                    style = MaterialTheme.typography.labelSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+            } else {
+                Surface(
+                    shape = MaterialTheme.shapes.extraSmall,
+                    color = colorScheme.surfaceContainer,
+                    content = replyContent,
                 )
             }
         }
@@ -227,19 +246,20 @@ private fun RenderInlineSegment(
     onOpenUrl: (String) -> Unit,
     maskSpoilersByDefault: Boolean,
 ) {
-    val colors = LocalTwilightColors.current
+    val colorScheme = MaterialTheme.colorScheme
+    val extended = LocalTwilightExtendedColors.current
     when (segment) {
         is MessageSegment.PlainText -> {
             Text(
                 text = segment.text,
-                color = colors.textPrimary,
+                color = colorScheme.onSurface,
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
         is MessageSegment.Bold -> {
             Text(
                 text = segment.text,
-                color = colors.textPrimary,
+                color = colorScheme.onSurface,
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Bold,
             )
@@ -247,7 +267,7 @@ private fun RenderInlineSegment(
         is MessageSegment.Italic -> {
             Text(
                 text = segment.text,
-                color = colors.textPrimary,
+                color = colorScheme.onSurface,
                 style = MaterialTheme.typography.bodyMedium,
                 fontStyle = FontStyle.Italic,
             )
@@ -255,7 +275,7 @@ private fun RenderInlineSegment(
         is MessageSegment.Strikethrough -> {
             Text(
                 text = segment.text,
-                color = colors.textSecondary,
+                color = colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium,
                 textDecoration = TextDecoration.LineThrough,
             )
@@ -263,19 +283,19 @@ private fun RenderInlineSegment(
         is MessageSegment.InlineCode -> {
             Text(
                 text = segment.code,
-                color = colors.textPrimary,
+                color = colorScheme.onSurface,
                 fontFamily = FontFamily.Monospace,
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(colors.elevatedBg)
+                    .clip(MaterialTheme.shapes.extraSmall)
+                    .background(colorScheme.surfaceContainerHigh)
                     .padding(horizontal = 5.dp, vertical = 1.dp),
             )
         }
         is MessageSegment.Link -> {
             Text(
                 text = segment.label,
-                color = colors.accent,
+                color = colorScheme.primary,
                 style = MaterialTheme.typography.bodyMedium,
                 textDecoration = TextDecoration.Underline,
                 modifier = Modifier
@@ -287,7 +307,7 @@ private fun RenderInlineSegment(
             var revealed by remember(segment, maskSpoilersByDefault) {
                 mutableStateOf(!segment.spoiler || !maskSpoilersByDefault)
             }
-            val textColor = parseHexColor(segment.colorHex) ?: colors.textPrimary
+            val textColor = parseHexColor(segment.colorHex) ?: colorScheme.onSurface
             if (revealed) {
                 Text(
                     text = segment.text,
@@ -295,9 +315,9 @@ private fun RenderInlineSegment(
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = if (segment.spoiler) {
                         Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(colors.elevatedBg)
-                            .padding(horizontal = 4.dp, vertical = 1.dp)
+                            .clip(MaterialTheme.shapes.extraSmall)
+                            .background(colorScheme.surfaceContainerHigh)
+                            .padding(horizontal = 5.dp, vertical = 1.dp)
                     } else {
                         Modifier
                     },
@@ -305,11 +325,12 @@ private fun RenderInlineSegment(
             } else {
                 Text(
                     text = stringResource(Res.string.chat_spoiler_tap),
-                    color = colors.textMuted,
+                    color = colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(colors.elevatedBg)
+                        .clip(MaterialTheme.shapes.extraSmall)
+                        .background(colorScheme.surfaceContainerHighest)
+                        .handCursor()
                         .clickable { revealed = true }
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                 )
@@ -325,7 +346,7 @@ private fun RenderInlineSegment(
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
                     .size(28.dp)
-                    .clip(RoundedCornerShape(4.dp)),
+                    .clip(MaterialTheme.shapes.extraSmall),
             )
         }
         is MessageSegment.Emoji -> {
@@ -347,10 +368,12 @@ private fun RenderInlineSegment(
                 (typeLower == "user" && !currentUserId.isNullOrBlank() && segment.payload == currentUserId) ||
                 (typeLower == "user" && !currentDisplayName.isNullOrBlank() &&
                     segment.display?.equals(currentDisplayName, ignoreCase = true) == true)
-            val chipBg = if (isSelfMention) colors.idle.copy(alpha = 0.24f) else colors.accentMuted
-            val chipFg = if (isSelfMention) colors.idle else colors.accent
+            val chipBg = if (isSelfMention) extended.mentionContainer else colorScheme.primaryContainer
+            val chipFg = if (isSelfMention) extended.mentionIndicator else colorScheme.onPrimaryContainer
             val clickableMod = if (onMentionClick != null && typeLower == "user") {
-                Modifier.clickable { onMentionClick(segment) }
+                Modifier
+                    .handCursor()
+                    .clickable { onMentionClick(segment) }
             } else {
                 Modifier
             }
@@ -360,7 +383,7 @@ private fun RenderInlineSegment(
                 fontWeight = if (isSelfMention) FontWeight.Bold else FontWeight.SemiBold,
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(4.dp))
+                    .clip(MaterialTheme.shapes.extraSmall)
                     .background(chipBg)
                     .then(clickableMod)
                     .padding(horizontal = 5.dp, vertical = 1.dp),
@@ -369,7 +392,7 @@ private fun RenderInlineSegment(
         is MessageSegment.UnknownToken -> {
             Text(
                 text = segment.raw,
-                color = colors.textMuted,
+                color = colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall,
             )
         }
@@ -386,7 +409,7 @@ private fun RenderBlockSegment(
     collapseCodeBlocksByDefault: Boolean,
     maskSpoilersByDefault: Boolean,
 ) {
-    val colors = LocalTwilightColors.current
+    val colorScheme = MaterialTheme.colorScheme
     when (segment) {
         is MessageSegment.ImageItem -> {
             var revealed by remember(segment, maskSpoilersByDefault) {
@@ -404,22 +427,24 @@ private fun RenderBlockSegment(
                 16f / 9f
             }
             if (!revealed) {
-                Box(
+                Surface(
+                    onClick = { revealed = true },
                     modifier = Modifier
                         .widthIn(max = 320.dp)
                         .fillMaxWidth()
                         .heightIn(min = 100.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(colors.elevatedBg)
-                        .handCursor()
-                        .clickable { revealed = true },
-                    contentAlignment = Alignment.Center,
+                        .handCursor(),
+                    shape = MaterialTheme.shapes.small,
+                    color = colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, colorScheme.outlineVariant),
                 ) {
-                    Text(
-                        text = stringResource(Res.string.chat_spoiler_tap),
-                        color = colors.textSecondary,
-                        style = MaterialTheme.typography.labelMedium,
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = stringResource(Res.string.chat_spoiler_tap),
+                            color = colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
                 }
             } else {
                 AsyncImage(
@@ -430,8 +455,8 @@ private fun RenderBlockSegment(
                         .widthIn(max = 360.dp)
                         .fillMaxWidth()
                         .aspectRatio(ratio)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(colors.elevatedBg)
+                        .clip(MaterialTheme.shapes.small)
+                        .background(colorScheme.surfaceContainer)
                         .handCursor()
                         .clickable { onImageClick(fullUrl) },
                 )
@@ -455,88 +480,112 @@ private fun RenderBlockSegment(
                 val sizeLabel = segment.sizeKb?.let { kb ->
                     if (kb >= 1024.0) "${((kb / 1024.0) * 10).toInt() / 10.0} MB" else "${kb.toInt()} kB"
                 }
-                Row(
+                Surface(
+                    onClick = { onOpenUrl(downloadUrl) },
                     modifier = Modifier
                         .widthIn(max = 360.dp)
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(colors.elevatedBg)
-                        .border(1.dp, colors.divider, RoundedCornerShape(10.dp))
-                        .handCursor()
-                        .clickable { onOpenUrl(downloadUrl) }
-                        .padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        .handCursor(),
+                    shape = MaterialTheme.shapes.small,
+                    color = colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, colorScheme.outlineVariant),
                 ) {
-                    Text(
-                        text = mimeEmoji(segment.mimeType),
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = segment.title ?: segment.name,
-                            color = colors.textPrimary,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = listOfNotNull(segment.artist, segment.mimeType, sizeLabel).joinToString(" · "),
-                            color = colors.textMuted,
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(MaterialTheme.shapes.extraSmall)
+                                .background(colorScheme.surfaceContainerHigh),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = mimeIcon(segment.mimeType),
+                                contentDescription = null,
+                                tint = colorScheme.primary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = segment.title ?: segment.name,
+                                color = colorScheme.onSurface,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = listOfNotNull(segment.artist, segment.mimeType, sizeLabel).joinToString(" · "),
+                                color = colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Icon(
+                            imageVector = TwilightIcons.Download,
+                            contentDescription = stringResource(Res.string.image_download),
+                            tint = colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
                         )
                     }
                 }
             }
         }
         is MessageSegment.EmbedCard -> {
-            val stripeColor = parseHexColor(segment.colorHex) ?: colors.accent
-            Row(
+            val stripeColor = parseHexColor(segment.colorHex) ?: colorScheme.primary
+            Surface(
+                onClick = { onOpenUrl(segment.url) },
                 modifier = Modifier
                     .widthIn(max = 400.dp)
                     .fillMaxWidth()
-                    .height(IntrinsicSize.Min)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(colors.elevatedBg)
-                    .handCursor()
-                    .clickable { onOpenUrl(segment.url) },
+                    .handCursor(),
+                shape = MaterialTheme.shapes.small,
+                color = colorScheme.surfaceContainer,
             ) {
-                Box(
+                Row(
                     modifier = Modifier
-                        .width(4.dp)
-                        .fillMaxHeight()
-                        .background(stripeColor),
-                )
-                Column(
-                    modifier = Modifier.padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min),
                 ) {
-                    segment.domain?.let { domain ->
-                        Text(
-                            text = domain,
-                            color = colors.textMuted,
-                            style = MaterialTheme.typography.labelSmall,
-                        )
-                    }
-                    Text(
-                        text = segment.title ?: segment.url,
-                        color = colors.accent,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
+                    Box(
+                        modifier = Modifier
+                            .width(4.dp)
+                            .fillMaxHeight()
+                            .background(stripeColor),
                     )
-                    segment.description?.let { desc ->
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        segment.domain?.let { domain ->
+                            Text(
+                                text = domain,
+                                color = colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
                         Text(
-                            text = desc,
-                            color = colors.textSecondary,
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 3,
+                            text = segment.title ?: segment.url,
+                            color = colorScheme.primary,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        segment.description?.let { desc ->
+                            Text(
+                                text = desc,
+                                color = colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
@@ -545,64 +594,70 @@ private fun RenderBlockSegment(
             var isCollapsed by remember(segment, collapseCodeBlocksByDefault) {
                 mutableStateOf(segment.collapsed || collapseCodeBlocksByDefault)
             }
-            Column(
+            Surface(
                 modifier = Modifier
                     .widthIn(max = 560.dp)
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(colors.railBg)
-                    .border(1.dp, colors.divider, RoundedCornerShape(8.dp))
-                    .padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                    .fillMaxWidth(),
+                shape = MaterialTheme.shapes.small,
+                color = colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, colorScheme.outlineVariant),
             ) {
-                val header = listOfNotNull(segment.fileName, segment.language.takeIf { it != "plain" })
-                    .joinToString(" · ")
-                    .ifBlank { "code" }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Text(
-                        text = header,
-                        color = colors.textMuted,
-                        style = MaterialTheme.typography.labelSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (segment.collapsed || segment.code.count { it == '\n' } >= 4) {
-                            Text(
-                                text = if (isCollapsed) {
-                                    stringResource(Res.string.message_fold_expand)
-                                } else {
-                                    stringResource(Res.string.message_fold_collapse)
-                                },
-                                color = colors.accent,
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier
-                                    .handCursor()
-                                    .clickable { isCollapsed = !isCollapsed },
+                    val header = listOfNotNull(segment.fileName, segment.language.takeIf { it != "plain" })
+                        .joinToString(" · ")
+                        .ifBlank { "code" }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = header,
+                            color = colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (segment.collapsed || segment.code.count { it == '\n' } >= 4) {
+                                TwilightCompactActionChip(
+                                    label = if (isCollapsed) {
+                                        stringResource(Res.string.message_fold_expand)
+                                    } else {
+                                        stringResource(Res.string.message_fold_collapse)
+                                    },
+                                    onClick = { isCollapsed = !isCollapsed },
+                                )
+                            }
+                            TwilightCompactActionChip(
+                                label = stringResource(Res.string.action_copy),
+                                icon = TwilightIcons.ContentCopy,
+                                onClick = { copyTextToPlatformClipboard(segment.code) },
                             )
                         }
+                    }
+                    TwilightAnimatedVisibility(
+                        visible = !isCollapsed,
+                        expandVertically = true,
+                        fast = true,
+                    ) {
                         Text(
-                            text = stringResource(Res.string.action_copy),
-                            color = colors.textSecondary,
-                            style = MaterialTheme.typography.labelSmall,
-                            modifier = Modifier
-                                .handCursor()
-                                .clickable { copyTextToPlatformClipboard(segment.code) },
+                            text = segment.code,
+                            color = colorScheme.onSurface,
+                            fontFamily = FontFamily.Monospace,
+                            style = MaterialTheme.typography.bodySmall,
                         )
                     }
-                }
-                if (!isCollapsed) {
-                    Text(
-                        text = segment.code,
-                        color = colors.textPrimary,
-                        fontFamily = FontFamily.Monospace,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
                 }
             }
         }
@@ -618,12 +673,12 @@ private fun RenderBlockSegment(
                     modifier = Modifier
                         .width(3.dp)
                         .fillMaxHeight()
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(colors.textMuted.copy(alpha = 0.65f)),
+                        .clip(CircleShape)
+                        .background(colorScheme.outline.copy(alpha = 0.7f)),
                 )
                 Text(
                     text = segment.text,
-                    color = colors.textSecondary,
+                    color = colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.weight(1f),
                 )
@@ -637,25 +692,25 @@ private fun parseHexColor(hex: String?): Color? {
     val clean = hex?.removePrefix("#")?.trim() ?: return null
     val normalized = when (clean.length) {
         3 -> clean.map { "$it$it" }.joinToString("")
-        6 -> clean
-        8 -> clean
+        6, 8 -> clean
         else -> return null
     }
-    val value = normalized.toLongOrNull(16) ?: return null
-    return if (normalized.length == 6) {
-        Color((0xFF000000L or value).toInt())
-    } else {
-        Color(value.toInt())
-    }
+    val argb = parseHexColorArgb(normalized) ?: return null
+    return Color(argb.toInt())
 }
 
-private fun mimeEmoji(mime: String): String = when {
-    mime.startsWith("audio/") -> "🎵"
-    mime.startsWith("image/") -> "🖼"
-    mime == "application/pdf" -> "📄"
-    mime.contains("zip") || mime.contains("compressed") -> "📦"
-    mime.startsWith("text/") || mime.contains("json") || mime.contains("javascript") -> "💻"
-    else -> "📎"
+@Composable
+private fun mimeIcon(mime: String): ImageVector = when {
+    mime.startsWith("audio/", ignoreCase = true) -> TwilightIcons.AudioFile
+    mime.startsWith("video/", ignoreCase = true) -> TwilightIcons.VideoFile
+    mime.startsWith("image/", ignoreCase = true) -> TwilightIcons.Image
+    mime == "application/pdf" -> TwilightIcons.Description
+    mime.contains("zip", ignoreCase = true) || mime.contains("compressed", ignoreCase = true) ->
+        TwilightIcons.FolderZip
+    mime.startsWith("text/", ignoreCase = true) ||
+        mime.contains("json", ignoreCase = true) ||
+        mime.contains("javascript", ignoreCase = true) -> TwilightIcons.Terminal
+    else -> TwilightIcons.AttachFile
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -666,7 +721,7 @@ private fun InlineAudioPlayerCard(
     downloadUrl: String,
     onOpenUrl: (String) -> Unit,
 ) {
-    val colors = LocalTwilightColors.current
+    val colorScheme = MaterialTheme.colorScheme
     val playback by PlatformAudioPlayer.state.collectAsState()
     val isThis = playback.activeUrl == audioUrl
     val isPlaying = isThis && playback.isPlaying
@@ -684,101 +739,112 @@ private fun InlineAudioPlayerCard(
         sliderState.value = progress
     }
 
-    Column(
+    Surface(
         modifier = Modifier
             .widthIn(max = 380.dp)
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(colors.elevatedBg)
-            .border(1.dp, if (isPlaying) colors.accent.copy(alpha = 0.55f) else colors.divider, RoundedCornerShape(12.dp))
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+            .fillMaxWidth(),
+        shape = MaterialTheme.shapes.small,
+        color = colorScheme.surfaceContainer,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isPlaying) colorScheme.primary.copy(alpha = 0.55f) else colorScheme.outlineVariant,
+        ),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(if (isPlaying) colors.accent else colors.accentMuted)
-                    .handCursor()
-                    .clickable { PlatformAudioPlayer.togglePlayPause(audioUrl) },
-                contentAlignment = Alignment.Center,
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 if (isBuffering) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = colors.accent,
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        TwilightLoadingIndicator(
+                            size = 24.dp,
+                            color = colorScheme.onPrimaryContainer,
+                        )
+                    }
                 } else {
-                    Text(
-                        text = if (isPlaying) "⏸" else "▶",
-                        color = if (isPlaying) colors.onAccent else colors.accent,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
+                    TwilightIconButton(
+                        onClick = { PlatformAudioPlayer.togglePlayPause(audioUrl) },
+                        icon = if (isPlaying) TwilightIcons.Pause else TwilightIcons.PlayArrow,
+                        contentDescription = stringResource(
+                            if (isPlaying) Res.string.audio_pause else Res.string.audio_play,
+                        ),
+                        style = if (isPlaying) TwilightIconButtonStyle.FILLED else TwilightIconButtonStyle.TONAL,
+                        containerColor = if (isPlaying) colorScheme.primary else colorScheme.primaryContainer,
+                        tint = if (isPlaying) colorScheme.onPrimary else colorScheme.onPrimaryContainer,
                     )
                 }
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = segment.title ?: segment.name,
-                    color = colors.textPrimary,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                val meta = listOfNotNull(
-                    segment.artist,
-                    if (durationMs > 0L) "${formatAudioClock(positionMs)} / ${formatAudioClock(durationMs)}" else null,
-                ).joinToString(" · ")
-                if (meta.isNotBlank()) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = meta,
-                        color = colors.textMuted,
-                        style = MaterialTheme.typography.labelSmall,
+                        text = segment.title ?: segment.name,
+                        color = colorScheme.onSurface,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    val meta = listOfNotNull(
+                        segment.artist,
+                        if (durationMs > 0L) "${formatAudioClock(positionMs)} / ${formatAudioClock(durationMs)}" else null,
+                    ).joinToString(" · ")
+                    if (meta.isNotBlank()) {
+                        Text(
+                            text = meta,
+                            color = colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
+                TwilightIconButton(
+                    onClick = { onOpenUrl(downloadUrl) },
+                    icon = TwilightIcons.Download,
+                    contentDescription = stringResource(Res.string.image_download),
+                    style = TwilightIconButtonStyle.TONAL,
+                    compact = true,
+                )
             }
-            Text(
-                text = "↓",
-                color = colors.textSecondary,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(colors.sidebarBg)
-                    .handCursor()
-                    .clickable { onOpenUrl(downloadUrl) }
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-            )
-        }
 
-        if (isThis && durationMs > 0L) {
-            Slider(
-                state = sliderState,
-                onValueChange = { next ->
-                    sliderState.value = next
-                    PlatformAudioPlayer.seekTo((next * durationMs).toLong())
-                },
-                modifier = Modifier.fillMaxWidth().height(24.dp),
-            )
-        }
+            if (isThis && durationMs > 0L) {
+                Slider(
+                    state = sliderState,
+                    onValueChange = { next ->
+                        sliderState.value = next
+                        PlatformAudioPlayer.seekTo((next * durationMs).toLong())
+                    },
+                    colors = SliderDefaults.colors(
+                        thumbColor = colorScheme.primary,
+                        activeTrackColor = colorScheme.primary,
+                        inactiveTrackColor = colorScheme.surfaceContainerHighest,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(24.dp),
+                )
+            }
 
-        if (isThis && !playback.error.isNullOrBlank()) {
-            Text(
-                text = playback.error.orEmpty(),
-                color = colors.danger,
-                style = MaterialTheme.typography.labelSmall,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+            if (isThis && !playback.error.isNullOrBlank()) {
+                Text(
+                    text = playback.error.orEmpty(),
+                    color = colorScheme.error,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }

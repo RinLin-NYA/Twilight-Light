@@ -9,9 +9,6 @@
  */
 package moe.asahinahotaru.twilight.light.ui.components
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -23,7 +20,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -38,17 +34,21 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SearchBar
+import androidx.compose.material3.SearchBarDefaults
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberSearchBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -60,15 +60,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
@@ -78,10 +74,14 @@ import moe.asahinahotaru.twilight.light.protocol.emoji.EmojiCatalogRegistry
 import moe.asahinahotaru.twilight.light.protocol.emoji.EmojiEntry
 import moe.asahinahotaru.twilight.light.protocol.sticker.StickerEntry
 import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightIconButton
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightIconButtonStyle
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightLoadingIndicator
 import moe.asahinahotaru.twilight.light.ui.kit.handCursor
-import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightColors
+import moe.asahinahotaru.twilight.light.ui.theme.LocalReduceMotion
 import org.jetbrains.compose.resources.stringResource
 import twilight_light.shared.generated.resources.Res
+import twilight_light.shared.generated.resources.action_clear
 import twilight_light.shared.generated.resources.action_close
 import twilight_light.shared.generated.resources.emoji_search_placeholder
 import twilight_light.shared.generated.resources.picker_tab_emojis
@@ -93,6 +93,7 @@ import twilight_light.shared.generated.resources.sticker_search_placeholder
 /**
  * Material 3 Expressive floating Sticker & Emoji picker popup card displayed above the composer bar.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StickerPickerPanel(
     stickers: List<StickerEntry>,
@@ -104,8 +105,9 @@ fun StickerPickerPanel(
     onDismiss: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    val colors = LocalTwilightColors.current
-    var activeTab by remember { mutableIntStateOf(0) } // 0 = Stickers, 1 = Emojis
+    val colorScheme = MaterialTheme.colorScheme
+    val reduceMotion = LocalReduceMotion.current
+    var activeTab by remember { mutableIntStateOf(0) }
     var query by remember { mutableStateOf("") }
     val searchState = rememberTextFieldState(initialText = "")
     var selectedStickerCategory by remember { mutableStateOf<String?>(null) }
@@ -147,10 +149,6 @@ fun StickerPickerPanel(
         }
     }
 
-    val cardShape = RoundedCornerShape(22.dp)
-    val cardBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(
-        alpha = if (colors.isDark) 0.18f else 0.30f,
-    )
     val sizeModifier = if (isTouchPlatform) {
         Modifier
             .widthIn(max = 400.dp)
@@ -164,9 +162,9 @@ fun StickerPickerPanel(
 
     Surface(
         modifier = modifier.then(sizeModifier),
-        shape = cardShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, cardBorderColor),
+        shape = MaterialTheme.shapes.large,
+        color = colorScheme.surfaceContainerHigh,
+        contentColor = colorScheme.onSurface,
         shadowElevation = 14.dp,
     ) {
         Column(
@@ -175,145 +173,95 @@ fun StickerPickerPanel(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            // Pill segmented tab switcher (Stickers / Emojis) + optional close button
+            // Native M3 SingleChoiceSegmentedButtonRow tab switcher + optional close button
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(40.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                        .padding(3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    listOf(
-                        0 to stringResource(Res.string.picker_tab_stickers),
-                        1 to stringResource(Res.string.picker_tab_emojis),
-                    ).forEach { (tabIdx, label) ->
-                        val selected = activeTab == tabIdx
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .clip(CircleShape)
-                                .background(
-                                    if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                val tabs = listOf(
+                    stringResource(Res.string.picker_tab_stickers),
+                    stringResource(Res.string.picker_tab_emojis),
+                )
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.weight(1f)) {
+                    tabs.forEachIndexed { idx, label ->
+                        SegmentedButton(
+                            selected = activeTab == idx,
+                            onClick = { activeTab = idx },
+                            shape = SegmentedButtonDefaults.itemShape(index = idx, count = tabs.size),
+                            modifier = Modifier.handCursor(),
+                            label = {
+                                Text(
+                                    text = label,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
-                                .handCursor()
-                                .clickable { activeTab = tabIdx },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = label,
-                                color = if (selected) {
-                                    MaterialTheme.colorScheme.onPrimary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
+                            },
+                        )
                     }
                 }
 
                 if (onDismiss != null) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                            .handCursor()
-                            .clickable(onClick = onDismiss),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = TwilightIcons.Close,
-                            contentDescription = stringResource(Res.string.action_close),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
+                    TwilightIconButton(
+                        onClick = onDismiss,
+                        icon = TwilightIcons.Close,
+                        contentDescription = stringResource(Res.string.action_close),
+                        style = TwilightIconButtonStyle.TONAL,
+                        compact = true,
+                    )
                 }
             }
 
-            // Compact MD3 Expressive pill search bar
-            Surface(
+            // Native Material 3 SearchBar input
+            val pickerSearchBarState = rememberSearchBarState()
+            SearchBar(
+                state = pickerSearchBarState,
                 modifier = Modifier.fillMaxWidth(),
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHighest,
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(40.dp)
-                        .padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Icon(
-                        imageVector = TwilightIcons.Search,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(17.dp),
-                    )
-                    Box(
-                        modifier = Modifier.weight(1f),
-                        contentAlignment = Alignment.CenterStart,
-                    ) {
-                        if (searchState.text.isEmpty()) {
+                colors = SearchBarDefaults.colors(containerColor = colorScheme.surfaceContainerHighest),
+                inputField = {
+                    SearchBarDefaults.InputField(
+                        textFieldState = searchState,
+                        searchBarState = pickerSearchBarState,
+                        onSearch = {},
+                        placeholder = {
                             Text(
                                 text = if (activeTab == 0) {
                                     stringResource(Res.string.sticker_search_placeholder)
                                 } else {
                                     stringResource(Res.string.emoji_search_placeholder)
                                 },
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                                style = MaterialTheme.typography.bodyMedium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                        }
-                        BasicTextField(
-                            state = searchState,
-                            lineLimits = TextFieldLineLimits.SingleLine,
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                color = MaterialTheme.colorScheme.onSurface,
-                            ),
-                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                    if (searchState.text.isNotEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .size(22.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                .handCursor()
-                                .clickable {
-                                    searchState.setTextAndPlaceCursorAtEnd("")
-                                    query = ""
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
+                        },
+                        leadingIcon = {
                             Icon(
-                                imageVector = TwilightIcons.Close,
-                                contentDescription = stringResource(Res.string.action_close),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(13.dp),
+                                imageVector = TwilightIcons.Search,
+                                contentDescription = null,
+                                tint = colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
                             )
-                        }
-                    }
-                }
-            }
+                        },
+                        trailingIcon = if (searchState.text.isNotEmpty()) {
+                            {
+                                TwilightIconButton(
+                                    onClick = {
+                                        searchState.clearText()
+                                        query = ""
+                                    },
+                                    icon = TwilightIcons.Close,
+                                    contentDescription = stringResource(Res.string.action_clear),
+                                    compact = true,
+                                    iconSize = 15.dp,
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                    )
+                },
+            )
 
             // Category filter pills
             val activeCategories = if (activeTab == 0) stickerCategories else emojiCategories
@@ -324,10 +272,21 @@ fun StickerPickerPanel(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     if (!isTouchPlatform) {
-                        CategoryScrollButton(
-                            symbol = "‹",
+                        TwilightIconButton(
+                            onClick = {
+                                coroutineScope.launch {
+                                    if (reduceMotion) {
+                                        categoryRowState.scrollBy(-180f)
+                                    } else {
+                                        categoryRowState.animateScrollBy(-180f)
+                                    }
+                                }
+                            },
+                            icon = TwilightIcons.ChevronLeft,
+                            contentDescription = null,
+                            tooltip = null,
                             enabled = categoryRowState.canScrollBackward,
-                            onClick = { coroutineScope.launch { categoryRowState.animateScrollBy(-180f) } },
+                            compact = true,
                         )
                     }
                     LazyRow(
@@ -383,10 +342,11 @@ fun StickerPickerPanel(
                                 },
                                 shape = CircleShape,
                                 colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                    selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    selectedContainerColor = colorScheme.secondaryContainer,
+                                    selectedLabelColor = colorScheme.onSecondaryContainer,
                                 ),
                                 label = { Text(stringResource(Res.string.sticker_all_category)) },
+                                modifier = Modifier.handCursor(),
                             )
                         }
                         items(activeCategories) { category ->
@@ -403,18 +363,30 @@ fun StickerPickerPanel(
                                 },
                                 shape = CircleShape,
                                 colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                    selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    selectedContainerColor = colorScheme.secondaryContainer,
+                                    selectedLabelColor = colorScheme.onSecondaryContainer,
                                 ),
                                 label = { Text(label) },
+                                modifier = Modifier.handCursor(),
                             )
                         }
                     }
                     if (!isTouchPlatform) {
-                        CategoryScrollButton(
-                            symbol = "›",
+                        TwilightIconButton(
+                            onClick = {
+                                coroutineScope.launch {
+                                    if (reduceMotion) {
+                                        categoryRowState.scrollBy(180f)
+                                    } else {
+                                        categoryRowState.animateScrollBy(180f)
+                                    }
+                                }
+                            },
+                            icon = TwilightIcons.ChevronRight,
+                            contentDescription = null,
+                            tooltip = null,
                             enabled = categoryRowState.canScrollForward,
-                            onClick = { coroutineScope.launch { categoryRowState.animateScrollBy(180f) } },
+                            compact = true,
                         )
                     }
                 }
@@ -423,13 +395,15 @@ fun StickerPickerPanel(
             // Sticker or Emoji Grid
             if (activeTab == 0) {
                 if (loading && stickers.isEmpty()) {
-                    Box(
+                    Column(
                         modifier = Modifier.fillMaxWidth().weight(1f),
-                        contentAlignment = Alignment.Center,
+                        verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
+                        TwilightLoadingIndicator(size = 32.dp)
                         Text(
                             text = stringResource(Res.string.sticker_loading),
-                            color = colors.textMuted,
+                            color = colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
@@ -442,28 +416,30 @@ fun StickerPickerPanel(
                         modifier = Modifier.fillMaxWidth().weight(1f),
                     ) {
                         items(filteredStickers, key = { it.code }) { sticker ->
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceContainer)
-                                    .handCursor()
-                                    .clickable { onSelect(sticker) }
-                                    .padding(6.dp),
+                            Surface(
+                                onClick = { onSelect(sticker) },
+                                modifier = Modifier.handCursor(),
+                                shape = MaterialTheme.shapes.small,
+                                color = colorScheme.surfaceContainer,
+                                contentColor = colorScheme.onSurfaceVariant,
                             ) {
-                                AsyncImage(
-                                    model = sticker.imageUrl,
-                                    contentDescription = sticker.label,
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier.size(48.dp),
-                                )
-                                Text(
-                                    text = sticker.label,
-                                    color = colors.textMuted,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier.padding(6.dp),
+                                ) {
+                                    AsyncImage(
+                                        model = sticker.imageUrl,
+                                        contentDescription = sticker.label,
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier.size(48.dp),
+                                    )
+                                    Text(
+                                        text = sticker.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
                         }
                     }
@@ -477,50 +453,29 @@ fun StickerPickerPanel(
                     modifier = Modifier.fillMaxWidth().weight(1f),
                 ) {
                     items(filteredEmojis, key = { "${it.category}:${it.shortcode}" }) { emoji ->
-                        Box(
+                        Surface(
+                            onClick = { onSelectEmoji(emoji) },
                             modifier = Modifier
                                 .size(44.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(MaterialTheme.colorScheme.surfaceContainer)
-                                .handCursor()
-                                .clickable { onSelectEmoji(emoji) }
-                                .padding(6.dp),
-                            contentAlignment = Alignment.Center,
+                                .handCursor(),
+                            shape = MaterialTheme.shapes.small,
+                            color = colorScheme.surfaceContainer,
                         ) {
-                            AsyncImage(
-                                model = emoji.url,
-                                contentDescription = ":${emoji.shortcode}:",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.size(30.dp),
-                            )
+                            Box(
+                                modifier = Modifier.padding(6.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                AsyncImage(
+                                    model = emoji.url,
+                                    contentDescription = ":${emoji.shortcode}:",
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.size(30.dp),
+                                )
+                            }
                         }
                     }
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun CategoryScrollButton(
-    symbol: String,
-    enabled: Boolean,
-    onClick: () -> Unit,
-) {
-    val colors = LocalTwilightColors.current
-    Box(
-        modifier = Modifier
-            .size(28.dp)
-            .clip(CircleShape)
-            .background(if (enabled) MaterialTheme.colorScheme.surfaceContainerLow else Color.Transparent)
-            .then(if (enabled) Modifier.handCursor() else Modifier)
-            .clickable(enabled = enabled, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = symbol,
-            color = if (enabled) colors.textPrimary else colors.textMuted.copy(alpha = 0.35f),
-            style = MaterialTheme.typography.titleSmall,
-        )
     }
 }

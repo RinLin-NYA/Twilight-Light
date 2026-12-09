@@ -9,15 +9,13 @@
  */
 package moe.asahinahotaru.twilight.light.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -28,12 +26,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import moe.asahinahotaru.twilight.light.storage.repository.CachedMessageModel
 import moe.asahinahotaru.twilight.light.storage.repository.DeliveryState
-import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightColors
+import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightAnimatedVisibility
+import moe.asahinahotaru.twilight.light.ui.kit.handCursor
 import org.jetbrains.compose.resources.stringResource
 import twilight_light.shared.generated.resources.Res
 import twilight_light.shared.generated.resources.chat_jump_to_latest
@@ -96,7 +95,6 @@ object TimelineScrollEngine {
         val currentIds = messages.mapTo(HashSet(messages.size)) { it.messageId }
         val latestMessage = messages.lastOrNull()
 
-        // First non-empty batch for this channel: land directly on the latest message.
         if (!previous.hasInitialPositioned) {
             return TimelineScrollUpdate(
                 snapshot = TimelineScrollSnapshot(
@@ -113,7 +111,6 @@ object TimelineScrollEngine {
             )
         }
 
-        // Determine newly appended tail messages (ignoring older history prepended at the top).
         val prevTailIndex = previous.lastTailMessageId?.let { tailId ->
             messages.indexOfLast { it.messageId == tailId }
         } ?: -1
@@ -129,8 +126,6 @@ object TimelineScrollEngine {
         }
 
         if (newlyAppended.isEmpty()) {
-            // Either no new tail messages arrived (e.g. window resize, older history prepended,
-            // presence update) or streaming text updated in place.
             val streamNeedsSnap = hasActiveStreaming && previous.wasAtBottom && !isUserScrolling
             return TimelineScrollUpdate(
                 snapshot = previous.copy(
@@ -190,7 +185,6 @@ object TimelineScrollEngine {
             )
         }
 
-        // Incoming message(s) from other users (or reconnect catch-up).
         val shouldStickToBottom = previous.wasAtBottom && !isUserScrolling
         return if (shouldStickToBottom) {
             TimelineScrollUpdate(
@@ -227,8 +221,6 @@ object TimelineScrollEngine {
         layoutItemCount: Int,
         isUserScrolling: Boolean,
     ): TimelineScrollSnapshot {
-        // Ignore transient bottom-loss while new items were just laid out before
-        // onMessagesUpdated has processed the new count.
         if (!isUserScrolling && layoutItemCount != previous.lastProcessedItemCount && !isAtBottom) {
             return previous
         }
@@ -312,7 +304,7 @@ fun JumpToLatestButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val colors = LocalTwilightColors.current
+    val colorScheme = MaterialTheme.colorScheme
     val hasUnread = unreadNewCount > 0
     val label = if (hasUnread) {
         stringResource(Res.string.chat_jump_to_latest_new, unreadNewCount)
@@ -320,27 +312,31 @@ fun JumpToLatestButton(
         stringResource(Res.string.chat_jump_to_latest)
     }
 
-    AnimatedVisibility(
+    TwilightAnimatedVisibility(
         visible = visible,
-        enter = fadeIn(),
-        exit = fadeOut(),
+        fast = true,
         modifier = modifier,
     ) {
         Surface(
-            shape = RoundedCornerShape(999.dp),
-            color = if (hasUnread) colors.accent else colors.elevatedBg,
-            border = if (hasUnread) null else BorderStroke(1.dp, colors.divider),
+            onClick = onClick,
+            modifier = Modifier.handCursor(),
+            shape = CircleShape,
+            color = if (hasUnread) colorScheme.primary else colorScheme.surfaceContainerHigh,
+            contentColor = if (hasUnread) colorScheme.onPrimary else colorScheme.onSurface,
             shadowElevation = 6.dp,
         ) {
             Row(
-                modifier = Modifier
-                    .clickable(onClick = onClick)
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                Icon(
+                    imageVector = TwilightIcons.ArrowDownward,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
                 Text(
                     text = label,
-                    color = if (hasUnread) Color.White else colors.textPrimary,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = if (hasUnread) FontWeight.SemiBold else FontWeight.Medium,
                 )

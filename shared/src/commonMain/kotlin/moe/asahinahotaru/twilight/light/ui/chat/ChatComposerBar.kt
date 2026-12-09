@@ -9,19 +9,7 @@
  */
 package moe.asahinahotaru.twilight.light.ui.chat
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.hoverable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,7 +23,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.OutputTransformation
 import androidx.compose.foundation.text.input.TextFieldBuffer
@@ -43,9 +30,9 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -60,11 +47,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -90,6 +75,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
@@ -99,6 +85,7 @@ import moe.asahinahotaru.twilight.light.domain.state.TwilightUiState
 import moe.asahinahotaru.twilight.light.domain.state.WorkspaceSection
 import moe.asahinahotaru.twilight.light.protocol.alerts.SendShortcutMode
 import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatRoomProtocol
+import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatUserProfile
 import moe.asahinahotaru.twilight.light.protocol.chatroom.MAX_CHAT_MESSAGE_UTF16
 import moe.asahinahotaru.twilight.light.protocol.chatroom.MentionCandidate
 import moe.asahinahotaru.twilight.light.protocol.chatroom.MentionProtocol
@@ -108,12 +95,22 @@ import moe.asahinahotaru.twilight.light.protocol.sticker.StickerEntry
 import moe.asahinahotaru.twilight.light.ui.components.MentionAutocompletePopup
 import moe.asahinahotaru.twilight.light.ui.components.RoleplayIdentityBar
 import moe.asahinahotaru.twilight.light.ui.components.StickerPickerPanel
+import moe.asahinahotaru.twilight.light.ui.components.TwilightAutocompletePopupShell
 import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
+import moe.asahinahotaru.twilight.light.ui.kit.LocalUiDensity
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightAnimatedVisibility
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightIconButton
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightIconToggleButton
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightLoadingIndicator
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightSegmentedListGroup
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightSelectableSegmentedListItem
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightTooltip
+import moe.asahinahotaru.twilight.light.ui.kit.animateTwilightDpAsState
+import moe.asahinahotaru.twilight.light.ui.kit.animateTwilightFloatAsState
 import moe.asahinahotaru.twilight.light.ui.kit.handCursor
-import moe.asahinahotaru.twilight.light.ui.theme.LocalReduceMotion
-import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightColors
 import org.jetbrains.compose.resources.stringResource
 import twilight_light.shared.generated.resources.Res
+import twilight_light.shared.generated.resources.action_close
 import twilight_light.shared.generated.resources.action_mention
 import twilight_light.shared.generated.resources.chat_replying_to
 import twilight_light.shared.generated.resources.chat_send
@@ -126,9 +123,10 @@ import kotlin.math.roundToInt
 /**
  * Material 3 Expressive floating pill chat composer with integrated reply/roleplay/format
  * banners, floating emoji & sticker popup above the input bar, live syntax highlighting for
- * `@mentions`, `/commands`, and `<$SEKAI:...>`, borderless action icons, and spring-animated
- * circular send button.
+ * `@mentions`, `/commands`, and `<$SEKAI:...>`, unified [TwilightIconButton]/[TwilightIconToggleButton]
+ * actions, and [MaterialTheme.motionScheme]-driven send animation.
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ChatComposerBar(
     state: TwilightUiState,
@@ -136,8 +134,8 @@ fun ChatComposerBar(
     isTouchPlatform: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    val colors = LocalTwilightColors.current
-    val reduceMotion = LocalReduceMotion.current
+    val colorScheme = MaterialTheme.colorScheme
+    val uiDensity = LocalUiDensity.current
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -176,7 +174,7 @@ fun ChatComposerBar(
     }
     val recentSenders = remember(state.messages) {
         state.messages.asReversed().map { msg ->
-            moe.asahinahotaru.twilight.light.protocol.chatroom.ChatUserProfile(
+            ChatUserProfile(
                 id = msg.senderId.orEmpty(),
                 displayName = msg.senderName,
                 authenticated = !msg.senderId.isNullOrBlank(),
@@ -219,7 +217,6 @@ fun ChatComposerBar(
         store.updateDraft(updatedText)
     }
 
-    // Inline :emoji autocomplete
     val activeEmojiTrigger = remember(currentText, cursorPos, activeMentionQuery) {
         if (activeMentionQuery != null) null else findInlineTrigger(currentText, cursorPos, ':')
     }
@@ -245,7 +242,6 @@ fun ChatComposerBar(
         store.updateDraft(updated)
     }
 
-    // Inline [sticker autocomplete
     val activeStickerTrigger = remember(currentText, cursorPos, activeMentionQuery, activeEmojiTrigger) {
         if (activeMentionQuery != null || activeEmojiTrigger != null) null else findInlineTrigger(currentText, cursorPos, '[')
     }
@@ -330,14 +326,16 @@ fun ChatComposerBar(
     val canSend = state.draftText.isNotBlank() && !tooLong
     val showCounter = effectiveLen >= 180
 
-    val highlightTransformation = remember(colors.accent) {
-        ComposerHighlightTransformation(colors.accent)
+    val primaryColor = colorScheme.primary
+    val highlightTransformation = remember(primaryColor) {
+        ComposerHighlightTransformation(primaryColor)
     }
 
     val hasComposerHeader = state.replyTarget != null || showFormatToolbar || state.isInRoleplayRoom
-    val composerShape = RoundedCornerShape(if (hasComposerHeader) 18.dp else 26.dp)
+    val composerShape = if (hasComposerHeader) MaterialTheme.shapes.large else MaterialTheme.shapes.extraLarge
     var composerCardHeightPx by remember { mutableIntStateOf(0) }
     val popupGapPx = with(density) { 10.dp.roundToPx() }
+    val contentSizeSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntSize>()
 
     Column(
         modifier = modifier
@@ -373,7 +371,6 @@ fun ChatComposerBar(
         }
 
         Box(modifier = Modifier.fillMaxWidth()) {
-            // Floating Sticker & Emoji picker popup hovering directly above the composer bar
             if (state.showStickerPicker) {
                 Popup(
                     alignment = if (isTouchPlatform) Alignment.BottomCenter else Alignment.BottomEnd,
@@ -401,33 +398,36 @@ fun ChatComposerBar(
                 }
             }
 
-            // Unified borderless, shadow-free Material 3 Expressive composer surface
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .onSizeChanged { composerCardHeightPx = it.height },
                 shape = composerShape,
-                color = MaterialTheme.colorScheme.surfaceContainer,
+                color = colorScheme.surfaceContainer,
+                contentColor = colorScheme.onSurface,
                 shadowElevation = 0.dp,
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .animateContentSize(
-                            animationSpec = if (reduceMotion) snap() else spring(stiffness = Spring.StiffnessMediumLow),
-                        ),
+                        .animateContentSize(animationSpec = contentSizeSpec),
                 ) {
-                    // Integrated Reply header inside the composer surface
+                    // Integrated Reply header
                     state.replyTarget?.let { target ->
                         val replyPrefix = stringResource(Res.string.chat_replying_to, target.senderName)
                         val replyExcerpt = target.content.take(48)
-                        val replyAnnotated: AnnotatedString = remember(replyPrefix, replyExcerpt, colors.textPrimary, colors.textSecondary) {
+                        val replyAnnotated: AnnotatedString = remember(
+                            replyPrefix,
+                            replyExcerpt,
+                            colorScheme.onSurface,
+                            colorScheme.onSurfaceVariant,
+                        ) {
                             buildAnnotatedString {
-                                withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = colors.textPrimary)) {
+                                withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = colorScheme.onSurface)) {
                                     append(replyPrefix)
                                 }
                                 if (replyExcerpt.isNotBlank()) {
-                                    withStyle(SpanStyle(color = colors.textSecondary)) {
+                                    withStyle(SpanStyle(color = colorScheme.onSurfaceVariant)) {
                                         append(": ")
                                         append(replyExcerpt)
                                     }
@@ -437,15 +437,15 @@ fun ChatComposerBar(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 14.dp, end = 10.dp, top = 8.dp, bottom = 2.dp),
+                                .padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Icon(
                                 imageVector = TwilightIcons.Reply,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(15.dp),
+                                tint = colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
                             )
                             Text(
                                 text = replyAnnotated,
@@ -454,17 +454,13 @@ fun ChatComposerBar(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )
-                            IconButton(
+                            TwilightIconButton(
                                 onClick = { store.setReplyTarget(null) },
-                                modifier = Modifier.size(26.dp).handCursor(),
-                            ) {
-                                Icon(
-                                    imageVector = TwilightIcons.Close,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(15.dp),
-                                )
-                            }
+                                icon = TwilightIcons.Close,
+                                contentDescription = stringResource(Res.string.action_close),
+                                compact = true,
+                                iconSize = 15.dp,
+                            )
                         }
                     }
 
@@ -487,7 +483,7 @@ fun ChatComposerBar(
                     }
 
                     // Integrated Markdown formatting strip
-                    AnimatedVisibility(visible = showFormatToolbar) {
+                    TwilightAnimatedVisibility(visible = showFormatToolbar, expandVertically = true, fast = true) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -504,7 +500,6 @@ fun ChatComposerBar(
                         }
                     }
 
-                    // Main input row
                     val isComposerLocked = (state.workspaceSection == WorkspaceSection.MANAGED_ROOMS &&
                         state.activeManagedRoom?.status == "archived") ||
                         (state.workspaceSection == WorkspaceSection.DIRECT_MESSAGES &&
@@ -517,18 +512,17 @@ fun ChatComposerBar(
                     val uploadSupported = state.workspaceSection == WorkspaceSection.PUBLIC_ROOMS
                     val uploadProgress = state.uploadProgress
                     val uploadEnabled = uploadSupported && uploadProgress == null && !isComposerLocked
-                    val actionButtonSize = if (isTouchPlatform) 34.dp else 36.dp
-                    val sendButtonSize = if (isTouchPlatform) 34.dp else 36.dp
+                    val sendButtonSize = uiDensity.composerButtonSize
 
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = if (isTouchPlatform) 52.dp else 48.dp, max = 164.dp),
+                            .heightIn(min = if (isTouchPlatform) 54.dp else 48.dp, max = 164.dp),
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = if (isTouchPlatform) 52.dp else 48.dp)
+                                .heightIn(min = if (isTouchPlatform) 54.dp else 48.dp)
                                 .padding(
                                     horizontal = if (isTouchPlatform) 8.dp else 6.dp,
                                     vertical = if (isTouchPlatform) 6.dp else 4.dp,
@@ -536,43 +530,39 @@ fun ChatComposerBar(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(if (isTouchPlatform) 4.dp else 2.dp),
                         ) {
-                            // Borderless + attachment upload button (Lampcord MD3E style)
-                            IconButton(
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    store.pickAndUploadFile()
-                                },
-                                enabled = uploadEnabled,
-                                modifier = Modifier
-                                    .size(actionButtonSize)
-                                    .then(if (uploadEnabled) Modifier.handCursor() else Modifier),
-                                colors = IconButtonDefaults.iconButtonColors(
-                                    containerColor = Color.Transparent,
-                                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
-                                ),
-                            ) {
-                                if (uploadProgress != null) {
-                                    Box(contentAlignment = Alignment.Center) {
+                            // Attachment upload button / progress
+                            if (uploadProgress != null) {
+                                Box(
+                                    modifier = Modifier.size(sendButtonSize),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (uploadProgress <= 0.01f) {
+                                        TwilightLoadingIndicator(size = 24.dp)
+                                    } else {
                                         CircularProgressIndicator(
                                             progress = { uploadProgress.coerceIn(0f, 1f) },
                                             modifier = Modifier.size(22.dp),
                                             strokeWidth = 2.5.dp,
-                                            color = MaterialTheme.colorScheme.primary,
+                                            color = colorScheme.primary,
                                         )
                                         Text(
                                             text = "${(uploadProgress * 100f).roundToInt()}",
-                                            color = MaterialTheme.colorScheme.onSurface,
+                                            color = colorScheme.onSurface,
                                             style = MaterialTheme.typography.labelSmall,
                                         )
                                     }
-                                } else {
-                                    Icon(
-                                        imageVector = TwilightIcons.Add,
-                                        contentDescription = stringResource(Res.string.chat_upload),
-                                        modifier = Modifier.size(21.dp),
-                                    )
                                 }
+                            } else {
+                                TwilightIconButton(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        store.pickAndUploadFile()
+                                    },
+                                    icon = TwilightIcons.Add,
+                                    contentDescription = stringResource(Res.string.chat_upload),
+                                    enabled = uploadEnabled,
+                                    iconSize = 21.dp,
+                                )
                             }
 
                             // Frameless multiline BasicTextField with live @mention & /command highlighting
@@ -590,7 +580,7 @@ fun ChatComposerBar(
                                 if (currentText.isEmpty()) {
                                     Text(
                                         text = placeholderText,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                        color = colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                                         style = MaterialTheme.typography.bodyLarge,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -601,12 +591,12 @@ fun ChatComposerBar(
                                     enabled = !isComposerLocked,
                                     textStyle = MaterialTheme.typography.bodyLarge.copy(
                                         color = if (isComposerLocked) {
-                                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                            colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
                                         } else {
-                                            MaterialTheme.colorScheme.onSurface
+                                            colorScheme.onSurface
                                         },
                                     ),
-                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                    cursorBrush = SolidColor(colorScheme.primary),
                                     outputTransformation = highlightTransformation,
                                     lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = 5),
                                     modifier = Modifier
@@ -614,7 +604,6 @@ fun ChatComposerBar(
                                         .onPreviewKeyEvent { keyEvent ->
                                             if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
 
-                                            // Mention / Emoji / Sticker popup keyboard navigation
                                             if (activeMentionQuery != null && mentionCandidates.isNotEmpty()) {
                                                 when (keyEvent.key) {
                                                     Key.DirectionDown -> {
@@ -686,7 +675,6 @@ fun ChatComposerBar(
                                                 }
                                             }
 
-                                            // Escape closes sticker popup or cancels active reply
                                             if (keyEvent.key == Key.Escape) {
                                                 if (state.showStickerPicker) {
                                                     store.setShowStickerPicker(false)
@@ -698,7 +686,6 @@ fun ChatComposerBar(
                                                 }
                                             }
 
-                                            // Markdown formatting shortcuts (Ctrl/Cmd + B / I / Shift+X / E)
                                             val mod = keyEvent.isCtrlPressed || keyEvent.isMetaPressed
                                             if (mod && !isComposerLocked) {
                                                 when {
@@ -721,7 +708,6 @@ fun ChatComposerBar(
                                                 }
                                             }
 
-                                            // Ctrl/Cmd+V pastes clipboard image/file directly as Storage v2 attachment
                                             if (keyEvent.key == Key.V && (keyEvent.isCtrlPressed || keyEvent.isMetaPressed)) {
                                                 return@onPreviewKeyEvent if (store.hasClipboardMedia()) {
                                                     store.pasteClipboardMedia()
@@ -730,7 +716,7 @@ fun ChatComposerBar(
                                                     false
                                                 }
                                             }
-                                            // Send shortcut preference (Enter vs Ctrl/Cmd+Enter)
+
                                             val sendShortcut = state.chatDisplayPreferences.sendShortcut
                                             val triggerSend = when (sendShortcut) {
                                                 SendShortcutMode.ENTER_TO_SEND ->
@@ -751,36 +737,18 @@ fun ChatComposerBar(
                             }
 
                             // Formatting toolbar toggle button
-                            Box(
-                                modifier = Modifier
-                                    .size(actionButtonSize)
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (showFormatToolbar) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
-                                    )
-                                    .handCursor()
-                                    .clickable { showFormatToolbar = !showFormatToolbar },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = "Aa",
-                                    color = if (showFormatToolbar) {
-                                        MaterialTheme.colorScheme.onSecondaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                            }
+                            TwilightIconToggleButton(
+                                checked = showFormatToolbar,
+                                onCheckedChange = { showFormatToolbar = it },
+                                icon = TwilightIcons.TextFormat,
+                                contentDescription = null,
+                                tonal = showFormatToolbar,
+                            )
 
                             // Mention '@' trigger button
-                            ComposerIconButton(
-                                icon = TwilightIcons.AlternateEmail,
-                                contentDescription = stringResource(Res.string.action_mention),
-                                active = activeMentionQuery != null,
-                                buttonSize = actionButtonSize,
-                                onClick = {
+                            TwilightIconToggleButton(
+                                checked = activeMentionQuery != null,
+                                onCheckedChange = {
                                     val text = textFieldState.text.toString()
                                     val cursor = textFieldState.selection.start.coerceIn(0, text.length)
                                     val before = text.substring(0, cursor)
@@ -794,37 +762,32 @@ fun ChatComposerBar(
                                     }
                                     store.updateDraft(updated)
                                 },
+                                icon = TwilightIcons.AlternateEmail,
+                                contentDescription = stringResource(Res.string.action_mention),
+                                tonal = activeMentionQuery != null,
                             )
 
                             // Floating Sticker & Emoji popup toggle button
-                            ComposerIconButton(
-                                icon = TwilightIcons.Sticker,
-                                contentDescription = stringResource(Res.string.chat_stickers),
-                                active = state.showStickerPicker,
-                                buttonSize = actionButtonSize,
-                                onClick = {
+                            TwilightIconToggleButton(
+                                checked = state.showStickerPicker,
+                                onCheckedChange = {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     store.toggleStickerPicker()
                                 },
+                                icon = TwilightIcons.Sticker,
+                                contentDescription = stringResource(Res.string.chat_stickers),
+                                tonal = state.showStickerPicker,
                             )
 
-                            // Expressive FilledIconButton send action (bounces in on mobile when non-empty)
+                            // Expressive FilledIconButton send action
                             val showSendSlot = !isTouchPlatform || state.draftText.isNotBlank()
-                            val sendSlotWidth by animateDpAsState(
+                            val sendSlotWidth by animateTwilightDpAsState(
                                 targetValue = if (showSendSlot) sendButtonSize else 0.dp,
-                                animationSpec = if (reduceMotion) {
-                                    snap()
-                                } else {
-                                    spring(dampingRatio = 0.50f, stiffness = 420f)
-                                },
+                                fast = true,
                             )
-                            val sendScale by animateFloatAsState(
+                            val sendScale by animateTwilightFloatAsState(
                                 targetValue = if (showSendSlot) 1f else 0f,
-                                animationSpec = if (reduceMotion) {
-                                    snap()
-                                } else {
-                                    spring(dampingRatio = 0.50f, stiffness = 420f)
-                                },
+                                fast = true,
                             )
                             if (sendSlotWidth > 1.dp) {
                                 Box(
@@ -833,43 +796,44 @@ fun ChatComposerBar(
                                         .height(sendButtonSize),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    FilledIconButton(
-                                        onClick = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            store.sendCurrentDraft()
-                                        },
-                                        enabled = canSend && !isComposerLocked,
-                                        shape = CircleShape,
-                                        colors = IconButtonDefaults.filledIconButtonColors(
-                                            containerColor = MaterialTheme.colorScheme.primary,
-                                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                                            disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-                                        ),
-                                        modifier = Modifier
-                                            .size(sendButtonSize)
-                                            .then(if (canSend && !isComposerLocked) Modifier.handCursor() else Modifier)
-                                            .graphicsLayer {
-                                                scaleX = sendScale
-                                                scaleY = sendScale
-                                                alpha = sendScale.coerceIn(0f, 1f)
+                                    TwilightTooltip(tooltip = stringResource(Res.string.chat_send)) {
+                                        FilledIconButton(
+                                            onClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                store.sendCurrentDraft()
                                             },
-                                    ) {
-                                        Icon(
-                                            imageVector = TwilightIcons.Send,
-                                            contentDescription = stringResource(Res.string.chat_send),
-                                            modifier = Modifier.size(18.dp),
-                                        )
+                                            enabled = canSend && !isComposerLocked,
+                                            shape = CircleShape,
+                                            colors = IconButtonDefaults.filledIconButtonColors(
+                                                containerColor = colorScheme.primary,
+                                                contentColor = colorScheme.onPrimary,
+                                                disabledContainerColor = colorScheme.surfaceContainerHighest,
+                                                disabledContentColor = colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                                            ),
+                                            modifier = Modifier
+                                                .size(sendButtonSize)
+                                                .then(if (canSend && !isComposerLocked) Modifier.handCursor() else Modifier)
+                                                .graphicsLayer {
+                                                    scaleX = sendScale
+                                                    scaleY = sendScale
+                                                    alpha = sendScale.coerceIn(0f, 1f)
+                                                },
+                                        ) {
+                                            Icon(
+                                                imageVector = TwilightIcons.Send,
+                                                contentDescription = stringResource(Res.string.chat_send),
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
 
-                        // Unobtrusive top-right remaining character counter (shown >= 180 UTF-16 chars)
                         if (showCounter) {
                             Text(
                                 text = "${MAX_CHAT_MESSAGE_UTF16 - effectiveLen}",
-                                color = if (tooLong) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (tooLong) colorScheme.error else colorScheme.onSurfaceVariant,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier
@@ -881,47 +845,6 @@ fun ChatComposerBar(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun ComposerIconButton(
-    icon: ImageVector,
-    contentDescription: String?,
-    active: Boolean,
-    buttonSize: androidx.compose.ui.unit.Dp = 34.dp,
-    onClick: () -> Unit,
-) {
-    val colors = LocalTwilightColors.current
-    val interactionSource = remember { MutableInteractionSource() }
-    val isHovered by interactionSource.collectIsHoveredAsState()
-
-    Box(
-        modifier = Modifier
-            .size(buttonSize)
-            .clip(CircleShape)
-            .background(
-                when {
-                    active -> MaterialTheme.colorScheme.secondaryContainer
-                    isHovered -> colors.hoverBg
-                    else -> Color.Transparent
-                },
-            )
-            .hoverable(interactionSource)
-            .handCursor()
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            tint = when {
-                active -> MaterialTheme.colorScheme.onSecondaryContainer
-                isHovered -> MaterialTheme.colorScheme.onSurface
-                else -> MaterialTheme.colorScheme.onSurfaceVariant
-            },
-            modifier = Modifier.size(20.dp),
-        )
     }
 }
 
@@ -966,22 +889,24 @@ private fun FormatToolbarChip(
     mono: Boolean = false,
     onClick: () -> Unit,
 ) {
-    val colors = LocalTwilightColors.current
-    Text(
-        text = label,
-        color = colors.textPrimary,
-        style = MaterialTheme.typography.labelSmall,
-        fontWeight = if (bold) FontWeight.Bold else FontWeight.Medium,
-        fontStyle = if (italic) FontStyle.Italic else FontStyle.Normal,
-        fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default,
-        textDecoration = if (strike) TextDecoration.LineThrough else TextDecoration.None,
-        modifier = Modifier
-            .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .handCursor()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 4.dp),
-    )
+    val colorScheme = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.handCursor(),
+        shape = CircleShape,
+        color = colorScheme.surfaceContainerHigh,
+        contentColor = colorScheme.onSurface,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (bold) FontWeight.Bold else FontWeight.Medium,
+            fontStyle = if (italic) FontStyle.Italic else FontStyle.Normal,
+            fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default,
+            textDecoration = if (strike) TextDecoration.LineThrough else TextDecoration.None,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+        )
+    }
 }
 
 @Composable
@@ -990,47 +915,39 @@ private fun InlineEmojiAutocompletePopup(
     selectedIndex: Int,
     onSelect: (EmojiEntry) -> Unit,
 ) {
-    val colors = LocalTwilightColors.current
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        color = colors.elevatedBg,
-        border = BorderStroke(1.dp, colors.divider),
-        shadowElevation = 6.dp,
-    ) {
-        Column(modifier = Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    val colorScheme = MaterialTheme.colorScheme
+    TwilightAutocompletePopupShell {
+        TwilightSegmentedListGroup {
             candidates.forEachIndexed { idx, entry ->
                 val selected = idx == selectedIndex
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (selected) colors.selectedBg else Color.Transparent)
-                        .handCursor()
-                        .clickable { onSelect(entry) }
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    AsyncImage(
-                        model = entry.url,
-                        contentDescription = ":${entry.shortcode}:",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.size(22.dp),
-                    )
-                    Text(
-                        text = ":${entry.shortcode}:",
-                        color = colors.textPrimary,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        text = EmojiCatalogIndex.categoryDisplayLabel(entry.category),
-                        color = colors.textMuted,
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                }
+                TwilightSelectableSegmentedListItem(
+                    index = idx,
+                    count = candidates.size,
+                    selected = selected,
+                    onClick = { onSelect(entry) },
+                    containerColor = colorScheme.surfaceContainer,
+                    leadingContent = {
+                        AsyncImage(
+                            model = entry.url,
+                            contentDescription = ":${entry.shortcode}:",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    },
+                    headlineContent = {
+                        Text(
+                            text = ":${entry.shortcode}:",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        )
+                    },
+                    trailingContent = {
+                        Text(
+                            text = EmojiCatalogIndex.categoryDisplayLabel(entry.category),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    },
+                )
             }
         }
     }
@@ -1042,47 +959,39 @@ private fun InlineStickerAutocompletePopup(
     selectedIndex: Int,
     onSelect: (StickerEntry) -> Unit,
 ) {
-    val colors = LocalTwilightColors.current
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        color = colors.elevatedBg,
-        border = BorderStroke(1.dp, colors.divider),
-        shadowElevation = 6.dp,
-    ) {
-        Column(modifier = Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    val colorScheme = MaterialTheme.colorScheme
+    TwilightAutocompletePopupShell {
+        TwilightSegmentedListGroup {
             candidates.forEachIndexed { idx, entry ->
                 val selected = idx == selectedIndex
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (selected) colors.selectedBg else Color.Transparent)
-                        .handCursor()
-                        .clickable { onSelect(entry) }
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    AsyncImage(
-                        model = entry.imageUrl,
-                        contentDescription = entry.label,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.size(30.dp),
-                    )
-                    Text(
-                        text = "[${entry.code}]",
-                        color = colors.textPrimary,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        text = EmojiCatalogIndex.stickerCategoryLabel(entry.category),
-                        color = colors.textMuted,
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                }
+                TwilightSelectableSegmentedListItem(
+                    index = idx,
+                    count = candidates.size,
+                    selected = selected,
+                    onClick = { onSelect(entry) },
+                    containerColor = colorScheme.surfaceContainer,
+                    leadingContent = {
+                        AsyncImage(
+                            model = entry.imageUrl,
+                            contentDescription = entry.label,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.size(30.dp),
+                        )
+                    },
+                    headlineContent = {
+                        Text(
+                            text = "[${entry.code}]",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        )
+                    },
+                    trailingContent = {
+                        Text(
+                            text = EmojiCatalogIndex.stickerCategoryLabel(entry.category),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    },
+                )
             }
         }
     }

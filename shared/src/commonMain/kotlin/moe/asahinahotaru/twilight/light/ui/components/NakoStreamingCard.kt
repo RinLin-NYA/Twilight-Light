@@ -9,8 +9,6 @@
  */
 package moe.asahinahotaru.twilight.light.ui.components
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -18,8 +16,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -31,13 +30,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import moe.asahinahotaru.twilight.light.config.ServerProfile
 import moe.asahinahotaru.twilight.light.domain.state.NakoStreamingState
 import moe.asahinahotaru.twilight.light.renderer.compose.RichMessageView
-import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightColors
+import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightAnimatedVisibility
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightButtonDefaults
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightLoadingIndicator
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightStatusBadge
+import moe.asahinahotaru.twilight.light.ui.kit.handCursor
 import org.jetbrains.compose.resources.stringResource
 import twilight_light.shared.generated.resources.Res
 import twilight_light.shared.generated.resources.nako_ai_badge
@@ -53,97 +56,121 @@ fun NakoStreamingCard(
     onOpenImage: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val palette = LocalTwilightColors.current
+    val colorScheme = MaterialTheme.colorScheme
     var showReasoning by remember(streaming.persona) { mutableStateOf(false) }
 
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(palette.elevatedBg)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.Top,
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = colorScheme.surfaceContainer,
+        contentColor = colorScheme.onSurface,
     ) {
-        UserAvatar(
-            displayName = streaming.persona.displayName,
-            avatarUrl = null,
-            size = 36.dp,
-            containerColor = palette.sidebarBg,
-            contentColor = palette.accent,
-        )
-        Spacer(Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            UserAvatar(
+                displayName = streaming.persona.displayName,
+                avatarUrl = null,
+                size = 36.dp,
+                containerColor = colorScheme.primaryContainer,
+                contentColor = colorScheme.onPrimaryContainer,
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Text(
-                    text = streaming.persona.displayName,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = palette.accent,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Surface(
-                    shape = RoundedCornerShape(4.dp),
-                    color = palette.accentMuted,
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
+                        text = streaming.persona.displayName,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    TwilightStatusBadge(
                         text = stringResource(Res.string.nako_ai_badge),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = palette.accent,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                        icon = TwilightIcons.AutoAwesome,
+                        containerColor = colorScheme.primaryContainer,
+                        contentColor = colorScheme.onPrimaryContainer,
                     )
-                }
-                Text(
-                    text = stringResource(Res.string.nako_streaming_status, streaming.persona.displayName),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = palette.textMuted,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(onClick = onStop) {
+                    TwilightLoadingIndicator(size = 16.dp)
                     Text(
-                        text = stringResource(Res.string.nako_stop_generating),
+                        text = stringResource(Res.string.nako_streaming_status, streaming.persona.displayName),
                         style = MaterialTheme.typography.labelSmall,
-                        color = palette.danger,
+                        color = colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        onClick = onStop,
+                        colors = TwilightButtonDefaults.destructiveTextColors(),
+                    ) {
+                        Text(
+                            text = stringResource(Res.string.nako_stop_generating),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                }
+
+                if (streaming.reasoning.isNotBlank()) {
+                    Surface(
+                        onClick = { showReasoning = !showReasoning },
+                        modifier = Modifier.handCursor(),
+                        shape = MaterialTheme.shapes.extraSmall,
+                        color = colorScheme.surfaceContainerHigh,
+                        contentColor = colorScheme.onSurfaceVariant,
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (showReasoning) TwilightIcons.ExpandMore else TwilightIcons.ChevronRight,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = stringResource(Res.string.nako_reasoning_label),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                    }
+
+                    TwilightAnimatedVisibility(visible = showReasoning, expandVertically = true) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = MaterialTheme.shapes.small,
+                            color = colorScheme.surfaceContainerLow,
+                            contentColor = colorScheme.onSurfaceVariant,
+                        ) {
+                            Text(
+                                text = streaming.reasoning,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(10.dp),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(2.dp))
+                }
+
+                if (streaming.content.isNotBlank()) {
+                    RichMessageView(
+                        rawContent = streaming.content,
+                        serverProfile = serverProfile,
+                        lookupReplyMessage = { null },
+                        onImageClick = onOpenImage,
                     )
                 }
-            }
-
-            if (streaming.reasoning.isNotBlank()) {
-                val toggleText = if (showReasoning) "▾ " else "▸ "
-                Text(
-                    text = toggleText + stringResource(Res.string.nako_reasoning_label),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = palette.textSecondary,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
-                        .clickable { showReasoning = !showReasoning }
-                        .padding(vertical = 2.dp),
-                )
-                if (showReasoning) {
-                    Text(
-                        text = streaming.reasoning,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.textMuted,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(palette.sidebarBg)
-                            .padding(8.dp),
-                    )
-                    Spacer(Modifier.height(4.dp))
-                }
-            }
-
-            if (streaming.content.isNotBlank()) {
-                RichMessageView(
-                    rawContent = streaming.content,
-                    serverProfile = serverProfile,
-                    lookupReplyMessage = { null },
-                    onImageClick = onOpenImage,
-                )
             }
         }
     }
