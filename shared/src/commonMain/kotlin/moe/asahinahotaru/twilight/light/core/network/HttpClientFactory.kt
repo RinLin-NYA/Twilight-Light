@@ -69,7 +69,9 @@ object HttpClientFactory {
         install(ContentNegotiation) {
             json(TwilightJson)
         }
-        install(WebSockets)
+        install(WebSockets) {
+            pingIntervalMillis = 25_000L
+        }
         install(Logging) {
             logger = object : Logger {
                 override fun log(message: String) {

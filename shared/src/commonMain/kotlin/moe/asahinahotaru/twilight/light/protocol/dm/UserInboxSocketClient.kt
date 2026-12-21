@@ -21,8 +21,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
@@ -57,9 +59,22 @@ class UserInboxSocketClient(
     private val _events = MutableSharedFlow<UserInboxEvent>(extraBufferCapacity = 64)
     val events: SharedFlow<UserInboxEvent> = _events.asSharedFlow()
 
+    private val wakeSignal = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private var connectionJob: Job? = null
     private var leaseJob: Job? = null
     private var activeSession: DefaultClientWebSocketSession? = null
+
+    fun wakeReconnect() {
+        wakeSignal.tryEmit(Unit)
+    }
+
+    private suspend fun delayOrWake(waitMs: Long): Boolean {
+        if (waitMs <= 0L) return false
+        return withTimeoutOrNull(waitMs) {
+            wakeSignal.first()
+            true
+        } == true
+    }
 
     fun connect(
         httpClient: HttpClient,
@@ -80,7 +95,7 @@ class UserInboxSocketClient(
                 } catch (e: Exception) {
                     val waitMs = backoffMs(attempt++)
                     TwilightLogBuffer.warn("InboxWS", "Token error for '$accountKey': ${e.message}; retrying in ${waitMs}ms")
-                    delay(waitMs)
+                    if (delayOrWake(waitMs)) attempt = 0
                     continue
                 }
 
@@ -129,7 +144,7 @@ class UserInboxSocketClient(
                 if (!isActive) break
                 val waitMs = backoffMs(attempt++)
                 TwilightLogBuffer.debug("InboxWS", "DM inbox reconnecting in ${waitMs}ms (attempt=$attempt)")
-                delay(waitMs)
+                if (delayOrWake(waitMs)) attempt = 0
             }
         }
     }

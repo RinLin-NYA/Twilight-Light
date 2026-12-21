@@ -24,8 +24,10 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
@@ -40,7 +42,9 @@ import moe.asahinahotaru.twilight.light.core.logging.TwilightLogBuffer
 import moe.asahinahotaru.twilight.light.core.network.TwilightJson
 import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatRoomProtocol
 import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatUserProfile
+import moe.asahinahotaru.twilight.light.protocol.chatroom.PushAttentionFrame
 import moe.asahinahotaru.twilight.light.protocol.chatroom.RoomConnectionState
+import moe.asahinahotaru.twilight.light.protocol.connection.TransientTransportErrorClassifier
 import moe.asahinahotaru.twilight.light.storage.createPlatformDbLock
 import moe.asahinahotaru.twilight.light.storage.withLock
 import kotlin.math.min
@@ -157,11 +161,24 @@ class ManagedRoomSocketClient(
     private val _events = MutableSharedFlow<ManagedRoomEventEnvelope>(extraBufferCapacity = 128)
     val events: SharedFlow<ManagedRoomEventEnvelope> = _events.asSharedFlow()
 
+    private val wakeSignal = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private var connectionJob: Job? = null
     private var leaseJob: Job? = null
     private var activeSession: DefaultClientWebSocketSession? = null
     private val directionLock = createPlatformDbLock()
     private val pendingHistoryDirections = mutableMapOf<String, String>()
+
+    fun wakeReconnect() {
+        wakeSignal.tryEmit(Unit)
+    }
+
+    private suspend fun delayOrWake(waitMs: Long): Boolean {
+        if (waitMs <= 0L) return false
+        return withTimeoutOrNull(waitMs) {
+            wakeSignal.first()
+            true
+        } == true
+    }
 
     fun connect(
         httpClient: HttpClient,
@@ -188,9 +205,13 @@ class ManagedRoomSocketClient(
                 } catch (e: Exception) {
                     val waitMs = backoffMs(attempt++)
                     TwilightLogBuffer.warn("ManagedWS", "Room '$roomId' token error: ${e.message}; retrying in ${waitMs}ms")
-                    _connectionState.value = RoomConnectionState.ERROR
-                    _events.tryEmit(ManagedRoomEventEnvelope(roomId, ManagedRoomEvent.Error(e.message ?: "auth_required")))
-                    delay(waitMs)
+                    if (TransientTransportErrorClassifier.isTransient(e)) {
+                        _connectionState.value = RoomConnectionState.RECONNECTING
+                    } else {
+                        _connectionState.value = RoomConnectionState.ERROR
+                        _events.tryEmit(ManagedRoomEventEnvelope(roomId, ManagedRoomEvent.Error(e.message ?: "auth_required")))
+                    }
+                    if (delayOrWake(waitMs)) attempt = 0
                     continue
                 }
 
@@ -260,7 +281,9 @@ class ManagedRoomSocketClient(
                     throw e
                 } catch (e: Exception) {
                     TwilightLogBuffer.warn("ManagedWS", "Room '$roomId' connection dropped: ${e.message}", e)
-                    _events.tryEmit(ManagedRoomEventEnvelope(roomId, ManagedRoomEvent.Error(e.message ?: "ws_error")))
+                    if (!TransientTransportErrorClassifier.isTransient(e)) {
+                        _events.tryEmit(ManagedRoomEventEnvelope(roomId, ManagedRoomEvent.Error(e.message ?: "ws_error")))
+                    }
                 } finally {
                     leaseJob?.cancel()
                     leaseJob = null
@@ -272,7 +295,7 @@ class ManagedRoomSocketClient(
                 val waitMs = backoffMs(attempt++)
                 TwilightLogBuffer.debug("ManagedWS", "Room '$roomId' reconnecting in ${waitMs}ms (attempt=$attempt)")
                 _connectionState.value = RoomConnectionState.RECONNECTING
-                delay(waitMs)
+                if (delayOrWake(waitMs)) attempt = 0
             }
         }
     }
@@ -351,6 +374,20 @@ class ManagedRoomSocketClient(
         }
     }
 
+    suspend fun sendPushAttention(deviceKey: String, viewing: Boolean): Boolean {
+        val session = activeSession ?: return false
+        if (!PUSH_DEVICE_KEY_REGEX.matches(deviceKey)) return false
+        val frame = PushAttentionFrame(
+            requestId = ChatRoomProtocol.generateClientMessageId(),
+            device = deviceKey,
+            viewing = viewing,
+        )
+        return runCatching {
+            session.send(Frame.Text(TwilightJson.encodeToString(PushAttentionFrame.serializer(), frame)))
+            true
+        }.getOrDefault(false)
+    }
+
     fun disconnect() {
         val wasConnected = connectionJob != null || activeSession != null
         leaseJob?.cancel()
@@ -402,6 +439,8 @@ class ManagedRoomSocketClient(
     private fun backoffMs(attempt: Int): Long = min(15_000L, 1_000L shl min(attempt, 4))
 
     companion object {
+        private val PUSH_DEVICE_KEY_REGEX = Regex("^[a-f0-9]{64}$")
+
         fun parseFrame(rawJson: String): ManagedRoomEvent? {
             val obj = runCatching { TwilightJson.parseToJsonElement(rawJson).jsonObject }.getOrNull()
                 ?: return null

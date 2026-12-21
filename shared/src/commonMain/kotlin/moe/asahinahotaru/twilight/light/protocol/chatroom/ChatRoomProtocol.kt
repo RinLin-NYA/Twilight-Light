@@ -86,6 +86,14 @@ data class VoiceTicketRequestFrame(
     val requestId: String,
 )
 
+@Serializable
+data class PushAttentionFrame(
+    val type: String = "push:attention",
+    val requestId: String? = null,
+    val device: String,
+    val viewing: Boolean,
+)
+
 sealed interface ChatRoomServerEvent {
     data object SessionReset : ChatRoomServerEvent
 
