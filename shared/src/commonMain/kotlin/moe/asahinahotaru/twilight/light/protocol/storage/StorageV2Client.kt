@@ -29,6 +29,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import moe.asahinahotaru.twilight.light.config.ServerProfile
 import moe.asahinahotaru.twilight.light.core.crypto.EncodingUtils
+import moe.asahinahotaru.twilight.light.core.logging.TwilightLogBuffer
 import moe.asahinahotaru.twilight.light.core.network.TwilightJson
 import kotlin.math.min
 import kotlin.math.roundToLong
@@ -154,8 +155,10 @@ class StorageV2Client {
         val cleanMime = mimeType.ifBlank { "application/octet-stream" }
         val kind = if (cleanMime.startsWith("image/", ignoreCase = true)) "image" else "file"
 
+        TwilightLogBuffer.info("Storage", "Uploading '$fileName' (${bytes.size} bytes, mime=$cleanMime, kind=$kind)")
         if (bytes.size.toLong() > DIRECT_UPLOAD_LIMIT_BYTES) {
             if (accessToken.isNullOrBlank()) {
+                TwilightLogBuffer.warn("Storage", "Rejected large multipart upload '$fileName': sign-in required")
                 throw StorageUploadException("Large multipart uploads require signing in with SEKAI Pass")
             }
             return uploadMultipart(baseUrl, httpClient, fileName, cleanMime, kind, bytes, accessToken, onProgress)
@@ -230,6 +233,7 @@ class StorageV2Client {
             ?: throw StorageUploadException("Storage complete response missing uuid")
 
         onProgress(1f)
+        TwilightLogBuffer.info("Storage", "Direct upload complete for '$fileName' (uuid=$uuid)")
         return UploadedAsset(
             uuid = uuid,
             name = fileName,
@@ -319,6 +323,7 @@ class StorageV2Client {
             val uuid = completed.uuid?.ifBlank { null } ?: completed.key?.ifBlank { null }
                 ?: throw StorageUploadException("Multipart complete response missing uuid")
             onProgress(1f)
+            TwilightLogBuffer.info("Storage", "Multipart upload complete for '$fileName' (uuid=$uuid, parts=${completedParts.size})")
             return UploadedAsset(
                 uuid = uuid,
                 name = fileName,
@@ -329,6 +334,7 @@ class StorageV2Client {
                 height = completed.h,
             )
         } catch (e: Exception) {
+            TwilightLogBuffer.error("Storage", "Multipart upload failed for '$fileName': ${e.message}", e)
             multipartToken?.let { token ->
                 try {
                     postJson(

@@ -26,6 +26,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import moe.asahinahotaru.twilight.light.config.ServerProfile
+import moe.asahinahotaru.twilight.light.core.logging.TwilightLogBuffer
 import moe.asahinahotaru.twilight.light.core.voice.AudioDeviceInfo
 import moe.asahinahotaru.twilight.light.core.voice.PeerConnectionStatus
 import moe.asahinahotaru.twilight.light.core.voice.VoiceMediaEngine
@@ -245,6 +246,7 @@ class VoiceSessionController(
         val capabilityToken = VoiceProtocol.generateCapabilityToken()
         val clientId = VoiceProtocol.generateIdentifier("tlc_")
         val joinRequestId = VoiceProtocol.generateIdentifier("tlj_")
+        TwilightLogBuffer.info("Voice", "Joining voice room '$roomId' (gen=$generation)")
 
         _state.update { it.copy(busy = true, noticeCode = null) }
 
@@ -321,6 +323,7 @@ class VoiceSessionController(
 
                 onVoicePresenceSnapshot(joined.snapshot)
                 startSessionLoops(active)
+                TwilightLogBuffer.info("Voice", "Joined voice room '$roomId' (memberId=${joined.memberId}, members=${joined.snapshot.members.size})")
                 // Warm ICE config in background so mic toggle / receiver setup is snappy.
                 launch {
                     try { fetchOrReuseIce(active) } catch (_: Exception) {}
@@ -328,6 +331,7 @@ class VoiceSessionController(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                TwilightLogBuffer.error("Voice", "Failed to join voice room '$roomId': ${e.message}", e)
                 try { restClient.leave(httpClient, server, roomId, capabilityToken) } catch (_: Exception) {}
                 if (generation == sessionGeneration) {
                     _state.update { it.copy(busy = false) }
@@ -374,6 +378,7 @@ class VoiceSessionController(
                 throw e
             } catch (e: Exception) {
                 if (myMicGen == micGeneration && membership === active) {
+                    TwilightLogBuffer.error("Voice", "Microphone publish failed: ${e.message}", e)
                     releasePublisherInternal(notifyServer = true)
                     _state.update { it.copy(microphone = false, micBusy = false) }
                     handleSessionError(e)
@@ -453,6 +458,9 @@ class VoiceSessionController(
 
     suspend fun leave(noticeOverride: String? = null) {
         val previous = membership
+        if (previous != null) {
+            TwilightLogBuffer.info("Voice", "Leaving voice room '${previous.roomId}' (notice=$noticeOverride)")
+        }
         membership = null
         ++sessionGeneration
         ++micGeneration
@@ -757,6 +765,7 @@ class VoiceSessionController(
                         throw e
                     } catch (e: Exception) {
                         if (membership === active) {
+                            TwilightLogBuffer.warn("Voice", "Receiver reconcile failed for '${active.roomId}': ${e.message}")
                             handleSessionError(e)
                             scheduleReceiverRetry(active)
                         }

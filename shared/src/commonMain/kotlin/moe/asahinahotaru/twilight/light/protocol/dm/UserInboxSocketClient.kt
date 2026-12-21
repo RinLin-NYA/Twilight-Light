@@ -31,6 +31,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import moe.asahinahotaru.twilight.light.config.ServerProfile
 import moe.asahinahotaru.twilight.light.core.crypto.EncodingUtils
+import moe.asahinahotaru.twilight.light.core.logging.TwilightLogBuffer
 import moe.asahinahotaru.twilight.light.core.network.TwilightJson
 import moe.asahinahotaru.twilight.light.protocol.chatroom.AuthRenewalFrame
 import kotlin.math.min
@@ -76,13 +77,16 @@ class UserInboxSocketClient(
                     accessTokenProvider(forceRefresh).also { forceRefresh = false }
                 } catch (e: CancellationException) {
                     throw e
-                } catch (_: Exception) {
-                    delay(backoffMs(attempt++))
+                } catch (e: Exception) {
+                    val waitMs = backoffMs(attempt++)
+                    TwilightLogBuffer.warn("InboxWS", "Token error for '$accountKey': ${e.message}; retrying in ${waitMs}ms")
+                    delay(waitMs)
                     continue
                 }
 
                 val encodedAccount = EncodingUtils.urlEncodePathSegment(accountKey)
                 val wsUrl = "${server.wsBaseUrl}/api/dm/events?account=$encodedAccount"
+                TwilightLogBuffer.info("InboxWS", "Connecting DM inbox for '$accountKey' (attempt=$attempt)")
                 try {
                     httpClient.webSocket(urlString = wsUrl) {
                         activeSession = this
@@ -101,9 +105,11 @@ class UserInboxSocketClient(
                             when (event) {
                                 is UserInboxEvent.Ready -> {
                                     attempt = 0
+                                    TwilightLogBuffer.info("InboxWS", "DM inbox ready (rev=${event.revision})")
                                     scheduleLeaseRenewal(this, event.authExpiresAt, accessTokenProvider)
                                 }
                                 is UserInboxEvent.Error -> {
+                                    TwilightLogBuffer.warn("InboxWS", "DM inbox error: ${event.code}")
                                     if (event.code == "login_required") forceRefresh = true
                                 }
                                 else -> Unit
@@ -113,25 +119,31 @@ class UserInboxSocketClient(
                     }
                 } catch (e: CancellationException) {
                     throw e
-                } catch (_: Exception) {
-                    // Reconnect with backoff
+                } catch (e: Exception) {
+                    TwilightLogBuffer.warn("InboxWS", "DM inbox connection dropped: ${e.message}", e)
                 } finally {
                     leaseJob?.cancel()
                     leaseJob = null
                     activeSession = null
                 }
                 if (!isActive) break
-                delay(backoffMs(attempt++))
+                val waitMs = backoffMs(attempt++)
+                TwilightLogBuffer.debug("InboxWS", "DM inbox reconnecting in ${waitMs}ms (attempt=$attempt)")
+                delay(waitMs)
             }
         }
     }
 
     fun disconnect() {
+        val wasConnected = connectionJob != null || activeSession != null
         leaseJob?.cancel()
         leaseJob = null
         connectionJob?.cancel()
         connectionJob = null
         activeSession = null
+        if (wasConnected) {
+            TwilightLogBuffer.debug("InboxWS", "Disconnected DM inbox WebSocket")
+        }
     }
 
     private fun scheduleLeaseRenewal(
@@ -156,8 +168,9 @@ class UserInboxSocketClient(
                         ),
                     ),
                 )
-            } catch (_: Exception) {
-                // Reconnect loop handles lease renewal failure
+                TwilightLogBuffer.debug("InboxWS", "DM inbox lease renewed")
+            } catch (e: Exception) {
+                TwilightLogBuffer.warn("InboxWS", "DM inbox lease renewal failed: ${e.message}")
             }
         }
     }

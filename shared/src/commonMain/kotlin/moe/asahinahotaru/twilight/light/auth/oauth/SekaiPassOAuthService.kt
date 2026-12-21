@@ -32,6 +32,7 @@ import moe.asahinahotaru.twilight.light.auth.storage.SecureSecretStore
 import moe.asahinahotaru.twilight.light.config.ServerProfile
 import moe.asahinahotaru.twilight.light.core.crypto.EncodingUtils
 import moe.asahinahotaru.twilight.light.core.crypto.Sha256
+import moe.asahinahotaru.twilight.light.core.logging.TwilightLogBuffer
 import moe.asahinahotaru.twilight.light.core.network.TwilightJson
 import kotlin.random.Random
 import kotlin.time.Clock
@@ -228,6 +229,7 @@ class SekaiPassOAuthService(
         val nonce = generateRandomToken(16)
         var usedRedirectUri = ""
 
+        TwilightLogBuffer.info("OAuth", "Starting SEKAI Pass sign-in for server '${serverProfile.name}'")
         val browserResult = platformLauncher.authenticate { redirectUri ->
             usedRedirectUri = redirectUri
             buildAuthorizeUrl(
@@ -242,8 +244,14 @@ class SekaiPassOAuthService(
 
         val callbackUri = when (browserResult) {
             is OAuthBrowserResult.CallbackUri -> browserResult.uri
-            OAuthBrowserResult.Cancelled -> throw OAuthException("cancelled", "Sign-in was cancelled")
-            is OAuthBrowserResult.Failed -> throw OAuthException("browser_failed", browserResult.reason)
+            OAuthBrowserResult.Cancelled -> {
+                TwilightLogBuffer.info("OAuth", "SEKAI Pass sign-in cancelled by user")
+                throw OAuthException("cancelled", "Sign-in was cancelled")
+            }
+            is OAuthBrowserResult.Failed -> {
+                TwilightLogBuffer.error("OAuth", "OAuth browser launch failed: ${browserResult.reason}")
+                throw OAuthException("browser_failed", browserResult.reason)
+            }
         }
 
         val code = validateCallbackUri(callbackUri, expectedState = state, expectedIssuer = issuer)
@@ -259,6 +267,7 @@ class SekaiPassOAuthService(
         val userInfo = fetchUserInfo(issuer, bundle.accessToken, httpClient)
         val slotId = AccountSlotId.sekaiPass(serverProfile.id, userInfo.sub)
         persistBundle(slotId, bundle)
+        TwilightLogBuffer.info("OAuth", "SEKAI Pass sign-in succeeded for ${slotId.accountKey}")
         return SekaiPassSignInResult(slotId = slotId, userInfo = userInfo, tokenBundle = bundle)
     }
 
@@ -352,6 +361,7 @@ class SekaiPassOAuthService(
             val issuer = (serverProfile.authIssuer?.trim()?.trimEnd('/')?.ifEmpty { null } ?: current.issuer).trimEnd('/')
             val clientId = serverProfile.oauthClientId?.trim()?.ifEmpty { null } ?: current.clientId
 
+            TwilightLogBuffer.debug("OAuth", "Refreshing access token for ${slotId.accountKey} (force=$forceRefresh)")
             val response = httpClient.submitForm(
                 url = "$issuer/oauth/token",
                 formParameters = Parameters.build {
@@ -367,6 +377,7 @@ class SekaiPassOAuthService(
                 val parsedErr = runCatching {
                     TwilightJson.decodeFromString(TokenEndpointResponse.serializer(), bodyText)
                 }.getOrNull()
+                TwilightLogBuffer.warn("OAuth", "Token refresh rejected (HTTP $statusCode, code=${parsedErr?.error}) for ${slotId.accountKey}")
                 throw OAuthException(
                     code = parsedErr?.error ?: "invalid_grant",
                     message = parsedErr?.errorDescription ?: "SEKAI Pass session expired; please sign in again",
@@ -384,6 +395,7 @@ class SekaiPassOAuthService(
                 clientId = clientId,
             )
             persistBundle(slotId, rotated)
+            TwilightLogBuffer.debug("OAuth", "Access token rotated for ${slotId.accountKey} (expiresIn=${expiresInSec}s)")
             rotated.accessToken
         }
     }

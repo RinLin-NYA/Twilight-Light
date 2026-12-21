@@ -20,6 +20,8 @@ object AndroidPlatformContext {
         appContext = context.applicationContext
     }
 
+    fun getContextOrNull(): Context? = appContext
+
     fun requireContext(): Context =
         checkNotNull(appContext) {
             "AndroidPlatformContext.init(context) must be called before accessing Android services."

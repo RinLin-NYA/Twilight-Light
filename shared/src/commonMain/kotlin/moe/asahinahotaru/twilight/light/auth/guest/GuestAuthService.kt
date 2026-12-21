@@ -19,6 +19,7 @@ import kotlinx.serialization.Serializable
 import moe.asahinahotaru.twilight.light.auth.model.AccountSlotId
 import moe.asahinahotaru.twilight.light.auth.storage.SecureSecretStore
 import moe.asahinahotaru.twilight.light.config.ServerProfile
+import moe.asahinahotaru.twilight.light.core.logging.TwilightLogBuffer
 import moe.asahinahotaru.twilight.light.core.network.TwilightJson
 import kotlin.time.Clock
 
@@ -73,22 +74,28 @@ class GuestAuthService(
         }
 
         val url = "${serverProfile.chatBaseUrl.trimEnd('/')}/api/guest/session"
+        TwilightLogBuffer.debug("GuestAuth", "Requesting guest session on '${serverProfile.name}' (force=$forceRefresh)")
         val response = httpClient.post(url) {
             if (cachedCookie != null) {
                 header(HttpHeaders.Cookie, "$GUEST_COOKIE_NAME=$cachedCookie")
             }
         }
         if (!response.status.isSuccess()) {
+            TwilightLogBuffer.error("GuestAuth", "Guest session request failed with HTTP ${response.status.value}")
             error("Guest session request failed with HTTP ${response.status.value}")
         }
 
         val body = response.body<GuestSessionResponse>()
         val setCookies = response.headers.getAll(HttpHeaders.SetCookie).orEmpty()
         val parsedCookie = extractGuestCookieValue(setCookies) ?: cachedCookie
-            ?: error("Server did not return $GUEST_COOKIE_NAME Set-Cookie header")
+            ?: run {
+                TwilightLogBuffer.error("GuestAuth", "Server did not return $GUEST_COOKIE_NAME Set-Cookie header")
+                error("Server did not return $GUEST_COOKIE_NAME Set-Cookie header")
+            }
 
         safeWrite(cookieKey, parsedCookie)
         safeWrite(metaKey, TwilightJson.encodeToString(body))
+        TwilightLogBuffer.info("GuestAuth", "Acquired guest session id=${body.id} on '${serverProfile.name}'")
 
         return GuestSession(
             id = body.id,
