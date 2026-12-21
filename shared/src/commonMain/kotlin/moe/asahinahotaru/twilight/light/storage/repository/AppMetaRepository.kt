@@ -90,13 +90,15 @@ class AppMetaRepository(
         return existing
     }
 
-    fun getAllServers(): List<ServerProfile> =
+    fun getAllServers(): List<ServerProfile> = databaseManager.withDbLock {
         queries.selectAllServers().executeAsList().map { it.toModel() }
+    }
 
-    fun getServer(id: String): ServerProfile? =
+    fun getServer(id: String): ServerProfile? = databaseManager.withDbLock {
         queries.selectServerById(id).executeAsOneOrNull()?.toModel()
+    }
 
-    fun upsertServer(profile: ServerProfile) {
+    fun upsertServer(profile: ServerProfile) = databaseManager.withDbLock {
         queries.upsertServer(
             id = profile.id,
             name = profile.name,
@@ -114,12 +116,12 @@ class AppMetaRepository(
         )
     }
 
-    fun deleteServer(id: String) {
-        if (id == OfficialServerPresets.OFFICIAL_ID) return
+    fun deleteServer(id: String) = databaseManager.withDbLock {
+        if (id == OfficialServerPresets.OFFICIAL_ID) return@withDbLock
         queries.deleteServerById(id)
     }
 
-    fun upsertAccountSlot(record: AccountSlotRecord) {
+    fun upsertAccountSlot(record: AccountSlotRecord) = databaseManager.withDbLock {
         queries.upsertAccountSlot(
             server_id = record.slotId.serverId,
             account_key = record.slotId.accountKey,
@@ -131,7 +133,7 @@ class AppMetaRepository(
         )
     }
 
-    fun getAccountsForServer(serverId: String): List<AccountSlotRecord> =
+    fun getAccountsForServer(serverId: String): List<AccountSlotRecord> = databaseManager.withDbLock {
         queries.selectAccountsForServer(serverId).executeAsList().map { row ->
             AccountSlotRecord(
                 slotId = AccountSlotId(row.server_id, row.account_key),
@@ -141,8 +143,9 @@ class AppMetaRepository(
                 lastUsedAtMs = row.last_used_at_ms,
             )
         }
+    }
 
-    fun deleteAccountSlot(slotId: AccountSlotId) {
+    fun deleteAccountSlot(slotId: AccountSlotId) = databaseManager.withDbLock {
         queries.deleteAccountSlot(slotId.serverId, slotId.accountKey)
     }
 
@@ -243,7 +246,7 @@ class AppMetaRepository(
     fun getUiScaleOverride(): Float? =
         getSetting(KEY_UI_SCALE_OVERRIDE)?.toFloatOrNull()?.takeIf { it in 0.75f..2.5f }
 
-    fun setUiScaleOverride(scale: Float?) {
+    fun setUiScaleOverride(scale: Float?) = databaseManager.withDbLock {
         if (scale == null) {
             queries.deleteSetting(KEY_UI_SCALE_OVERRIDE)
         } else {
@@ -330,6 +333,10 @@ class AppMetaRepository(
 
     fun setDeveloperMode(enabled: Boolean) = setSetting(KEY_DEVELOPER_MODE, enabled.toString())
 
+    fun getDebugLoggingEnabled(): Boolean = getSetting(KEY_DEBUG_LOGGING) == "true"
+
+    fun setDebugLoggingEnabled(enabled: Boolean) = setSetting(KEY_DEBUG_LOGGING, enabled.toString())
+
     fun getDesktopCustomTitleBar(): Boolean = getSetting(KEY_DESKTOP_CUSTOM_TITLE_BAR) == "true"
 
     fun setDesktopCustomTitleBar(enabled: Boolean) =
@@ -340,7 +347,7 @@ class AppMetaRepository(
     fun setDesktopMinimizeToTray(enabled: Boolean) =
         setSetting(KEY_DESKTOP_MINIMIZE_TO_TRAY, enabled.toString())
 
-    fun resetUserPreferencesToDefaults() {
+    fun resetUserPreferencesToDefaults() = databaseManager.withDbLock {
         listOf(
             KEY_THEME_MODE,
             KEY_THEME_PRESET,
@@ -380,11 +387,14 @@ class AppMetaRepository(
         setSetting(KEY_GUEST_NICKNAME_GLOBAL, trimmed)
     }
 
-    fun getSetting(key: String): String? =
+    fun getSetting(key: String): String? = databaseManager.withDbLock {
         queries.selectSetting(key).executeAsOneOrNull()
+    }
 
     fun setSetting(key: String, value: String) {
-        queries.upsertSetting(key, value)
+        databaseManager.withDbLock {
+            queries.upsertSetting(key, value)
+        }
     }
 
     private fun Server_profile.toModel(): ServerProfile = ServerProfile(
@@ -424,6 +434,7 @@ class AppMetaRepository(
         private const val KEY_CHANNEL_CACHE_LIMIT = "channel_cache_limit"
         private const val KEY_NETWORK_PROXY = "network_proxy_config"
         private const val KEY_DEVELOPER_MODE = "developer_mode"
+        private const val KEY_DEBUG_LOGGING = "debug_logging_enabled"
         private const val KEY_DESKTOP_CUSTOM_TITLE_BAR = "desktop_custom_title_bar"
         private const val KEY_DESKTOP_MINIMIZE_TO_TRAY = "desktop_minimize_to_tray"
         private const val KEY_GUEST_NICKNAME_GLOBAL = "guest_nickname"

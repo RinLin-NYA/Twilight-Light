@@ -10,8 +10,12 @@
 package moe.asahinahotaru.twilight.light.storage
 
 import android.content.Context
+import androidx.sqlite.db.SupportSQLiteDatabase
+import app.cash.sqldelight.db.QueryResult
 import app.cash.sqldelight.db.SqlDriver
+import app.cash.sqldelight.db.SqlSchema
 import app.cash.sqldelight.driver.android.AndroidSqliteDriver
+import moe.asahinahotaru.twilight.light.core.logging.TwilightLogBuffer
 import moe.asahinahotaru.twilight.light.core.platform.AndroidPlatformContext
 import moe.asahinahotaru.twilight.light.storage.account.AccountDatabase
 import moe.asahinahotaru.twilight.light.storage.meta.AppMetaDatabase
@@ -19,11 +23,39 @@ import moe.asahinahotaru.twilight.light.storage.meta.AppMetaDatabase
 class AndroidDatabaseDriverFactory(
     private val context: Context,
 ) : DatabaseDriverFactory {
+
     override fun createMetaDriver(): SqlDriver =
-        AndroidSqliteDriver(AppMetaDatabase.Schema, context, "app_meta.db")
+        AndroidSqliteDriver(
+            schema = AppMetaDatabase.Schema,
+            context = context,
+            name = "app_meta.db",
+            callback = createCallback(AppMetaDatabase.Schema, "app_meta.db"),
+        )
 
     override fun createAccountDriver(dbFileName: String): SqlDriver =
-        AndroidSqliteDriver(AccountDatabase.Schema, context, dbFileName)
+        AndroidSqliteDriver(
+            schema = AccountDatabase.Schema,
+            context = context,
+            name = dbFileName,
+            callback = createCallback(AccountDatabase.Schema, dbFileName),
+        )
+
+    private fun createCallback(
+        schema: SqlSchema<QueryResult.Value<Unit>>,
+        name: String,
+    ): AndroidSqliteDriver.Callback = object : AndroidSqliteDriver.Callback(schema) {
+        override fun onConfigure(db: SupportSQLiteDatabase) {
+            super.onConfigure(db)
+            db.enableWriteAheadLogging()
+            db.execSQL("PRAGMA busy_timeout = 5000;")
+            db.execSQL("PRAGMA foreign_keys = ON;")
+        }
+
+        override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {
+            TwilightLogBuffer.info("Database", "Migrating Android SQLite '$name' from v$oldVersion to v$newVersion")
+            super.onUpgrade(db, oldVersion, newVersion)
+        }
+    }
 }
 
 actual fun createDatabaseDriverFactory(): DatabaseDriverFactory =

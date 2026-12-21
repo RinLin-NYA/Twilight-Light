@@ -10,10 +10,12 @@
 package moe.asahinahotaru.twilight.light.storage.repository
 
 import moe.asahinahotaru.twilight.light.auth.model.AccountSlotId
+import moe.asahinahotaru.twilight.light.core.logging.TwilightLogBuffer
 import moe.asahinahotaru.twilight.light.core.network.TwilightJson
-import moe.asahinahotaru.twilight.light.protocol.roleplay.RoleplayProtocol
 import moe.asahinahotaru.twilight.light.protocol.roleplay.RoleValidationResult
+import moe.asahinahotaru.twilight.light.protocol.roleplay.RoleplayProtocol
 import moe.asahinahotaru.twilight.light.storage.DatabaseManager
+import kotlin.time.Clock
 
 enum class DeliveryState {
     PENDING,
@@ -66,11 +68,31 @@ data class CachedMessageModel(
 
 /**
  * Per-(serverId, accountKey) isolated repository backed by SQLDelight AccountDatabase.
+ * All operations are serialized through [DatabaseManager] to prevent SQLite write-lock races,
+ * and `suspend` `*Async` methods dispatch off the main thread onto the serialized DB dispatcher.
  */
 class AccountCacheRepository(
     private val databaseManager: DatabaseManager,
 ) {
-    fun upsertRoom(slotId: AccountSlotId, room: CachedRoomModel) {
+    private fun <T> lockedOp(opName: String, block: () -> T): T {
+        val start = Clock.System.now().toEpochMilliseconds()
+        return try {
+            databaseManager.withDbLock(block).also {
+                val elapsed = Clock.System.now().toEpochMilliseconds() - start
+                if (elapsed >= SLOW_OP_WARN_MS) {
+                    TwilightLogBuffer.warn("Database", "Slow DB op '$opName' took ${elapsed}ms")
+                }
+            }
+        } catch (t: Throwable) {
+            TwilightLogBuffer.error("Database", "DB op '$opName' failed: ${t.message}", t)
+            throw t
+        }
+    }
+
+    suspend fun <T> runDbOp(opName: String, block: () -> T): T =
+        databaseManager.runDb { lockedOp(opName, block) }
+
+    fun upsertRoom(slotId: AccountSlotId, room: CachedRoomModel) = lockedOp("upsertRoom") {
         val queries = databaseManager.openAccountDatabase(slotId).accountCacheQueries
         queries.upsertRoom(
             room_id = room.roomId,
@@ -84,9 +106,12 @@ class AccountCacheRepository(
         )
     }
 
-    fun getRooms(slotId: AccountSlotId): List<CachedRoomModel> {
+    suspend fun upsertRoomAsync(slotId: AccountSlotId, room: CachedRoomModel) =
+        runDbOp("upsertRoomAsync") { upsertRoom(slotId, room) }
+
+    fun getRooms(slotId: AccountSlotId): List<CachedRoomModel> = lockedOp("getRooms") {
         val queries = databaseManager.openAccountDatabase(slotId).accountCacheQueries
-        return queries.selectAllRooms().executeAsList().map { row ->
+        queries.selectAllRooms().executeAsList().map { row ->
             CachedRoomModel(
                 roomId = row.room_id,
                 roomKind = row.room_kind,
@@ -99,7 +124,10 @@ class AccountCacheRepository(
         }
     }
 
-    fun upsertMessage(slotId: AccountSlotId, message: CachedMessageModel) {
+    suspend fun getRoomsAsync(slotId: AccountSlotId): List<CachedRoomModel> =
+        runDbOp("getRoomsAsync") { getRooms(slotId) }
+
+    fun upsertMessage(slotId: AccountSlotId, message: CachedMessageModel) = lockedOp("upsertMessage") {
         val db = databaseManager.openAccountDatabase(slotId)
         val queries = db.accountCacheQueries
         val existing = queries.selectMessageById(message.messageId).executeAsOneOrNull()
@@ -114,7 +142,7 @@ class AccountCacheRepository(
             existing.created_at_ms == message.createdAtMs &&
             existing.delivery_state == message.deliveryState.name
         ) {
-            return
+            return@lockedOp
         }
         queries.upsertMessage(
             message_id = message.messageId,
@@ -132,46 +160,27 @@ class AccountCacheRepository(
         )
     }
 
+    suspend fun upsertMessageAsync(slotId: AccountSlotId, message: CachedMessageModel) =
+        runDbOp("upsertMessageAsync") { upsertMessage(slotId, message) }
+
     /**
      * Atomically upserts a batch of messages in a single SQLite transaction,
      * skipping identical rows so repeated syncs never cause duplicate writes or disk churn.
      */
     fun upsertMessages(slotId: AccountSlotId, messages: List<CachedMessageModel>) {
         if (messages.isEmpty()) return
-        val db = databaseManager.openAccountDatabase(slotId)
-        val queries = db.accountCacheQueries
-        db.transaction {
-            for (message in messages) {
-                val existing = queries.selectMessageById(message.messageId).executeAsOneOrNull()
-                if (existing != null &&
-                    existing.channel_kind == message.channelKind &&
-                    existing.channel_id == message.channelId &&
-                    existing.client_message_id == message.clientMessageId &&
-                    existing.sender_id == message.senderId &&
-                    existing.sender_name == message.senderName &&
-                    existing.sender_avatar_url == message.senderAvatarUrl &&
-                    existing.content == message.content &&
-                    existing.created_at_ms == message.createdAtMs &&
-                    existing.delivery_state == message.deliveryState.name
-                ) {
-                    continue
-                }
-                queries.upsertMessage(
-                    message_id = message.messageId,
-                    channel_kind = message.channelKind,
-                    channel_id = message.channelId,
-                    client_message_id = message.clientMessageId,
-                    sender_id = message.senderId,
-                    sender_name = message.senderName,
-                    sender_avatar_url = message.senderAvatarUrl,
-                    content = message.content,
-                    attachments_json = null,
-                    created_at_ms = message.createdAtMs,
-                    delivery_state = message.deliveryState.name,
-                    raw_json = null,
-                )
+        lockedOp("upsertMessages(${messages.size})") {
+            val db = databaseManager.openAccountDatabase(slotId)
+            val queries = db.accountCacheQueries
+            db.transaction {
+                upsertMessagesInTx(queries, messages)
             }
         }
+    }
+
+    suspend fun upsertMessagesAsync(slotId: AccountSlotId, messages: List<CachedMessageModel>) {
+        if (messages.isEmpty()) return
+        runDbOp("upsertMessagesAsync(${messages.size})") { upsertMessages(slotId, messages) }
     }
 
     /**
@@ -186,67 +195,172 @@ class AccountCacheRepository(
         confirmedMessages: List<CachedMessageModel>,
     ): Set<String> {
         if (confirmedMessages.isEmpty()) return emptySet()
-        val db = databaseManager.openAccountDatabase(slotId)
-        val queries = db.accountCacheQueries
+        return lockedOp("reconcilePendingMessages") {
+            val db = databaseManager.openAccountDatabase(slotId)
+            val queries = db.accountCacheQueries
+            db.transactionWithResult {
+                reconcilePendingInTx(queries, channelKind, channelId, confirmedMessages)
+            }
+        }
+    }
+
+    /**
+     * Combines pending-message reconciliation and confirmed-message upsert into a single
+     * atomic SQLite transaction, eliminating multi-transaction write lock races.
+     */
+    fun reconcileAndUpsertMessages(
+        slotId: AccountSlotId,
+        channelKind: String,
+        channelId: String,
+        confirmedMessages: List<CachedMessageModel>,
+    ): Set<String> {
+        if (confirmedMessages.isEmpty()) return emptySet()
+        return lockedOp("reconcileAndUpsertMessages(${confirmedMessages.size})") {
+            val db = databaseManager.openAccountDatabase(slotId)
+            val queries = db.accountCacheQueries
+            db.transactionWithResult {
+                val deletedIds = reconcilePendingInTx(queries, channelKind, channelId, confirmedMessages)
+                upsertMessagesInTx(queries, confirmedMessages)
+                deletedIds
+            }
+        }
+    }
+
+    suspend fun reconcileAndUpsertMessagesAsync(
+        slotId: AccountSlotId,
+        channelKind: String,
+        channelId: String,
+        confirmedMessages: List<CachedMessageModel>,
+    ): Set<String> {
+        if (confirmedMessages.isEmpty()) return emptySet()
+        return runDbOp("reconcileAndUpsertMessagesAsync(${confirmedMessages.size})") {
+            reconcileAndUpsertMessages(slotId, channelKind, channelId, confirmedMessages)
+        }
+    }
+
+    private fun reconcilePendingInTx(
+        queries: moe.asahinahotaru.twilight.light.storage.account.AccountCacheQueries,
+        channelKind: String,
+        channelId: String,
+        confirmedMessages: List<CachedMessageModel>,
+    ): Set<String> {
         val pendingRows = queries.selectPendingMessagesByChannel(channelKind, channelId).executeAsList()
         if (pendingRows.isEmpty()) return emptySet()
 
         val deletedIds = linkedSetOf<String>()
         val remainingConfirmed = confirmedMessages.toMutableList()
-        db.transaction {
-            for (pending in pendingRows) {
-                val matchIdx = remainingConfirmed.indexOfFirst { conf ->
-                    val clientMatch = !pending.client_message_id.isNullOrBlank() &&
-                        pending.client_message_id == conf.clientMessageId
-                    val contentMatch = pending.content == conf.content &&
-                        (
-                            (!pending.sender_id.isNullOrBlank() && pending.sender_id == conf.senderId) ||
-                                pending.sender_name == conf.senderName
-                            ) &&
-                        kotlin.math.abs(pending.created_at_ms - conf.createdAtMs) <= 5L * 60L * 1000L
-                    clientMatch || contentMatch
-                }
-                if (matchIdx >= 0) {
-                    queries.deleteMessageById(pending.message_id)
-                    deletedIds += pending.message_id
-                    remainingConfirmed.removeAt(matchIdx)
-                }
+        for (pending in pendingRows) {
+            val matchIdx = remainingConfirmed.indexOfFirst { conf ->
+                val clientMatch = !pending.client_message_id.isNullOrBlank() &&
+                    pending.client_message_id == conf.clientMessageId
+                val contentMatch = pending.content == conf.content &&
+                    (
+                        (!pending.sender_id.isNullOrBlank() && pending.sender_id == conf.senderId) ||
+                            pending.sender_name == conf.senderName
+                        ) &&
+                    kotlin.math.abs(pending.created_at_ms - conf.createdAtMs) <= 5L * 60L * 1000L
+                clientMatch || contentMatch
+            }
+            if (matchIdx >= 0) {
+                queries.deleteMessageById(pending.message_id)
+                deletedIds += pending.message_id
+                remainingConfirmed.removeAt(matchIdx)
             }
         }
         return deletedIds
     }
 
-    fun deleteMessage(slotId: AccountSlotId, messageId: String) {
+    private fun upsertMessagesInTx(
+        queries: moe.asahinahotaru.twilight.light.storage.account.AccountCacheQueries,
+        messages: List<CachedMessageModel>,
+    ) {
+        for (message in messages) {
+            val existing = queries.selectMessageById(message.messageId).executeAsOneOrNull()
+            if (existing != null &&
+                existing.channel_kind == message.channelKind &&
+                existing.channel_id == message.channelId &&
+                existing.client_message_id == message.clientMessageId &&
+                existing.sender_id == message.senderId &&
+                existing.sender_name == message.senderName &&
+                existing.sender_avatar_url == message.senderAvatarUrl &&
+                existing.content == message.content &&
+                existing.created_at_ms == message.createdAtMs &&
+                existing.delivery_state == message.deliveryState.name
+            ) {
+                continue
+            }
+            queries.upsertMessage(
+                message_id = message.messageId,
+                channel_kind = message.channelKind,
+                channel_id = message.channelId,
+                client_message_id = message.clientMessageId,
+                sender_id = message.senderId,
+                sender_name = message.senderName,
+                sender_avatar_url = message.senderAvatarUrl,
+                content = message.content,
+                attachments_json = null,
+                created_at_ms = message.createdAtMs,
+                delivery_state = message.deliveryState.name,
+                raw_json = null,
+            )
+        }
+    }
+
+    fun deleteMessage(slotId: AccountSlotId, messageId: String) = lockedOp("deleteMessage") {
         val queries = databaseManager.openAccountDatabase(slotId).accountCacheQueries
         queries.deleteMessageById(messageId)
     }
 
-    fun clearChannelMessages(slotId: AccountSlotId, channelKind: String, channelId: String) {
+    fun clearChannelMessages(slotId: AccountSlotId, channelKind: String, channelId: String) =
+        lockedOp("clearChannelMessages") {
+            val db = databaseManager.openAccountDatabase(slotId)
+            val queries = db.accountCacheQueries
+            db.transaction {
+                queries.deleteMessagesByChannel(channelKind, channelId)
+                queries.deleteReadingAnchor(channelKind, channelId)
+            }
+        }
+
+    suspend fun clearChannelMessagesAsync(slotId: AccountSlotId, channelKind: String, channelId: String) =
+        runDbOp("clearChannelMessagesAsync") { clearChannelMessages(slotId, channelKind, channelId) }
+
+    fun countAllMessages(slotId: AccountSlotId): Long = lockedOp("countAllMessages") {
         val queries = databaseManager.openAccountDatabase(slotId).accountCacheQueries
-        queries.deleteMessagesByChannel(channelKind, channelId)
-        queries.deleteReadingAnchor(channelKind, channelId)
+        queries.countAllMessages().executeAsOne()
     }
 
-    fun countAllMessages(slotId: AccountSlotId): Long {
-        val queries = databaseManager.openAccountDatabase(slotId).accountCacheQueries
-        return queries.countAllMessages().executeAsOne()
+    suspend fun countAllMessagesAsync(slotId: AccountSlotId): Long =
+        runDbOp("countAllMessagesAsync") { countAllMessages(slotId) }
+
+    fun clearAllMessages(slotId: AccountSlotId) = lockedOp("clearAllMessages") {
+        val db = databaseManager.openAccountDatabase(slotId)
+        val queries = db.accountCacheQueries
+        db.transaction {
+            queries.deleteAllMessages()
+            queries.deleteAllReadingAnchors()
+        }
     }
 
-    fun clearAllMessages(slotId: AccountSlotId) {
-        val queries = databaseManager.openAccountDatabase(slotId).accountCacheQueries
-        queries.deleteAllMessages()
-        queries.deleteAllReadingAnchors()
-    }
+    suspend fun clearAllMessagesAsync(slotId: AccountSlotId) =
+        runDbOp("clearAllMessagesAsync") { clearAllMessages(slotId) }
 
     fun getAllMessagesByChannelAsc(
         slotId: AccountSlotId,
         channelKind: String,
         channelId: String,
-    ): List<CachedMessageModel> {
+    ): List<CachedMessageModel> = lockedOp("getAllMessagesByChannelAsc") {
         val queries = databaseManager.openAccountDatabase(slotId).accountCacheQueries
-        return queries.selectAllMessagesByChannelAsc(channelKind, channelId)
+        queries.selectAllMessagesByChannelAsc(channelKind, channelId)
             .executeAsList()
             .map { it.toCachedMessageModel() }
+    }
+
+    suspend fun getAllMessagesByChannelAscAsync(
+        slotId: AccountSlotId,
+        channelKind: String,
+        channelId: String,
+    ): List<CachedMessageModel> = runDbOp("getAllMessagesByChannelAscAsync") {
+        getAllMessagesByChannelAsc(slotId, channelKind, channelId)
     }
 
     /**
@@ -257,12 +371,21 @@ class AccountCacheRepository(
         channelKind: String,
         channelId: String,
         limit: Long = 100L,
-    ): List<CachedMessageModel> {
+    ): List<CachedMessageModel> = lockedOp("getRecentMessages") {
         val queries = databaseManager.openAccountDatabase(slotId).accountCacheQueries
-        return queries.selectMessagesByChannel(channelKind, channelId, limit)
+        queries.selectMessagesByChannel(channelKind, channelId, limit)
             .executeAsList()
             .asReversed()
             .map { it.toCachedMessageModel() }
+    }
+
+    suspend fun getRecentMessagesAsync(
+        slotId: AccountSlotId,
+        channelKind: String,
+        channelId: String,
+        limit: Long = 100L,
+    ): List<CachedMessageModel> = runDbOp("getRecentMessagesAsync") {
+        getRecentMessages(slotId, channelKind, channelId, limit)
     }
 
     /**
@@ -274,12 +397,22 @@ class AccountCacheRepository(
         channelId: String,
         beforeTimestampMs: Long,
         limit: Long = 100L,
-    ): List<CachedMessageModel> {
+    ): List<CachedMessageModel> = lockedOp("getMessagesBefore") {
         val queries = databaseManager.openAccountDatabase(slotId).accountCacheQueries
-        return queries.selectMessagesBefore(channelKind, channelId, beforeTimestampMs, limit)
+        queries.selectMessagesBefore(channelKind, channelId, beforeTimestampMs, limit)
             .executeAsList()
             .asReversed()
             .map { it.toCachedMessageModel() }
+    }
+
+    suspend fun getMessagesBeforeAsync(
+        slotId: AccountSlotId,
+        channelKind: String,
+        channelId: String,
+        beforeTimestampMs: Long,
+        limit: Long = 100L,
+    ): List<CachedMessageModel> = runDbOp("getMessagesBeforeAsync") {
+        getMessagesBefore(slotId, channelKind, channelId, beforeTimestampMs, limit)
     }
 
     fun hasMessagesBefore(
@@ -287,19 +420,58 @@ class AccountCacheRepository(
         channelKind: String,
         channelId: String,
         beforeTimestampMs: Long,
-    ): Boolean {
+    ): Boolean = lockedOp("hasMessagesBefore") {
         val queries = databaseManager.openAccountDatabase(slotId).accountCacheQueries
-        return queries.countMessagesBefore(channelKind, channelId, beforeTimestampMs).executeAsOne() > 0L
+        queries.countMessagesBefore(channelKind, channelId, beforeTimestampMs).executeAsOne() > 0L
+    }
+
+    suspend fun hasMessagesBeforeAsync(
+        slotId: AccountSlotId,
+        channelKind: String,
+        channelId: String,
+        beforeTimestampMs: Long,
+    ): Boolean = runDbOp("hasMessagesBeforeAsync") {
+        hasMessagesBefore(slotId, channelKind, channelId, beforeTimestampMs)
     }
 
     fun getLatestSentTimestamp(
         slotId: AccountSlotId,
         channelKind: String,
         channelId: String,
-    ): Long? {
+    ): Long? = lockedOp("getLatestSentTimestamp") {
         val queries = databaseManager.openAccountDatabase(slotId).accountCacheQueries
-        return queries.selectLatestSentTimestamp(channelKind, channelId).executeAsOneOrNull()?.latest_ts
+        queries.selectLatestSentTimestamp(channelKind, channelId).executeAsOneOrNull()?.latest_ts
     }
+
+    suspend fun getLatestSentTimestampAsync(
+        slotId: AccountSlotId,
+        channelKind: String,
+        channelId: String,
+    ): Long? = runDbOp("getLatestSentTimestampAsync") {
+        getLatestSentTimestamp(slotId, channelKind, channelId)
+    }
+
+    fun getLatestManagedSeq(slotId: AccountSlotId, roomId: String): Long? = lockedOp("getLatestManagedSeq") {
+        val recent = getRecentMessages(slotId, CHANNEL_MANAGED_ROOM, roomId, limit = 50L)
+        recent.asSequence()
+            .filter { it.deliveryState == DeliveryState.SENT }
+            .mapNotNull { extractManagedSeq(roomId, it.messageId) }
+            .maxOrNull()
+    }
+
+    suspend fun getLatestManagedSeqAsync(slotId: AccountSlotId, roomId: String): Long? =
+        runDbOp("getLatestManagedSeqAsync") { getLatestManagedSeq(slotId, roomId) }
+
+    fun getLatestDmSeq(slotId: AccountSlotId, conversationId: String): Long? = lockedOp("getLatestDmSeq") {
+        val recent = getRecentMessages(slotId, CHANNEL_DM, conversationId, limit = 50L)
+        recent.asSequence()
+            .filter { it.deliveryState == DeliveryState.SENT }
+            .mapNotNull { extractDmSeq(conversationId, it.messageId) }
+            .maxOrNull()
+    }
+
+    suspend fun getLatestDmSeqAsync(slotId: AccountSlotId, conversationId: String): Long? =
+        runDbOp("getLatestDmSeqAsync") { getLatestDmSeq(slotId, conversationId) }
 
     private fun moe.asahinahotaru.twilight.light.storage.account.Cached_message.toCachedMessageModel(): CachedMessageModel =
         CachedMessageModel(
@@ -316,9 +488,9 @@ class AccountCacheRepository(
                 .getOrDefault(DeliveryState.SENT),
         )
 
-    fun getDmConversations(slotId: AccountSlotId): List<CachedDmConversationModel> {
+    fun getDmConversations(slotId: AccountSlotId): List<CachedDmConversationModel> = lockedOp("getDmConversations") {
         val queries = databaseManager.openAccountDatabase(slotId).accountCacheQueries
-        return queries.selectAllDmConversations().executeAsList().map { row ->
+        queries.selectAllDmConversations().executeAsList().map { row ->
             CachedDmConversationModel(
                 conversationId = row.conversation_id,
                 peerAccountId = row.peer_account_id,
@@ -333,53 +505,81 @@ class AccountCacheRepository(
         }
     }
 
-    fun upsertDmConversation(slotId: AccountSlotId, conversation: CachedDmConversationModel) {
-        val queries = databaseManager.openAccountDatabase(slotId).accountCacheQueries
-        queries.upsertDmConversation(
-            conversation_id = conversation.conversationId,
-            peer_account_id = conversation.peerAccountId,
-            peer_display_name = conversation.peerDisplayName,
-            peer_avatar_url = conversation.peerAvatarUrl,
-            state = conversation.state,
-            revision = conversation.revision,
-            last_message_preview = conversation.lastMessagePreview,
-            last_activity_at_ms = conversation.lastActivityAtMs,
-            unread_count = conversation.unreadCount.toLong(),
-        )
-    }
+    suspend fun getDmConversationsAsync(slotId: AccountSlotId): List<CachedDmConversationModel> =
+        runDbOp("getDmConversationsAsync") { getDmConversations(slotId) }
 
-    fun getDraft(slotId: AccountSlotId, channelKind: String, channelId: String): String =
+    fun upsertDmConversation(slotId: AccountSlotId, conversation: CachedDmConversationModel) =
+        lockedOp("upsertDmConversation") {
+            val queries = databaseManager.openAccountDatabase(slotId).accountCacheQueries
+            queries.upsertDmConversation(
+                conversation_id = conversation.conversationId,
+                peer_account_id = conversation.peerAccountId,
+                peer_display_name = conversation.peerDisplayName,
+                peer_avatar_url = conversation.peerAvatarUrl,
+                state = conversation.state,
+                revision = conversation.revision,
+                last_message_preview = conversation.lastMessagePreview,
+                last_activity_at_ms = conversation.lastActivityAtMs,
+                unread_count = conversation.unreadCount.toLong(),
+            )
+        }
+
+    suspend fun upsertDmConversationAsync(slotId: AccountSlotId, conversation: CachedDmConversationModel) =
+        runDbOp("upsertDmConversationAsync") { upsertDmConversation(slotId, conversation) }
+
+    fun getDraft(slotId: AccountSlotId, channelKind: String, channelId: String): String = lockedOp("getDraft") {
         databaseManager.openAccountDatabase(slotId)
             .accountCacheQueries
             .selectDraft(channelKind, channelId)
             .executeAsOneOrNull()
             .orEmpty()
-
-    fun saveDraft(slotId: AccountSlotId, channelKind: String, channelId: String, content: String, nowMs: Long) {
-        val queries = databaseManager.openAccountDatabase(slotId).accountCacheQueries
-        if (content.isBlank()) {
-            queries.deleteDraft(channelKind, channelId)
-        } else {
-            queries.upsertDraft(channelKind, channelId, content, nowMs)
-        }
     }
+
+    suspend fun getDraftAsync(slotId: AccountSlotId, channelKind: String, channelId: String): String =
+        runDbOp("getDraftAsync") { getDraft(slotId, channelKind, channelId) }
+
+    fun saveDraft(slotId: AccountSlotId, channelKind: String, channelId: String, content: String, nowMs: Long) =
+        lockedOp("saveDraft") {
+            val queries = databaseManager.openAccountDatabase(slotId).accountCacheQueries
+            if (content.isBlank()) {
+                queries.deleteDraft(channelKind, channelId)
+            } else {
+                queries.upsertDraft(channelKind, channelId, content, nowMs)
+            }
+        }
+
+    suspend fun saveDraftAsync(
+        slotId: AccountSlotId,
+        channelKind: String,
+        channelId: String,
+        content: String,
+        nowMs: Long,
+    ) = runDbOp("saveDraftAsync") { saveDraft(slotId, channelKind, channelId, content, nowMs) }
 
     fun getReadingAnchor(slotId: AccountSlotId, channelKind: String, channelId: String): ReadingAnchorModel? =
         runCatching {
-            databaseManager.openAccountDatabase(slotId)
-                .accountCacheQueries
-                .selectReadingAnchor(channelKind, channelId)
-                .executeAsOneOrNull()
-                ?.let { row ->
-                    ReadingAnchorModel(
-                        channelKind = row.channel_kind,
-                        channelId = row.channel_id,
-                        anchorMessageId = row.anchor_message_id,
-                        anchorCreatedAtMs = row.anchor_created_at_ms,
-                        updatedAtMs = row.updated_at_ms,
-                    )
-                }
+            lockedOp("getReadingAnchor") {
+                databaseManager.openAccountDatabase(slotId)
+                    .accountCacheQueries
+                    .selectReadingAnchor(channelKind, channelId)
+                    .executeAsOneOrNull()
+                    ?.let { row ->
+                        ReadingAnchorModel(
+                            channelKind = row.channel_kind,
+                            channelId = row.channel_id,
+                            anchorMessageId = row.anchor_message_id,
+                            anchorCreatedAtMs = row.anchor_created_at_ms,
+                            updatedAtMs = row.updated_at_ms,
+                        )
+                    }
+            }
         }.getOrNull()
+
+    suspend fun getReadingAnchorAsync(
+        slotId: AccountSlotId,
+        channelKind: String,
+        channelId: String,
+    ): ReadingAnchorModel? = runDbOp("getReadingAnchorAsync") { getReadingAnchor(slotId, channelKind, channelId) }
 
     fun saveReadingAnchor(
         slotId: AccountSlotId,
@@ -390,33 +590,48 @@ class AccountCacheRepository(
         nowMs: Long,
     ) {
         try {
-            databaseManager.openAccountDatabase(slotId)
-                .accountCacheQueries
-                .upsertReadingAnchor(
-                    channel_kind = channelKind,
-                    channel_id = channelId,
-                    anchor_message_id = anchorMessageId,
-                    anchor_created_at_ms = anchorCreatedAtMs,
-                    updated_at_ms = nowMs,
-                )
+            lockedOp("saveReadingAnchor") {
+                databaseManager.openAccountDatabase(slotId)
+                    .accountCacheQueries
+                    .upsertReadingAnchor(
+                        channel_kind = channelKind,
+                        channel_id = channelId,
+                        anchor_message_id = anchorMessageId,
+                        anchor_created_at_ms = anchorCreatedAtMs,
+                        updated_at_ms = nowMs,
+                    )
+            }
         } catch (_: Exception) {
             // Best-effort reading anchor persistence
         }
     }
 
+    suspend fun saveReadingAnchorAsync(
+        slotId: AccountSlotId,
+        channelKind: String,
+        channelId: String,
+        anchorMessageId: String,
+        anchorCreatedAtMs: Long,
+        nowMs: Long,
+    ) = runDbOp("saveReadingAnchorAsync") {
+        saveReadingAnchor(slotId, channelKind, channelId, anchorMessageId, anchorCreatedAtMs, nowMs)
+    }
+
     fun clearReadingAnchor(slotId: AccountSlotId, channelKind: String, channelId: String) {
         try {
-            databaseManager.openAccountDatabase(slotId)
-                .accountCacheQueries
-                .deleteReadingAnchor(channelKind, channelId)
+            lockedOp("clearReadingAnchor") {
+                databaseManager.openAccountDatabase(slotId)
+                    .accountCacheQueries
+                    .deleteReadingAnchor(channelKind, channelId)
+            }
         } catch (_: Exception) {
             // Best-effort reading anchor cleanup
         }
     }
 
-    fun getRoleplayCustomRoles(slotId: AccountSlotId): List<String> {
+    fun getRoleplayCustomRoles(slotId: AccountSlotId): List<String> = lockedOp("getRoleplayCustomRoles") {
         val raw = getDraft(slotId, CHANNEL_META, META_ROLEPLAY_ROLES)
-        if (raw.isBlank()) return emptyList()
+        if (raw.isBlank()) return@lockedOp emptyList()
         val parsed = runCatching { TwilightJson.decodeFromString<List<String>>(raw) }.getOrNull().orEmpty()
         val sanitized = mutableListOf<String>()
         for (entry in parsed) {
@@ -426,7 +641,7 @@ class AccountCacheRepository(
                 sanitized += check.name
             }
         }
-        return sanitized
+        sanitized
     }
 
     fun saveRoleplayCustomRoles(slotId: AccountSlotId, roles: List<String>, nowMs: Long = 0L) {
@@ -434,12 +649,13 @@ class AccountCacheRepository(
         saveDraft(slotId, CHANNEL_META, META_ROLEPLAY_ROLES, encoded, nowMs)
     }
 
-    fun getRoleplayActiveRole(slotId: AccountSlotId, availableRoles: List<String>): String? {
-        val raw = getDraft(slotId, CHANNEL_META, META_ROLEPLAY_ACTIVE).ifBlank { return null }
-        if (raw in availableRoles) return raw
-        val normalized = RoleplayProtocol.normalizeLegacyRoleName(raw)
-        return normalized.takeIf { it in availableRoles }
-    }
+    fun getRoleplayActiveRole(slotId: AccountSlotId, availableRoles: List<String>): String? =
+        lockedOp("getRoleplayActiveRole") {
+            val raw = getDraft(slotId, CHANNEL_META, META_ROLEPLAY_ACTIVE).ifBlank { return@lockedOp null }
+            if (raw in availableRoles) return@lockedOp raw
+            val normalized = RoleplayProtocol.normalizeLegacyRoleName(raw)
+            normalized.takeIf { it in availableRoles }
+        }
 
     fun saveRoleplayActiveRole(slotId: AccountSlotId, activeRole: String?, nowMs: Long = 0L) {
         saveDraft(slotId, CHANNEL_META, META_ROLEPLAY_ACTIVE, activeRole.orEmpty(), nowMs)
@@ -461,6 +677,7 @@ class AccountCacheRepository(
         private const val META_ROLEPLAY_ROLES = "roleplay_custom_roles"
         private const val META_ROLEPLAY_ACTIVE = "roleplay_active_role"
         private const val META_NAKO_CLEAR_PREFIX = "nako_clear:"
+        private const val SLOW_OP_WARN_MS = 150L
 
         fun roomMessageId(roomId: String, timestamp: Long): String = "room_${roomId}_$timestamp"
         fun managedMessageId(roomId: String, seq: Long): String = "managed_${roomId}_$seq"

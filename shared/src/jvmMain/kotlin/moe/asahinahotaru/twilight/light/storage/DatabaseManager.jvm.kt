@@ -13,6 +13,7 @@ import app.cash.sqldelight.db.QueryResult
 import app.cash.sqldelight.db.SqlDriver
 import app.cash.sqldelight.db.SqlSchema
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
+import moe.asahinahotaru.twilight.light.core.logging.TwilightLogBuffer
 import moe.asahinahotaru.twilight.light.storage.account.AccountDatabase
 import moe.asahinahotaru.twilight.light.storage.meta.AppMetaDatabase
 import java.io.File
@@ -39,6 +40,8 @@ class JvmDatabaseDriverFactory(
         val properties = Properties().apply {
             setProperty("foreign_keys", "true")
             setProperty("journal_mode", "WAL")
+            setProperty("busy_timeout", "5000")
+            setProperty("synchronous", "NORMAL")
         }
         val driver = JdbcSqliteDriver("jdbc:sqlite:${file.absolutePath}", properties)
         val currentVersion = driver.executeQuery(
@@ -52,9 +55,11 @@ class JvmDatabaseDriverFactory(
         ).value
 
         if (currentVersion == 0L) {
+            TwilightLogBuffer.debug("Database", "Creating JVM SQLite '${file.name}' schema v${schema.version}")
             schema.create(driver)
             driver.execute(null, "PRAGMA user_version = ${schema.version};", 0)
         } else if (currentVersion < schema.version) {
+            TwilightLogBuffer.info("Database", "Migrating JVM SQLite '${file.name}' from v$currentVersion to v${schema.version}")
             schema.migrate(driver, currentVersion, schema.version)
             driver.execute(null, "PRAGMA user_version = ${schema.version};", 0)
         }
