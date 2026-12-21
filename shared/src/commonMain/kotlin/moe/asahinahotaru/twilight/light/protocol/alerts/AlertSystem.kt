@@ -116,6 +116,7 @@ data class AlertPreferences(
     val offlineNotice: Boolean = true,
     val offlineSound: Boolean = false,
     val followedMembers: Map<String, FollowedMemberEntry> = emptyMap(),
+    val hideNotificationContent: Boolean = false,
 ) {
     fun isDndActive(nowMs: Long): Boolean = dndUntilMs > nowMs
 

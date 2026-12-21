@@ -48,6 +48,8 @@ import androidx.compose.ui.window.rememberWindowState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import moe.asahinahotaru.twilight.light.core.platform.DesktopLifecycleBridge
+import moe.asahinahotaru.twilight.light.core.platform.DesktopNotificationBridge
 import moe.asahinahotaru.twilight.light.core.platform.PickedFile
 import moe.asahinahotaru.twilight.light.di.getTwilightAppStore
 import moe.asahinahotaru.twilight.light.di.getTwilightMetaRepository
@@ -75,6 +77,8 @@ import java.awt.dnd.DropTargetDragEvent
 import java.awt.dnd.DropTargetDropEvent
 import java.awt.dnd.DropTargetEvent
 import java.awt.dnd.DropTargetListener
+import java.awt.event.WindowEvent
+import java.awt.event.WindowFocusListener
 import java.awt.image.BufferedImage
 import java.io.File
 import java.net.URI
@@ -195,11 +199,15 @@ fun main() {
                 if (tray != null && icon != null) {
                     try {
                         tray.add(icon)
+                        DesktopNotificationBridge.trayIcon = icon
                     } catch (_: Exception) {
                         // Best-effort tray icon registration
                     }
                 }
                 onDispose {
+                    if (DesktopNotificationBridge.trayIcon === icon) {
+                        DesktopNotificationBridge.trayIcon = null
+                    }
                     if (tray != null && icon != null) {
                         try {
                             tray.remove(icon)
@@ -240,6 +248,30 @@ fun main() {
                 title = "Twilight Light",
                 state = windowState,
             ) {
+                LaunchedEffect(windowVisible) {
+                    if (!windowVisible) {
+                        DesktopLifecycleBridge.setForeground(false)
+                    } else {
+                        DesktopLifecycleBridge.setForeground(window.isFocused)
+                    }
+                }
+                DisposableEffect(window) {
+                    val focusListener = object : WindowFocusListener {
+                        override fun windowGainedFocus(e: WindowEvent?) {
+                            DesktopLifecycleBridge.setForeground(windowVisible)
+                        }
+
+                        override fun windowLostFocus(e: WindowEvent?) {
+                            DesktopLifecycleBridge.setForeground(false)
+                        }
+                    }
+                    window.addWindowFocusListener(focusListener)
+                    DesktopLifecycleBridge.setForeground(windowVisible && window.isFocused)
+                    onDispose {
+                        window.removeWindowFocusListener(focusListener)
+                    }
+                }
+
                 DisposableEffect(window) {
                     val listener = object : DropTargetListener {
                         override fun dragEnter(dtde: DropTargetDragEvent) {
