@@ -9,6 +9,7 @@
  */
 package moe.asahinahotaru.twilight.light.ui.settings
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,15 +18,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -35,11 +36,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import moe.asahinahotaru.twilight.light.core.logging.ClientLogEntry
 import moe.asahinahotaru.twilight.light.core.logging.LogLevel
 import moe.asahinahotaru.twilight.light.core.logging.TwilightLogBuffer
 import moe.asahinahotaru.twilight.light.core.platform.PlatformInfo
@@ -48,6 +51,7 @@ import moe.asahinahotaru.twilight.light.domain.state.TwilightUiState
 import moe.asahinahotaru.twilight.light.ui.components.TwilightModalDialog
 import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
 import moe.asahinahotaru.twilight.light.ui.kit.TwilightButtonDefaults
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightIconButton
 import moe.asahinahotaru.twilight.light.ui.kit.copyTextToPlatformClipboard
 import moe.asahinahotaru.twilight.light.ui.kit.handCursor
 import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightExtendedColors
@@ -57,13 +61,19 @@ import twilight_light.shared.generated.resources.about_license_summary
 import twilight_light.shared.generated.resources.about_section_title
 import twilight_light.shared.generated.resources.about_spec_attribution
 import twilight_light.shared.generated.resources.action_cancel
+import twilight_light.shared.generated.resources.action_clear
 import twilight_light.shared.generated.resources.action_close
 import twilight_light.shared.generated.resources.logs_clear
 import twilight_light.shared.generated.resources.logs_copy_all
 import twilight_light.shared.generated.resources.logs_dialog_title
 import twilight_light.shared.generated.resources.logs_empty
+import twilight_light.shared.generated.resources.logs_export_file
 import twilight_light.shared.generated.resources.logs_filter_all
+import twilight_light.shared.generated.resources.logs_search_placeholder
+import twilight_light.shared.generated.resources.logs_stacktrace_toggle
 import twilight_light.shared.generated.resources.settings_advanced_reset_section
+import twilight_light.shared.generated.resources.settings_debug_logging
+import twilight_light.shared.generated.resources.settings_debug_logging_desc
 import twilight_light.shared.generated.resources.settings_desktop_custom_titlebar
 import twilight_light.shared.generated.resources.settings_desktop_custom_titlebar_desc
 import twilight_light.shared.generated.resources.settings_desktop_minimize_tray
@@ -90,7 +100,6 @@ internal fun AdvancedSettingsContent(
     platformInfo: PlatformInfo,
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val extended = LocalTwilightExtendedColors.current
     val logs by TwilightLogBuffer.entries.collectAsState()
     var showResetConfirm by remember { mutableStateOf(false) }
     var showLogsDialog by remember { mutableStateOf(false) }
@@ -123,6 +132,13 @@ internal fun AdvancedSettingsContent(
             checked = state.developerMode,
             onCheckedChange = store::setDeveloperMode,
             position = ExpressivePosition.TOP,
+        )
+        ExpressiveSwitchItem(
+            title = stringResource(Res.string.settings_debug_logging),
+            description = stringResource(Res.string.settings_debug_logging_desc),
+            checked = state.debugLoggingEnabled,
+            onCheckedChange = store::setDebugLoggingEnabled,
+            position = ExpressivePosition.MIDDLE,
         )
         ExpressiveActionRow(
             title = stringResource(Res.string.settings_runtime_logs),
@@ -187,120 +203,257 @@ internal fun AdvancedSettingsContent(
     }
 
     if (showLogsDialog) {
-        var levelFilter by remember { mutableStateOf<LogLevel?>(null) }
-        var copied by remember { mutableStateOf(false) }
-        val filtered = remember(logs, levelFilter) {
-            logs.filter { levelFilter == null || it.level == levelFilter }.asReversed()
-        }
-        val filterOptions = listOf(
-            null to stringResource(Res.string.logs_filter_all),
-            LogLevel.WARN to "WARN",
-            LogLevel.ERROR to "ERROR",
-        )
-        TwilightModalDialog(
-            title = stringResource(Res.string.logs_dialog_title),
-            headerIcon = TwilightIcons.Terminal,
-            maxWidth = 640.dp,
-            maxBodyHeight = 460.dp,
+        RuntimeLogsDialog(
+            logs = logs,
+            exportBusy = state.logExportBusy,
+            onExportFile = store::exportRuntimeLogs,
             onDismiss = { showLogsDialog = false },
-            footer = {
-                TextButton(
-                    onClick = { TwilightLogBuffer.clear() },
-                    colors = TwilightButtonDefaults.destructiveTextColors(),
-                    modifier = Modifier.handCursor(),
-                ) {
-                    Text(stringResource(Res.string.logs_clear))
+        )
+    }
+}
+
+@Composable
+private fun RuntimeLogsDialog(
+    logs: List<ClientLogEntry>,
+    exportBusy: Boolean,
+    onExportFile: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val extended = LocalTwilightExtendedColors.current
+    var levelFilter by remember { mutableStateOf<LogLevel?>(null) }
+    var searchQuery by remember { mutableStateOf("") }
+    var copied by remember { mutableStateOf(false) }
+    var expandedKeys by remember { mutableStateOf(emptySet<String>()) }
+
+    val filtered = remember(logs, levelFilter, searchQuery) {
+        val q = searchQuery.trim()
+        logs.filter { entry ->
+            val levelOk = levelFilter == null || entry.level == levelFilter
+            val queryOk = q.isEmpty() ||
+                entry.tag.contains(q, ignoreCase = true) ||
+                entry.message.contains(q, ignoreCase = true) ||
+                entry.throwable?.contains(q, ignoreCase = true) == true
+            levelOk && queryOk
+        }.asReversed()
+    }
+
+    val filterOptions = listOf(
+        null to stringResource(Res.string.logs_filter_all),
+        LogLevel.DEBUG to "DEBUG",
+        LogLevel.INFO to "INFO",
+        LogLevel.WARN to "WARN",
+        LogLevel.ERROR to "ERROR",
+        LogLevel.FATAL to "FATAL",
+    )
+
+    TwilightModalDialog(
+        title = stringResource(Res.string.logs_dialog_title),
+        headerIcon = TwilightIcons.Terminal,
+        maxWidth = 720.dp,
+        maxBodyHeight = 500.dp,
+        onDismiss = onDismiss,
+        footer = {
+            TextButton(
+                onClick = { TwilightLogBuffer.clear() },
+                colors = TwilightButtonDefaults.destructiveTextColors(),
+                modifier = Modifier.handCursor(),
+            ) {
+                Text(stringResource(Res.string.logs_clear))
+            }
+            Spacer(modifier = Modifier.weight(1f))
+            FilledTonalButton(
+                onClick = onExportFile,
+                enabled = !exportBusy,
+                shape = CircleShape,
+                modifier = Modifier.handCursor(),
+            ) {
+                Icon(
+                    imageVector = TwilightIcons.Download,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(stringResource(Res.string.logs_export_file))
+            }
+            FilledTonalButton(
+                onClick = {
+                    copyTextToPlatformClipboard(TwilightLogBuffer.exportAsText(levelFilter, searchQuery))
+                    copied = true
+                },
+                shape = CircleShape,
+                modifier = Modifier.handCursor(),
+            ) {
+                if (copied) {
+                    Icon(
+                        imageVector = TwilightIcons.Check,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
                 }
-                Spacer(modifier = Modifier.weight(1f))
-                FilledTonalButton(
-                    onClick = {
-                        copyTextToPlatformClipboard(TwilightLogBuffer.exportAsText(levelFilter))
-                        copied = true
-                    },
-                    shape = CircleShape,
-                    modifier = Modifier.handCursor(),
-                ) {
-                    if (copied) {
-                        Icon(
-                            imageVector = TwilightIcons.Check,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                    }
-                    Text(stringResource(Res.string.logs_copy_all))
-                }
-                Button(
-                    onClick = { showLogsDialog = false },
-                    shape = CircleShape,
-                    modifier = Modifier.handCursor(),
-                ) {
-                    Text(stringResource(Res.string.action_close))
+                Text(stringResource(Res.string.logs_copy_all))
+            }
+            Button(
+                onClick = onDismiss,
+                shape = CircleShape,
+                modifier = Modifier.handCursor(),
+            ) {
+                Text(stringResource(Res.string.action_close))
+            }
+        },
+    ) {
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            shape = MaterialTheme.shapes.medium,
+            placeholder = {
+                Text(
+                    text = stringResource(Res.string.logs_search_placeholder),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
+            leadingIcon = {
+                Icon(
+                    imageVector = TwilightIcons.Search,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+            },
+            trailingIcon = {
+                if (searchQuery.isNotEmpty()) {
+                    TwilightIconButton(
+                        onClick = { searchQuery = "" },
+                        icon = TwilightIcons.Close,
+                        contentDescription = stringResource(Res.string.action_clear),
+                        compact = true,
+                        iconSize = 16.dp,
+                    )
                 }
             },
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                filterOptions.forEachIndexed { index, (level, label) ->
-                    SegmentedButton(
-                        selected = levelFilter == level,
-                        onClick = { levelFilter = level },
-                        shape = SegmentedButtonDefaults.itemShape(index = index, count = filterOptions.size),
-                        modifier = Modifier.handCursor(),
-                    ) {
+            filterOptions.forEach { (level, label) ->
+                FilterChip(
+                    selected = levelFilter == level,
+                    onClick = { levelFilter = level },
+                    shape = CircleShape,
+                    modifier = Modifier.handCursor(),
+                    label = {
                         Text(
                             text = label,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                    }
-                }
-            }
-            if (filtered.isEmpty()) {
-                Text(
-                    text = stringResource(Res.string.logs_empty),
-                    color = colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodyMedium,
+                    },
                 )
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for (entry in filtered.take(120)) {
-                        val badgeColor = when (entry.level) {
-                            LogLevel.INFO -> colorScheme.primary
-                            LogLevel.WARN -> extended.idle
-                            LogLevel.ERROR -> colorScheme.error
-                        }
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = MaterialTheme.shapes.small,
-                            color = colorScheme.surfaceContainer,
+            }
+        }
+
+        if (filtered.isEmpty()) {
+            Text(
+                text = stringResource(Res.string.logs_empty),
+                color = colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                for ((idx, entry) in filtered.take(150).withIndex()) {
+                    val entryKey = "${entry.timestampMs}:${entry.tag}:$idx"
+                    val hasStack = !entry.throwable.isNullOrBlank()
+                    val isExpanded = entryKey in expandedKeys
+                    val badgeColor = when (entry.level) {
+                        LogLevel.DEBUG -> colorScheme.outline
+                        LogLevel.INFO -> colorScheme.primary
+                        LogLevel.WARN -> extended.idle
+                        LogLevel.ERROR, LogLevel.FATAL -> colorScheme.error
+                    }
+                    val cardColor = if (entry.level == LogLevel.FATAL) {
+                        colorScheme.errorContainer
+                    } else {
+                        colorScheme.surfaceContainer
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(if (hasStack) Modifier.handCursor() else Modifier),
+                        shape = MaterialTheme.shapes.small,
+                        color = cardColor,
+                        onClick = {
+                            if (hasStack) {
+                                expandedKeys = if (isExpanded) expandedKeys - entryKey else expandedKeys + entryKey
+                            }
+                        },
+                        enabled = hasStack,
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = entry.level.name,
+                                    color = badgeColor,
+                                    fontFamily = FontFamily.Monospace,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    text = "[${entry.tag}]",
+                                    color = colorScheme.onSurfaceVariant,
+                                    fontFamily = FontFamily.Monospace,
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                                if (hasStack) {
+                                    Spacer(modifier = Modifier.weight(1f))
                                     Text(
-                                        text = entry.level.name,
-                                        color = badgeColor,
-                                        fontFamily = FontFamily.Monospace,
+                                        text = stringResource(Res.string.logs_stacktrace_toggle),
+                                        color = colorScheme.primary,
                                         style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
                                     )
+                                    Icon(
+                                        imageVector = TwilightIcons.ExpandMore,
+                                        contentDescription = null,
+                                        tint = colorScheme.primary,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                }
+                            }
+                            Text(
+                                text = entry.message,
+                                color = if (entry.level == LogLevel.FATAL) colorScheme.onErrorContainer else colorScheme.onSurface,
+                                fontFamily = FontFamily.Monospace,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            if (hasStack && isExpanded) {
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = MaterialTheme.shapes.extraSmall,
+                                    color = colorScheme.surfaceContainerHighest,
+                                ) {
                                     Text(
-                                        text = "[${entry.tag}]",
+                                        text = entry.throwable.orEmpty(),
                                         color = colorScheme.onSurfaceVariant,
                                         fontFamily = FontFamily.Monospace,
                                         style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.padding(8.dp),
                                     )
                                 }
-                                Text(
-                                    text = entry.message,
-                                    color = colorScheme.onSurface,
-                                    fontFamily = FontFamily.Monospace,
-                                    style = MaterialTheme.typography.bodySmall,
-                                )
                             }
                         }
                     }

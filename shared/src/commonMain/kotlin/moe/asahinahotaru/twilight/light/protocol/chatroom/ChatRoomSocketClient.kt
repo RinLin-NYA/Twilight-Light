@@ -30,6 +30,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import moe.asahinahotaru.twilight.light.auth.guest.GuestSession
 import moe.asahinahotaru.twilight.light.config.ServerProfile
+import moe.asahinahotaru.twilight.light.core.logging.TwilightLogBuffer
 import moe.asahinahotaru.twilight.light.core.network.TwilightJson
 import moe.asahinahotaru.twilight.light.core.platform.PlatformInfo
 import kotlin.math.min
@@ -88,6 +89,8 @@ class ChatRoomSocketClient(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    val waitMs = backoffMs(attempt++)
+                    TwilightLogBuffer.warn("PublicWS", "Room '$roomId' guest session failed: ${e.message}; retrying in ${waitMs}ms")
                     _connectionState.value = RoomConnectionState.ERROR
                     _events.tryEmit(
                         PublicRoomEventEnvelope(
@@ -98,11 +101,12 @@ class ChatRoomSocketClient(
                             ),
                         ),
                     )
-                    delay(backoffMs(attempt++))
+                    delay(waitMs)
                     continue
                 }
 
                 val wsUrl = "${serverProfile.wsBaseUrl}/api/room/$roomId/websocket"
+                TwilightLogBuffer.info("PublicWS", "Connecting guest to room '$roomId' (attempt=$attempt)")
                 try {
                     httpClient.webSocket(
                         urlString = wsUrl,
@@ -129,8 +133,10 @@ class ChatRoomSocketClient(
                                 is ChatRoomServerEvent.Ready -> {
                                     attempt = 0
                                     _connectionState.value = RoomConnectionState.CONNECTED
+                                    TwilightLogBuffer.info("PublicWS", "Room '$roomId' guest ready")
                                 }
                                 is ChatRoomServerEvent.ServerError -> {
+                                    TwilightLogBuffer.warn("PublicWS", "Room '$roomId' server error: code=${event.code} msg=${event.message}")
                                     if (event.code == "guest_required" || event.code == "guest_session_required") {
                                         forceRefreshGuest = true
                                     }
@@ -143,6 +149,7 @@ class ChatRoomSocketClient(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    TwilightLogBuffer.warn("PublicWS", "Room '$roomId' guest connection dropped: ${e.message}", e)
                     _events.tryEmit(
                         PublicRoomEventEnvelope(
                             roomId = roomId,
@@ -157,8 +164,10 @@ class ChatRoomSocketClient(
                 }
 
                 if (!isActive) break
+                val waitMs = backoffMs(attempt++)
+                TwilightLogBuffer.debug("PublicWS", "Room '$roomId' reconnecting in ${waitMs}ms (attempt=$attempt)")
                 _connectionState.value = RoomConnectionState.RECONNECTING
-                delay(backoffMs(attempt++))
+                delay(waitMs)
             }
         }
     }
@@ -168,7 +177,7 @@ class ChatRoomSocketClient(
         serverProfile: ServerProfile,
         roomId: String,
         accessTokenProvider: suspend (forceRefresh: Boolean) -> String,
-        initialAfterProvider: () -> Long? = { null },
+        initialAfterProvider: suspend () -> Long? = { null },
     ) {
         disconnect()
         connectionJob = scope.launch {
@@ -186,6 +195,8 @@ class ChatRoomSocketClient(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    val waitMs = backoffMs(attempt++)
+                    TwilightLogBuffer.warn("PublicWS", "Room '$roomId' access token error: ${e.message}; retrying in ${waitMs}ms")
                     _connectionState.value = RoomConnectionState.ERROR
                     _events.tryEmit(
                         PublicRoomEventEnvelope(
@@ -196,11 +207,13 @@ class ChatRoomSocketClient(
                             ),
                         ),
                     )
-                    delay(backoffMs(attempt++))
+                    delay(waitMs)
                     continue
                 }
 
                 val wsUrl = "${serverProfile.wsBaseUrl}/api/room/$roomId/websocket"
+                val afterCursor = runCatching { initialAfterProvider() }.getOrNull()
+                TwilightLogBuffer.info("PublicWS", "Connecting authenticated to room '$roomId' (attempt=$attempt, after=$afterCursor)")
                 try {
                     httpClient.webSocket(urlString = wsUrl) {
                         activeSession = this
@@ -210,7 +223,7 @@ class ChatRoomSocketClient(
                                 accessToken = accessToken,
                                 isMobile = platformInfo.isMobile,
                                 history = true,
-                                after = initialAfterProvider(),
+                                after = afterCursor,
                             ),
                         )
                         send(Frame.Text(joinPayload))
@@ -220,14 +233,17 @@ class ChatRoomSocketClient(
                             val event = ChatRoomProtocol.parseServerFrame(frame.readText())
                             when (event) {
                                 is ChatRoomServerEvent.SessionEstablished -> {
-                                    scheduleLeaseRenewal(this, event.authExpiresAt, accessTokenProvider)
+                                    TwilightLogBuffer.debug("PublicWS", "Room '$roomId' session established (visibility=${event.visibility})")
+                                    scheduleLeaseRenewal(this, roomId, event.authExpiresAt, accessTokenProvider)
                                 }
                                 is ChatRoomServerEvent.Ready -> {
                                     attempt = 0
                                     _connectionState.value = RoomConnectionState.CONNECTED
-                                    scheduleLeaseRenewal(this, event.authExpiresAt, accessTokenProvider)
+                                    TwilightLogBuffer.info("PublicWS", "Room '$roomId' authenticated ready")
+                                    scheduleLeaseRenewal(this, roomId, event.authExpiresAt, accessTokenProvider)
                                 }
                                 is ChatRoomServerEvent.ServerError -> {
+                                    TwilightLogBuffer.warn("PublicWS", "Room '$roomId' server error: code=${event.code} msg=${event.message}")
                                     when (event.code) {
                                         "auth_required" -> {
                                             launch {
@@ -240,8 +256,9 @@ class ChatRoomSocketClient(
                                                             ),
                                                         ),
                                                     )
-                                                } catch (_: Exception) {
-                                                    // Reconnect loop handles expired token
+                                                    TwilightLogBuffer.debug("PublicWS", "Room '$roomId' sent forced auth renewal")
+                                                } catch (re: Exception) {
+                                                    TwilightLogBuffer.warn("PublicWS", "Room '$roomId' forced auth renewal failed: ${re.message}")
                                                 }
                                             }
                                         }
@@ -256,6 +273,7 @@ class ChatRoomSocketClient(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    TwilightLogBuffer.warn("PublicWS", "Room '$roomId' connection dropped: ${e.message}", e)
                     _events.tryEmit(
                         PublicRoomEventEnvelope(
                             roomId = roomId,
@@ -272,14 +290,17 @@ class ChatRoomSocketClient(
                 }
 
                 if (!isActive) break
+                val waitMs = backoffMs(attempt++)
+                TwilightLogBuffer.debug("PublicWS", "Room '$roomId' reconnecting in ${waitMs}ms (attempt=$attempt)")
                 _connectionState.value = RoomConnectionState.RECONNECTING
-                delay(backoffMs(attempt++))
+                delay(waitMs)
             }
         }
     }
 
     private fun scheduleLeaseRenewal(
         session: DefaultClientWebSocketSession,
+        roomId: String,
         authExpiresAtMs: Long,
         accessTokenProvider: suspend (forceRefresh: Boolean) -> String,
     ) {
@@ -297,8 +318,9 @@ class ChatRoomSocketClient(
                         TwilightJson.encodeToString(AuthRenewalFrame(accessToken = freshToken)),
                     ),
                 )
-            } catch (_: Exception) {
-                // Reconnect loop handles lease renewal failure
+                TwilightLogBuffer.debug("PublicWS", "Room '$roomId' lease renewed")
+            } catch (e: Exception) {
+                TwilightLogBuffer.warn("PublicWS", "Room '$roomId' lease renewal failed: ${e.message}")
             }
         }
     }
@@ -355,12 +377,16 @@ class ChatRoomSocketClient(
     }
 
     fun disconnect() {
+        val wasConnected = connectionJob != null || activeSession != null
         leaseRenewalJob?.cancel()
         leaseRenewalJob = null
         connectionJob?.cancel()
         connectionJob = null
         activeSession = null
         _connectionState.value = RoomConnectionState.DISCONNECTED
+        if (wasConnected) {
+            TwilightLogBuffer.debug("PublicWS", "Disconnected public room WebSocket")
+        }
     }
 
     private fun backoffMs(attempt: Int): Long {

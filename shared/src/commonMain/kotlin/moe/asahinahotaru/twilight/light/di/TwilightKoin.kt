@@ -15,6 +15,7 @@ import moe.asahinahotaru.twilight.light.auth.oauth.SekaiPassOAuthService
 import moe.asahinahotaru.twilight.light.auth.oauth.createOAuthPlatformLauncher
 import moe.asahinahotaru.twilight.light.auth.storage.SecureSecretStore
 import moe.asahinahotaru.twilight.light.auth.storage.createSecureSecretStore
+import moe.asahinahotaru.twilight.light.core.logging.installPlatformCrashHandler
 import moe.asahinahotaru.twilight.light.core.platform.PlatformClipboardMedia
 import moe.asahinahotaru.twilight.light.core.platform.PlatformFilePicker
 import moe.asahinahotaru.twilight.light.core.platform.PlatformInfo
@@ -24,6 +25,7 @@ import moe.asahinahotaru.twilight.light.core.platform.getPlatformInfo
 import moe.asahinahotaru.twilight.light.core.voice.VoiceMediaEngine
 import moe.asahinahotaru.twilight.light.core.voice.createPlatformVoiceMediaEngine
 import moe.asahinahotaru.twilight.light.domain.state.TwilightAppStore
+import moe.asahinahotaru.twilight.light.domain.sync.HistorySyncCoordinator
 import moe.asahinahotaru.twilight.light.protocol.dm.SocialAndDmClient
 import moe.asahinahotaru.twilight.light.protocol.nako.NakoAiClient
 import moe.asahinahotaru.twilight.light.protocol.rooms.ManagedRoomsClient
@@ -60,6 +62,7 @@ val coreModule = module {
     single { StorageV2Client() }
     single { NakoAiClient() }
     single { VoiceRestClient() }
+    single { HistorySyncCoordinator() }
     single {
         TwilightAppStore(
             platformInfo = get(),
@@ -77,11 +80,13 @@ val coreModule = module {
             voiceMediaEngine = get(),
             filePicker = get(),
             clipboardMedia = get(),
+            historySyncCoordinator = get(),
         )
     }
 }
 
 fun initTwilightKoin() {
+    installPlatformCrashHandler()
     if (KoinPlatformTools.defaultContext().getOrNull() != null) return
     startKoin {
         modules(coreModule)

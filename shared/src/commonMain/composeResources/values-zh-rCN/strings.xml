@@ -478,10 +478,15 @@
     <string name="settings_dev_section">开发者与诊断</string>
     <string name="settings_dev_mode">开发者模式</string>
     <string name="settings_dev_mode_desc">在消息与频道菜单中显示“复制消息 ID / 复制频道 ID”快捷操作。</string>
+    <string name="settings_debug_logging">详细调试日志（DEBUG）</string>
+    <string name="settings_debug_logging_desc">记录详细的 HTTP、WebSocket 与同步调试日志并写入轮转日志文件。</string>
     <string name="settings_runtime_logs">客户端运行日志</string>
     <string name="settings_runtime_logs_desc">查看已脱敏的网络连接、会话切换与异常诊断日志。</string>
     <string name="logs_dialog_title">客户端运行日志</string>
     <string name="logs_filter_all">全部</string>
+    <string name="logs_search_placeholder">按标签、内容或异常堆栈搜索…</string>
+    <string name="logs_stacktrace_toggle">异常堆栈</string>
+    <string name="logs_export_file">导出日志</string>
     <string name="logs_empty">暂无运行日志记录。</string>
     <string name="logs_copy_all">复制全部</string>
     <string name="logs_clear">清空</string>

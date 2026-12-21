@@ -478,10 +478,15 @@
     <string name="settings_dev_section">Developer &amp; Diagnostics</string>
     <string name="settings_dev_mode">Developer Mode</string>
     <string name="settings_dev_mode_desc">Show Copy Message ID and Copy Channel ID actions in menus.</string>
+    <string name="settings_debug_logging">Verbose Debug Logging</string>
+    <string name="settings_debug_logging_desc">Record detailed HTTP, WebSocket, and sync DEBUG logs into the rotating log buffer.</string>
     <string name="settings_runtime_logs">Client Runtime Logs</string>
     <string name="settings_runtime_logs_desc">Inspect redacted connection, session, and error diagnostics.</string>
     <string name="logs_dialog_title">Client Runtime Logs</string>
     <string name="logs_filter_all">All</string>
+    <string name="logs_search_placeholder">Filter by tag, message, or stack trace…</string>
+    <string name="logs_stacktrace_toggle">Stack trace</string>
+    <string name="logs_export_file">Export Log</string>
     <string name="logs_empty">No runtime log entries yet.</string>
     <string name="logs_copy_all">Copy All</string>
     <string name="logs_clear">Clear</string>

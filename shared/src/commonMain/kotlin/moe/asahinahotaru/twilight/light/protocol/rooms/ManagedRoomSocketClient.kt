@@ -36,10 +36,13 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import moe.asahinahotaru.twilight.light.config.ServerProfile
+import moe.asahinahotaru.twilight.light.core.logging.TwilightLogBuffer
 import moe.asahinahotaru.twilight.light.core.network.TwilightJson
 import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatRoomProtocol
 import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatUserProfile
 import moe.asahinahotaru.twilight.light.protocol.chatroom.RoomConnectionState
+import moe.asahinahotaru.twilight.light.storage.createPlatformDbLock
+import moe.asahinahotaru.twilight.light.storage.withLock
 import kotlin.math.min
 import kotlin.time.Clock
 
@@ -81,6 +84,7 @@ sealed interface ManagedRoomEvent {
         val messages: List<ManagedRoomMessage>,
         val hasMoreHistory: Boolean,
         val latestSeq: Long,
+        val syncedAfterSeq: Long? = null,
     ) : ManagedRoomEvent
 
     data class VisibilityRequired(
@@ -89,7 +93,12 @@ sealed interface ManagedRoomEvent {
     ) : ManagedRoomEvent
 
     data class MessageReceived(val message: ManagedRoomMessage) : ManagedRoomEvent
-    data class HistoryLoaded(val messages: List<ManagedRoomMessage>, val hasMore: Boolean) : ManagedRoomEvent
+    data class HistoryLoaded(
+        val messages: List<ManagedRoomMessage>,
+        val hasMore: Boolean,
+        val requestId: String? = null,
+        val direction: String = "before",
+    ) : ManagedRoomEvent
     data class PresenceUpdated(val onlineIds: Set<String>, val members: List<ChatUserProfile>?) : ManagedRoomEvent
     data class RoomChanged(val room: ManagedRoomSummary) : ManagedRoomEvent
     data class VisibilityConfirmed(val visibility: String) : ManagedRoomEvent
@@ -97,10 +106,11 @@ sealed interface ManagedRoomEvent {
 }
 
 @Serializable
-private data class ManagedAuthFrame(
+internal data class ManagedAuthFrame(
     val type: String = "auth",
     val requestId: String,
     val accessToken: String,
+    val afterSeq: Long? = null,
 )
 
 @Serializable
@@ -150,12 +160,15 @@ class ManagedRoomSocketClient(
     private var connectionJob: Job? = null
     private var leaseJob: Job? = null
     private var activeSession: DefaultClientWebSocketSession? = null
+    private val directionLock = createPlatformDbLock()
+    private val pendingHistoryDirections = mutableMapOf<String, String>()
 
     fun connect(
         httpClient: HttpClient,
         server: ServerProfile,
         roomId: String,
         accessTokenProvider: suspend (forceRefresh: Boolean) -> String,
+        initialAfterSeqProvider: suspend () -> Long? = { null },
     ) {
         disconnect()
         connectionJob = scope.launch {
@@ -173,16 +186,21 @@ class ManagedRoomSocketClient(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    val waitMs = backoffMs(attempt++)
+                    TwilightLogBuffer.warn("ManagedWS", "Room '$roomId' token error: ${e.message}; retrying in ${waitMs}ms")
                     _connectionState.value = RoomConnectionState.ERROR
                     _events.tryEmit(ManagedRoomEventEnvelope(roomId, ManagedRoomEvent.Error(e.message ?: "auth_required")))
-                    delay(backoffMs(attempt++))
+                    delay(waitMs)
                     continue
                 }
 
                 val wsUrl = "${server.wsBaseUrl}/api/rooms/$roomId/websocket"
+                val initialAfterSeq = runCatching { initialAfterSeqProvider() }.getOrNull()?.takeIf { it > 0L }
+                TwilightLogBuffer.info("ManagedWS", "Connecting managed room '$roomId' (attempt=$attempt, afterSeq=$initialAfterSeq)")
                 try {
                     httpClient.webSocket(urlString = wsUrl) {
                         activeSession = this
+                        var awaitingInitialReady = true
                         send(
                             Frame.Text(
                                 TwilightJson.encodeToString(
@@ -190,6 +208,7 @@ class ManagedRoomSocketClient(
                                     ManagedAuthFrame(
                                         requestId = ChatRoomProtocol.generateClientMessageId(),
                                         accessToken = token,
+                                        afterSeq = initialAfterSeq,
                                     ),
                                 ),
                             ),
@@ -197,19 +216,39 @@ class ManagedRoomSocketClient(
 
                         for (frame in incoming) {
                             if (frame !is Frame.Text) continue
-                            val parsed = parseFrame(frame.readText()) ?: continue
+                            val parsedRaw = parseFrame(frame.readText()) ?: continue
+                            val parsed = when (parsedRaw) {
+                                is ManagedRoomEvent.Ready -> {
+                                    val syncedAfter = if (awaitingInitialReady) initialAfterSeq else null
+                                    awaitingInitialReady = false
+                                    parsedRaw.copy(syncedAfterSeq = syncedAfter)
+                                }
+                                is ManagedRoomEvent.HistoryLoaded -> {
+                                    val trackedDir = parsedRaw.requestId?.let { rid ->
+                                        directionLock.withLock { pendingHistoryDirections.remove(rid) }
+                                    }
+                                    if (trackedDir != null) parsedRaw.copy(direction = trackedDir) else parsedRaw
+                                }
+                                else -> parsedRaw
+                            }
                             when (parsed) {
                                 is ManagedRoomEvent.Ready -> {
                                     attempt = 0
                                     _connectionState.value = RoomConnectionState.CONNECTED
-                                    scheduleLeaseRenewal(this, parsed.authExpiresAt, accessTokenProvider)
+                                    TwilightLogBuffer.info(
+                                        "ManagedWS",
+                                        "Room '$roomId' ready (msgs=${parsed.messages.size}, more=${parsed.hasMoreHistory}, syncedAfterSeq=${parsed.syncedAfterSeq})",
+                                    )
+                                    scheduleLeaseRenewal(this, roomId, parsed.authExpiresAt, accessTokenProvider)
                                 }
                                 is ManagedRoomEvent.VisibilityRequired -> {
                                     attempt = 0
                                     _connectionState.value = RoomConnectionState.CONNECTED
-                                    scheduleLeaseRenewal(this, parsed.authExpiresAt, accessTokenProvider)
+                                    TwilightLogBuffer.info("ManagedWS", "Room '$roomId' requires visibility consent (${parsed.requirement.requiredPolicy})")
+                                    scheduleLeaseRenewal(this, roomId, parsed.authExpiresAt, accessTokenProvider)
                                 }
                                 is ManagedRoomEvent.Error -> {
+                                    TwilightLogBuffer.warn("ManagedWS", "Room '$roomId' error: ${parsed.code}")
                                     if (parsed.code == "login_required") forceRefresh = true
                                 }
                                 else -> Unit
@@ -220,16 +259,20 @@ class ManagedRoomSocketClient(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    TwilightLogBuffer.warn("ManagedWS", "Room '$roomId' connection dropped: ${e.message}", e)
                     _events.tryEmit(ManagedRoomEventEnvelope(roomId, ManagedRoomEvent.Error(e.message ?: "ws_error")))
                 } finally {
                     leaseJob?.cancel()
                     leaseJob = null
                     activeSession = null
+                    directionLock.withLock { pendingHistoryDirections.clear() }
                 }
 
                 if (!isActive) break
+                val waitMs = backoffMs(attempt++)
+                TwilightLogBuffer.debug("ManagedWS", "Room '$roomId' reconnecting in ${waitMs}ms (attempt=$attempt)")
                 _connectionState.value = RoomConnectionState.RECONNECTING
-                delay(backoffMs(attempt++))
+                delay(waitMs)
             }
         }
     }
@@ -272,8 +315,10 @@ class ManagedRoomSocketClient(
 
     suspend fun requestOlderHistory(beforeSeq: Long): Boolean {
         val session = activeSession ?: return false
+        val reqId = ChatRoomProtocol.generateClientMessageId()
+        directionLock.withLock { pendingHistoryDirections[reqId] = "before" }
         val frame = ManagedHistoryRequestFrame(
-            requestId = ChatRoomProtocol.generateClientMessageId(),
+            requestId = reqId,
             beforeSeq = beforeSeq,
         )
         return runCatching {
@@ -281,13 +326,18 @@ class ManagedRoomSocketClient(
                 Frame.Text(TwilightJson.encodeToString(ManagedHistoryRequestFrame.serializer(), frame)),
             )
             true
-        }.getOrDefault(false)
+        }.getOrElse {
+            directionLock.withLock { pendingHistoryDirections.remove(reqId) }
+            false
+        }
     }
 
     suspend fun requestNewerHistory(afterSeq: Long): Boolean {
         val session = activeSession ?: return false
+        val reqId = ChatRoomProtocol.generateClientMessageId()
+        directionLock.withLock { pendingHistoryDirections[reqId] = "after" }
         val frame = ManagedHistoryRequestFrame(
-            requestId = ChatRoomProtocol.generateClientMessageId(),
+            requestId = reqId,
             afterSeq = afterSeq,
         )
         return runCatching {
@@ -295,20 +345,29 @@ class ManagedRoomSocketClient(
                 Frame.Text(TwilightJson.encodeToString(ManagedHistoryRequestFrame.serializer(), frame)),
             )
             true
-        }.getOrDefault(false)
+        }.getOrElse {
+            directionLock.withLock { pendingHistoryDirections.remove(reqId) }
+            false
+        }
     }
 
     fun disconnect() {
+        val wasConnected = connectionJob != null || activeSession != null
         leaseJob?.cancel()
         leaseJob = null
         connectionJob?.cancel()
         connectionJob = null
         activeSession = null
+        directionLock.withLock { pendingHistoryDirections.clear() }
         _connectionState.value = RoomConnectionState.DISCONNECTED
+        if (wasConnected) {
+            TwilightLogBuffer.debug("ManagedWS", "Disconnected managed room WebSocket")
+        }
     }
 
     private fun scheduleLeaseRenewal(
         session: DefaultClientWebSocketSession,
+        roomId: String,
         authExpiresAtMs: Long,
         accessTokenProvider: suspend (forceRefresh: Boolean) -> String,
     ) {
@@ -328,12 +387,14 @@ class ManagedRoomSocketClient(
                             ManagedAuthFrame(
                                 requestId = ChatRoomProtocol.generateClientMessageId(),
                                 accessToken = fresh,
+                                afterSeq = null,
                             ),
                         ),
                     ),
                 )
-            } catch (_: Exception) {
-                // Reconnect loop handles lease renewal failure
+                TwilightLogBuffer.debug("ManagedWS", "Room '$roomId' lease renewed")
+            } catch (e: Exception) {
+                TwilightLogBuffer.warn("ManagedWS", "Room '$roomId' lease renewal failed: ${e.message}")
             }
         }
     }
@@ -397,6 +458,7 @@ class ManagedRoomSocketClient(
                     ManagedRoomEvent.HistoryLoaded(
                         messages = parseMessages(obj),
                         hasMore = obj["more"]?.jsonPrimitive?.booleanOrNull == true,
+                        requestId = obj["requestId"]?.jsonPrimitive?.contentOrNull,
                     )
                 }
                 "presence" -> {
