@@ -47,8 +47,14 @@ class AndroidDatabaseDriverFactory(
         override fun onConfigure(db: SupportSQLiteDatabase) {
             super.onConfigure(db)
             db.enableWriteAheadLogging()
-            db.execSQL("PRAGMA busy_timeout = 5000;")
-            db.execSQL("PRAGMA foreign_keys = ON;")
+            db.setForeignKeyConstraintsEnabled(true)
+            runCatching {
+                db.query("PRAGMA busy_timeout = 5000;").use { cursor ->
+                    cursor.moveToFirst()
+                }
+            }.onFailure { e ->
+                TwilightLogBuffer.warn("Database", "Failed to apply Android busy_timeout on '$name': ${e.message}")
+            }
         }
 
         override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {
