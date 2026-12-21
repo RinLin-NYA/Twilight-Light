@@ -16,11 +16,19 @@ import moe.asahinahotaru.twilight.light.auth.oauth.createOAuthPlatformLauncher
 import moe.asahinahotaru.twilight.light.auth.storage.SecureSecretStore
 import moe.asahinahotaru.twilight.light.auth.storage.createSecureSecretStore
 import moe.asahinahotaru.twilight.light.core.logging.installPlatformCrashHandler
+import moe.asahinahotaru.twilight.light.core.platform.AppLifecycleMonitor
+import moe.asahinahotaru.twilight.light.core.platform.BackgroundKeepAliveController
+import moe.asahinahotaru.twilight.light.core.platform.NetworkMonitor
 import moe.asahinahotaru.twilight.light.core.platform.PlatformClipboardMedia
 import moe.asahinahotaru.twilight.light.core.platform.PlatformFilePicker
 import moe.asahinahotaru.twilight.light.core.platform.PlatformInfo
+import moe.asahinahotaru.twilight.light.core.platform.PlatformNotificationBridge
+import moe.asahinahotaru.twilight.light.core.platform.createAppLifecycleMonitor
+import moe.asahinahotaru.twilight.light.core.platform.createBackgroundKeepAliveController
+import moe.asahinahotaru.twilight.light.core.platform.createNetworkMonitor
 import moe.asahinahotaru.twilight.light.core.platform.createPlatformClipboardMedia
 import moe.asahinahotaru.twilight.light.core.platform.createPlatformFilePicker
+import moe.asahinahotaru.twilight.light.core.platform.createPlatformNotificationBridge
 import moe.asahinahotaru.twilight.light.core.platform.getPlatformInfo
 import moe.asahinahotaru.twilight.light.core.voice.VoiceMediaEngine
 import moe.asahinahotaru.twilight.light.core.voice.createPlatformVoiceMediaEngine
@@ -48,6 +56,10 @@ val coreModule = module {
     single<OAuthPlatformLauncher> { createOAuthPlatformLauncher() }
     single<PlatformFilePicker> { createPlatformFilePicker() }
     single<PlatformClipboardMedia> { createPlatformClipboardMedia() }
+    single<AppLifecycleMonitor> { createAppLifecycleMonitor() }
+    single<NetworkMonitor> { createNetworkMonitor() }
+    single<PlatformNotificationBridge> { createPlatformNotificationBridge() }
+    single<BackgroundKeepAliveController> { createBackgroundKeepAliveController() }
     single<VoiceMediaEngine> { createPlatformVoiceMediaEngine() }
     single<DatabaseDriverFactory> { createDatabaseDriverFactory() }
     single { DatabaseManager(get()) }
@@ -81,6 +93,10 @@ val coreModule = module {
             filePicker = get(),
             clipboardMedia = get(),
             historySyncCoordinator = get(),
+            appLifecycleMonitor = get(),
+            networkMonitor = get(),
+            notificationBridge = get(),
+            keepAliveController = get(),
         )
     }
 }

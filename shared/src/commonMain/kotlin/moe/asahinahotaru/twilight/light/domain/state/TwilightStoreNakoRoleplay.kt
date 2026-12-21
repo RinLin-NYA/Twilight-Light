@@ -190,7 +190,7 @@ internal class TwilightStoreNakoRoleplay(
                 for ((index, chunk) in chunks.withIndex()) {
                     if (index > 0) delay(120L)
                     val cid = ChatRoomProtocol.generateClientMessageId(Clock.System.now().toEpochMilliseconds() + index)
-                    store.publicSocket?.sendMessage(chunk, cid)
+                    store.roomConnectionPool?.publicSocket(roomId)?.sendMessage(chunk, cid)
                 }
             } catch (e: CancellationException) {
                 throw e

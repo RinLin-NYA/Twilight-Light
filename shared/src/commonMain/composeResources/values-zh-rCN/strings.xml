@@ -533,4 +533,18 @@
     <string name="alert_sound_volume_label">提示音量</string>
     <string name="settings_embedded_audio_volume_label">内嵌音频默认音量</string>
     <string name="voice_master_volume_label">总输出音量</string>
+    <string name="alert_hide_notification_content">隐藏通知正文</string>
+    <string name="alert_hide_notification_content_desc">在系统通知中隐藏发送者与消息内容摘要以保护隐私。</string>
+    <string name="settings_bg_connection_section">多房间与后台连接</string>
+    <string name="settings_bg_connection_desc">同时保活最近访问和固定监听的房间，并自动按服务器限流错峰调度。</string>
+    <string name="settings_bg_keep_alive">后台连接保活服务</string>
+    <string name="settings_bg_keep_alive_desc">在后台通过低打扰静默常驻通知维持 WebSocket 连接，减少切换后台后断连。</string>
+    <string name="settings_battery_optimization">电池优化设置</string>
+    <string name="settings_battery_optimization_desc">将 Twilight Light 加入电池优化白名单，保障后台消息与提醒及时送达。</string>
+    <string name="settings_max_bg_public_rooms">后台公共房并发上限</string>
+    <string name="settings_max_bg_public_rooms_desc">未固定监听的公共房在后台自动保活的最大数量（按最近访问淘汰）。</string>
+    <string name="settings_auto_watch_managed">自动保活已加入的受管房</string>
+    <string name="settings_auto_watch_managed_desc">自动在后台监听全部已加入的受管房间，实现零握手瞬切与实时提醒。</string>
+    <string name="sidebar_pin_room_watch">固定后台监听</string>
+    <string name="sidebar_unpin_room_watch">取消固定后台监听</string>
 </resources>

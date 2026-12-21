@@ -14,6 +14,7 @@ import kotlinx.coroutines.launch
 import moe.asahinahotaru.twilight.light.core.logging.TwilightLogBuffer
 import moe.asahinahotaru.twilight.light.protocol.chatroom.RoomConnectionState
 import moe.asahinahotaru.twilight.light.protocol.chatroom.RoomPresenceState
+import moe.asahinahotaru.twilight.light.protocol.connection.RoomConnectionPool
 import moe.asahinahotaru.twilight.light.protocol.rooms.OfficialRoomInfo
 import moe.asahinahotaru.twilight.light.storage.repository.AccountCacheRepository
 import moe.asahinahotaru.twilight.light.storage.repository.CachedRoomModel
@@ -33,15 +34,17 @@ internal class TwilightStoreNavigation(
         val current = state.value
         if (current.workspaceSection == section) return
         store.saveCurrentDraftAsync()
-        store.historySyncCoordinator.cancelAll()
 
         when (section) {
             WorkspaceSection.PUBLIC_ROOMS -> {
                 val gen = store.nextChannelSwitchGeneration()
-                store.managedSocket?.disconnect()
                 val roomId = current.activeRoomId
+                val pubKey = RoomConnectionPool.publicKey(roomId)
                 val slot = current.activeSlot
                 val rememberReadingPos = current.chatDisplayPreferences.rememberReadingPosition
+                val restoredPresence = store.getRoomPresence(pubKey)
+                val restoredConn = store.roomConnectionPool?.stateFor(pubKey) ?: RoomConnectionState.CONNECTING
+                store.clearRoomUnread(pubKey, roomId)
                 state.update {
                     it.copy(
                         workspaceSection = section,
@@ -51,7 +54,8 @@ internal class TwilightStoreNavigation(
                         visibilityConsent = null,
                         hasMoreHistory = it.isAuthenticated,
                         savedReadingAnchor = null,
-                        presence = RoomPresenceState(),
+                        presence = restoredPresence,
+                        connectionState = restoredConn,
                     )
                 }
                 val scope = store.accountScope
@@ -87,29 +91,33 @@ internal class TwilightStoreNavigation(
             WorkspaceSection.MANAGED_ROOMS -> {
                 store.nextChannelSwitchGeneration()
                 store.voiceController.leaveAsync()
-                store.publicSocket?.disconnect()
+                val existingId = state.value.activeManagedRoomId
+                val restoredConn = existingId?.let {
+                    store.roomConnectionPool?.stateFor(RoomConnectionPool.managedKey(it))
+                } ?: RoomConnectionState.DISCONNECTED
                 state.update {
                     it.copy(
                         workspaceSection = section,
                         messages = emptyList(),
                         draftText = "",
                         replyTarget = null,
-                        presence = RoomPresenceState(),
+                        presence = existingId?.let { store.getRoomPresence(RoomConnectionPool.managedKey(it)) } ?: RoomPresenceState(),
                         hasMoreHistory = false,
-                        connectionState = RoomConnectionState.DISCONNECTED,
+                        connectionState = restoredConn,
                     )
                 }
                 store.refreshManagedRooms()
-                val existingId = state.value.activeManagedRoomId
                 if (existingId != null && state.value.isAuthenticated) {
                     store.selectManagedRoom(existingId)
+                } else {
+                    store.roomConnectionPool?.setActiveNonRoomChannel(null)
                 }
             }
             WorkspaceSection.DIRECT_MESSAGES -> {
                 store.nextChannelSwitchGeneration()
                 store.voiceController.leaveAsync()
-                store.publicSocket?.disconnect()
-                store.managedSocket?.disconnect()
+                val existingDm = state.value.activeDmId
+                store.roomConnectionPool?.setActiveNonRoomChannel(existingDm?.let { "dm:$it" })
                 state.update {
                     it.copy(
                         workspaceSection = section,
@@ -123,7 +131,6 @@ internal class TwilightStoreNavigation(
                     )
                 }
                 store.refreshSocialAndDms()
-                val existingDm = state.value.activeDmId
                 if (existingDm != null && state.value.isAuthenticated) {
                     store.selectDmConversation(existingDm)
                 }
@@ -139,13 +146,14 @@ internal class TwilightStoreNavigation(
             normalized == currentState.activeRoomId &&
             currentState.connectionState != RoomConnectionState.DISCONNECTED
         ) {
+            store.clearRoomUnread(RoomConnectionPool.publicKey(normalized), normalized)
             return
         }
 
         val gen = store.nextChannelSwitchGeneration()
         store.saveCurrentDraftAsync()
-        store.historySyncCoordinator.cancelAll()
-        store.managedSocket?.disconnect()
+        val pubKey = RoomConnectionPool.publicKey(normalized)
+        store.clearRoomUnread(pubKey, normalized)
         TwilightLogBuffer.debug("Navigation", "Switching to public room '$normalized' (gen=$gen)")
 
         val isNewCustomRoom = currentState.rooms.none { it.id == normalized }
@@ -155,6 +163,9 @@ internal class TwilightStoreNavigation(
             currentState.rooms
         }
 
+        val restoredPresence = store.getRoomPresence(pubKey)
+        val restoredConn = store.roomConnectionPool?.stateFor(pubKey) ?: RoomConnectionState.CONNECTING
+
         store.recordChannelNavigation(WorkspaceSection.PUBLIC_ROOMS, normalized)
         state.update {
             it.copy(
@@ -162,7 +173,8 @@ internal class TwilightStoreNavigation(
                 rooms = updatedRooms,
                 activeRoomId = normalized,
                 messages = emptyList(),
-                presence = RoomPresenceState(),
+                presence = restoredPresence,
+                connectionState = restoredConn,
                 hasMoreHistory = it.isAuthenticated,
                 loadingOlderHistory = false,
                 savedReadingAnchor = null,
@@ -297,7 +309,7 @@ internal class TwilightStoreNavigation(
             state.update { it.copy(hasMoreHistory = false, loadingOlderHistory = false) }
             return
         }
-        val sent = store.publicSocket?.requestHistory(before = oldestTs)
+        val sent = store.roomConnectionPool?.publicSocket(roomId)?.requestHistory(before = oldestTs)
         if (sent == null && gen == store.currentChannelSwitchGeneration()) {
             state.update { it.copy(loadingOlderHistory = false) }
         }
@@ -355,7 +367,7 @@ internal class TwilightStoreNavigation(
             state.update { it.copy(hasMoreHistory = false, loadingOlderHistory = false) }
             return
         }
-        val ok = store.managedSocket?.requestOlderHistory(store.managedOldestSeq) == true
+        val ok = store.roomConnectionPool?.managedSocket(roomId)?.requestOlderHistory(store.managedOldestSeq) == true
         if (!ok && gen == store.currentChannelSwitchGeneration()) {
             state.update { it.copy(loadingOlderHistory = false) }
         }

@@ -533,4 +533,18 @@
     <string name="alert_sound_volume_label">Alert Volume</string>
     <string name="settings_embedded_audio_volume_label">Embedded Audio Volume</string>
     <string name="voice_master_volume_label">Master Output Volume</string>
+    <string name="alert_hide_notification_content">Hide Notification Content</string>
+    <string name="alert_hide_notification_content_desc">Hide sender names and message previews in OS notifications for privacy.</string>
+    <string name="settings_bg_connection_section">Multi-Room &amp; Background Connection</string>
+    <string name="settings_bg_connection_desc">Keep recently visited and pinned rooms connected simultaneously with automatic rate-limit pacing.</string>
+    <string name="settings_bg_keep_alive">Background Connection Keep-Alive</string>
+    <string name="settings_bg_keep_alive_desc">Run a silent low-priority foreground service so chat rooms stay connected while the app is in the background.</string>
+    <string name="settings_battery_optimization">Battery Optimization Settings</string>
+    <string name="settings_battery_optimization_desc">Allow Twilight Light to run unrestricted in the background for reliable message delivery.</string>
+    <string name="settings_max_bg_public_rooms">Max Background Public Rooms</string>
+    <string name="settings_max_bg_public_rooms_desc">Maximum number of unpinned public rooms kept connected in the background (LRU).</string>
+    <string name="settings_auto_watch_managed">Auto-Keep Joined Managed Rooms Connected</string>
+    <string name="settings_auto_watch_managed_desc">Automatically monitor all joined managed rooms in the background for instant switching and alerts.</string>
+    <string name="sidebar_pin_room_watch">Pin for background watch</string>
+    <string name="sidebar_unpin_room_watch">Unpin background watch</string>
 </resources>

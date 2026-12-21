@@ -19,6 +19,7 @@ import moe.asahinahotaru.twilight.light.protocol.alerts.InboxAlertItem
 import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatUserProfile
 import moe.asahinahotaru.twilight.light.protocol.chatroom.RoomConnectionState
 import moe.asahinahotaru.twilight.light.protocol.chatroom.RoomPresenceState
+import moe.asahinahotaru.twilight.light.protocol.connection.RoomConnectionPool
 import moe.asahinahotaru.twilight.light.protocol.dm.DmConversation
 import moe.asahinahotaru.twilight.light.protocol.dm.SocialPerson
 import moe.asahinahotaru.twilight.light.protocol.emoji.EmojiCatalogIndex
@@ -168,6 +169,13 @@ data class TwilightUiState(
     val roleplayCustomRoles: List<String> = emptyList(),
     val roleplayActiveRole: String? = null,
     val connectionState: RoomConnectionState = RoomConnectionState.DISCONNECTED,
+    val roomConnectionStates: Map<String, RoomConnectionState> = emptyMap(),
+    val connectedRoomsCount: Int = 0,
+    val roomUnreadCounts: Map<String, Int> = emptyMap(),
+    val pinnedWatchChannels: Set<String> = emptySet(),
+    val backgroundKeepAliveEnabled: Boolean = true,
+    val maxBackgroundPublicRooms: Int = RoomConnectionPool.DEFAULT_MAX_BACKGROUND_PUBLIC_ROOMS,
+    val autoWatchManagedRooms: Boolean = true,
     val currentUser: ChatUserProfile? = null,
     val messages: List<CachedMessageModel> = emptyList(),
     val hasMoreHistory: Boolean = false,

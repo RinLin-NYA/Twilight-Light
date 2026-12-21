@@ -230,9 +230,8 @@ internal class TwilightStoreSocialDm(
         if (!current.isAuthenticated) return
         val gen = store.nextChannelSwitchGeneration()
         store.saveCurrentDraftAsync()
-        store.historySyncCoordinator.cancelAll()
-        store.publicSocket?.disconnect()
-        store.managedSocket?.disconnect()
+        store.roomConnectionPool?.setActiveNonRoomChannel("dm:$conversationId")
+        store.notificationBridge.cancelForChannel("dm:$conversationId")
 
         TwilightLogBuffer.debug("Navigation", "Switching to DM conversation '$conversationId' (gen=$gen)")
         store.recordChannelNavigation(WorkspaceSection.DIRECT_MESSAGES, conversationId)
@@ -472,12 +471,12 @@ internal class TwilightStoreSocialDm(
             cacheRepository.upsertMessageAsync(current.activeSlot, pending)
             when (message.channelKind) {
                 AccountCacheRepository.CHANNEL_ROOM -> {
-                    val sent = store.publicSocket?.sendMessage(message.content, clientMsgId) == true
+                    val sent = store.roomConnectionPool?.publicSocket(message.channelId)?.sendMessage(message.content, clientMsgId) == true
                     if (!sent) store.composerAlerts.markMessageFailedAsync(current.activeSlot, pending)
                 }
                 AccountCacheRepository.CHANNEL_MANAGED_ROOM -> {
                     val (kind, payload) = store.composerAlerts.resolveManagedOrDmPayload(stripped)
-                    val sent = store.managedSocket?.sendMessage(payload, clientMsgId, null, kind) == true
+                    val sent = store.roomConnectionPool?.managedSocket(message.channelId)?.sendMessage(payload, clientMsgId, null, kind) == true
                     if (!sent) store.composerAlerts.markMessageFailedAsync(current.activeSlot, pending)
                 }
                 AccountCacheRepository.CHANNEL_DM -> {

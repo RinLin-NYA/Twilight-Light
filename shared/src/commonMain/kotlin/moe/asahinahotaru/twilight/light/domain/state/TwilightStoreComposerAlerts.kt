@@ -23,6 +23,7 @@ import moe.asahinahotaru.twilight.light.auth.model.AccountSlotId
 import moe.asahinahotaru.twilight.light.core.logging.TwilightLogBuffer
 import moe.asahinahotaru.twilight.light.core.media.PlatformSoundEffects
 import moe.asahinahotaru.twilight.light.core.media.SoundCue
+import moe.asahinahotaru.twilight.light.core.platform.OsNotificationPayload
 import moe.asahinahotaru.twilight.light.core.platform.PickedFile
 import moe.asahinahotaru.twilight.light.core.text.CjkAutoSpacer
 import moe.asahinahotaru.twilight.light.protocol.alerts.AlertKind
@@ -34,11 +35,14 @@ import moe.asahinahotaru.twilight.light.protocol.alerts.MessageAlertClassifier
 import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatRoomProtocol
 import moe.asahinahotaru.twilight.light.protocol.chatroom.MentionCandidate
 import moe.asahinahotaru.twilight.light.protocol.chatroom.MentionProtocol
+import moe.asahinahotaru.twilight.light.protocol.connection.RoomConnectionPool
 import moe.asahinahotaru.twilight.light.protocol.emoji.EmojiEntry
 import moe.asahinahotaru.twilight.light.protocol.nako.NakoProtocol
 import moe.asahinahotaru.twilight.light.protocol.roleplay.RoleplayCommand
 import moe.asahinahotaru.twilight.light.protocol.roleplay.RoleplayProtocol
 import moe.asahinahotaru.twilight.light.protocol.sticker.StickerEntry
+import moe.asahinahotaru.twilight.light.renderer.ast.MessageSegment
+import moe.asahinahotaru.twilight.light.renderer.parser.SekaiMessageParser
 import moe.asahinahotaru.twilight.light.storage.repository.AccountCacheRepository
 import moe.asahinahotaru.twilight.light.storage.repository.CachedMessageModel
 import moe.asahinahotaru.twilight.light.storage.repository.DeliveryState
@@ -186,6 +190,24 @@ internal class TwilightStoreComposerAlerts(
         if (state.value.isTimelineAtBottom != atBottom) {
             state.update { it.copy(isTimelineAtBottom = atBottom) }
         }
+        if (atBottom) {
+            val current = state.value
+            when (current.workspaceSection) {
+                WorkspaceSection.PUBLIC_ROOMS -> {
+                    store.clearRoomUnread(RoomConnectionPool.publicKey(current.activeRoomId), current.activeRoomId)
+                }
+                WorkspaceSection.MANAGED_ROOMS -> {
+                    current.activeManagedRoomId?.let { id ->
+                        store.clearRoomUnread(RoomConnectionPool.managedKey(id), id)
+                    }
+                }
+                WorkspaceSection.DIRECT_MESSAGES -> {
+                    current.activeDmId?.let { id ->
+                        store.notificationBridge.cancelForChannel("dm:$id")
+                    }
+                }
+            }
+        }
     }
 
     fun resetAllRoomAlertOverrides() {
@@ -300,7 +322,115 @@ internal class TwilightStoreComposerAlerts(
         }
     }
 
-    internal fun processIncomingMessageAlert(
+    private suspend fun resolveReplyTargetIsSelfAsync(
+        slot: AccountSlotId,
+        message: CachedMessageModel,
+        current: TwilightUiState,
+    ): Boolean {
+        val currentUserId = if (current.isAuthenticated) current.activeSlot.accountKey else current.currentUser?.id
+        val parsed = SekaiMessageParser.parse(message.content)
+        val replies = parsed.segments.filterIsInstance<MessageSegment.ReplyRef>()
+        if (replies.isEmpty()) return false
+
+        val activeTuple = store.activeChannelTuple(current)
+        val isActiveChannel = activeTuple != null &&
+            activeTuple.first == message.channelKind &&
+            activeTuple.second == message.channelId
+
+        val byTs = if (isActiveChannel) current.messages.associateBy { it.createdAtMs } else emptyMap()
+        val bySeq = if (isActiveChannel) {
+            buildMap<Long, CachedMessageModel> {
+                for (m in current.messages) {
+                    val seq = m.messageId.substringAfterLast('_').toLongOrNull()
+                    if (seq != null && seq > 0L) put(seq, m)
+                }
+            }
+        } else {
+            emptyMap()
+        }
+
+        for (ref in replies) {
+            val localTarget = if (ref.isSeq) bySeq[ref.timestampMs] else byTs[ref.timestampMs]
+            val target = localTarget ?: run {
+                val targetId = when {
+                    message.channelKind == AccountCacheRepository.CHANNEL_ROOM && !ref.isSeq -> {
+                        AccountCacheRepository.roomMessageId(message.channelId, ref.timestampMs)
+                    }
+                    message.channelKind == AccountCacheRepository.CHANNEL_MANAGED_ROOM && ref.isSeq -> {
+                        AccountCacheRepository.managedMessageId(message.channelId, ref.timestampMs)
+                    }
+                    message.channelKind == AccountCacheRepository.CHANNEL_DM && ref.isSeq -> {
+                        AccountCacheRepository.dmMessageId(message.channelId, ref.timestampMs)
+                    }
+                    else -> null
+                }
+                if (targetId != null) {
+                    runCatching { cacheRepository.getMessageByIdAsync(slot, targetId) }.getOrNull()
+                } else {
+                    null
+                }
+            }
+            if (target != null) {
+                val matches = if (!currentUserId.isNullOrBlank()) {
+                    target.senderId == currentUserId
+                } else {
+                    current.activeDisplayName.isNotBlank() &&
+                        target.senderName.equals(current.activeDisplayName, ignoreCase = true)
+                }
+                if (matches) return true
+            }
+        }
+        return false
+    }
+
+    /**
+     * Records a background catch-up mention/reply/DM silently into `inboxAlerts` (unread badge only:
+     * no toast storm, no sound, no OS notification).
+     */
+    internal suspend fun recordSilentCatchUpAlertAsync(
+        slot: AccountSlotId,
+        message: CachedMessageModel,
+        channelKey: String,
+        channelLabel: String,
+        isDirectMessage: Boolean,
+    ) {
+        val current = state.value
+        val currentUserId = if (current.isAuthenticated) current.activeSlot.accountKey else current.currentUser?.id
+        val replyIsSelf = resolveReplyTargetIsSelfAsync(slot, message, current)
+        val kind = MessageAlertClassifier.classify(
+            content = message.content,
+            senderId = message.senderId,
+            senderName = message.senderName,
+            currentUserId = currentUserId,
+            currentDisplayName = current.activeDisplayName,
+            isDirectMessage = isDirectMessage,
+            repeated = false,
+            replyTargetIsSelf = replyIsSelf,
+        ) ?: return
+        if (kind == AlertKind.MESSAGE) return
+
+        val alert = InboxAlertItem(
+            id = "catchup:${message.messageId}",
+            kind = kind,
+            channelKind = message.channelKind,
+            channelId = message.channelId,
+            channelLabel = channelLabel,
+            messageId = message.messageId,
+            senderName = message.senderName,
+            preview = MessageAlertClassifier.plainPreview(message.content),
+            timestampMs = message.createdAtMs,
+            unread = true,
+        )
+        state.update { s ->
+            if (s.inboxAlerts.any { it.messageId == message.messageId && it.channelId == message.channelId }) {
+                return@update s
+            }
+            s.copy(inboxAlerts = (listOf(alert) + s.inboxAlerts).take(60))
+        }
+    }
+
+    internal suspend fun processIncomingMessageAlertAsync(
+        slot: AccountSlotId,
         message: CachedMessageModel,
         channelKey: String,
         channelLabel: String,
@@ -309,20 +439,7 @@ internal class TwilightStoreComposerAlerts(
     ) {
         val current = state.value
         val currentUserId = if (current.isAuthenticated) current.activeSlot.accountKey else current.currentUser?.id
-        val byTs = current.messages.associateBy { it.createdAtMs }
-        val bySeq = buildMap<Long, CachedMessageModel> {
-            for (m in current.messages) {
-                val seq = m.messageId.substringAfterLast('_').toLongOrNull()
-                if (seq != null && seq > 0L) put(seq, m)
-            }
-        }
-        val replyIsSelf = MessageAlertClassifier.isReplyingToSelf(
-            content = message.content,
-            messagesByTs = byTs,
-            messagesBySeq = bySeq,
-            currentUserId = currentUserId,
-            currentDisplayName = current.activeDisplayName,
-        )
+        val replyIsSelf = resolveReplyTargetIsSelfAsync(slot, message, current)
         val kind = MessageAlertClassifier.classify(
             content = message.content,
             senderId = message.senderId,
@@ -336,12 +453,10 @@ internal class TwilightStoreComposerAlerts(
 
         val now = Clock.System.now().toEpochMilliseconds()
         val prefs = current.alertPreferences
-        val activeChannelKey = when (current.workspaceSection) {
-            WorkspaceSection.PUBLIC_ROOMS -> "pub:${current.activeRoomId}"
-            WorkspaceSection.MANAGED_ROOMS -> "mgd:${current.activeManagedRoomId}"
-            WorkspaceSection.DIRECT_MESSAGES -> "dm:${current.activeDmId}"
-        }
-        val isActivelyViewingChannel = activeChannelKey == channelKey &&
+        val activeChannelKey = store.activeChannelKey(current)
+        val isAppForeground = store.appLifecycleMonitor.isForeground.value
+        val isActivelyViewingChannel = isAppForeground &&
+            activeChannelKey == channelKey &&
             current.isTimelineAtBottom &&
             !current.showSettingsDialog
 
@@ -358,6 +473,7 @@ internal class TwilightStoreComposerAlerts(
             PlatformSoundEffects.play(cue, prefs.soundVolume)
         }
 
+        val preview = MessageAlertClassifier.plainPreview(message.content)
         if (kind != AlertKind.MESSAGE || showNotice) {
             val alert = InboxAlertItem(
                 id = "${message.messageId}:$now",
@@ -367,7 +483,7 @@ internal class TwilightStoreComposerAlerts(
                 channelLabel = channelLabel,
                 messageId = message.messageId,
                 senderName = message.senderName,
-                preview = MessageAlertClassifier.plainPreview(message.content),
+                preview = preview,
                 timestampMs = message.createdAtMs,
                 unread = true,
             )
@@ -378,9 +494,27 @@ internal class TwilightStoreComposerAlerts(
                     } else {
                         s.inboxAlerts
                     },
-                    activeAlertToast = if (showNotice) alert else s.activeAlertToast,
+                    activeAlertToast = if (showNotice && isAppForeground) alert else s.activeAlertToast,
                 )
             }
+        }
+
+        if (showNotice && (!isAppForeground || !isActivelyViewingChannel)) {
+            val notificationId = (message.messageId.hashCode() and 0x7fffffff).coerceAtLeast(1)
+            store.notificationBridge.showNotification(
+                OsNotificationPayload(
+                    id = notificationId,
+                    channelKey = channelKey,
+                    channelKind = message.channelKind,
+                    channelId = message.channelId,
+                    channelLabel = channelLabel,
+                    messageId = message.messageId,
+                    senderName = message.senderName,
+                    preview = preview,
+                    kind = kind,
+                    hideContent = prefs.hideNotificationContent,
+                ),
+            )
         }
     }
 
@@ -618,7 +752,7 @@ internal class TwilightStoreComposerAlerts(
                 cacheRepository.upsertMessage(current.activeSlot, pendingMsg)
                 cacheRepository.saveDraft(current.activeSlot, AccountCacheRepository.CHANNEL_ROOM, current.activeRoomId, "", now)
             }
-            val sent = store.publicSocket?.sendMessage(wireContent, clientMessageId) == true
+            val sent = store.roomConnectionPool?.publicSocket(current.activeRoomId)?.sendMessage(wireContent, clientMessageId) == true
             if (!sent) {
                 TwilightLogBuffer.warn("Send", "Failed to send public room message in '${current.activeRoomId}'")
                 markMessageFailedAsync(current.activeSlot, pendingMsg)
@@ -664,7 +798,7 @@ internal class TwilightStoreComposerAlerts(
                 cacheRepository.saveDraft(current.activeSlot, AccountCacheRepository.CHANNEL_MANAGED_ROOM, roomId, "", now)
             }
             val (kind, payload) = resolveManagedOrDmPayload(rawBody)
-            val sent = store.managedSocket?.sendMessage(payload, clientMessageId, replySeq, kind) == true
+            val sent = store.roomConnectionPool?.managedSocket(roomId)?.sendMessage(payload, clientMessageId, replySeq, kind) == true
             if (!sent) {
                 TwilightLogBuffer.warn("Send", "Failed to send managed room message in '$roomId'")
                 markMessageFailedAsync(current.activeSlot, pendingMsg)

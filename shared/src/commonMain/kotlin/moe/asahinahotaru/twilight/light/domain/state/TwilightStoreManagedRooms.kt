@@ -12,7 +12,9 @@ package moe.asahinahotaru.twilight.light.domain.state
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import moe.asahinahotaru.twilight.light.core.logging.TwilightLogBuffer
+import moe.asahinahotaru.twilight.light.protocol.chatroom.RoomConnectionState
 import moe.asahinahotaru.twilight.light.protocol.chatroom.RoomPresenceState
+import moe.asahinahotaru.twilight.light.protocol.connection.RoomConnectionPool
 import moe.asahinahotaru.twilight.light.protocol.rooms.ManagedRoomsClient
 import moe.asahinahotaru.twilight.light.storage.repository.AccountCacheRepository
 import moe.asahinahotaru.twilight.light.storage.repository.CachedRoomModel
@@ -46,7 +48,7 @@ internal class TwilightStoreManagedRooms(
                     val mine = managedRoomsClient.fetchMyRooms(current.activeServer, client, token)
                     state.update { it.copy(myManagedRooms = mine.rooms) }
                     for (room in mine.rooms) {
-                        cacheRepository.upsertRoomAsync(
+                        cacheRepository.upsertRoomPreservingUnreadAsync(
                             current.activeSlot,
                             CachedRoomModel(
                                 roomId = room.id,
@@ -57,6 +59,7 @@ internal class TwilightStoreManagedRooms(
                             ),
                         )
                     }
+                    store.sessionEvents.syncBackgroundManagedRooms(mine.rooms.map { it.id })
                 } catch (_: Exception) {
                     // Managed rooms may be disabled on some instances
                 }
@@ -72,12 +75,14 @@ internal class TwilightStoreManagedRooms(
         }
         val gen = store.nextChannelSwitchGeneration()
         store.saveCurrentDraftAsync()
-        store.historySyncCoordinator.cancelAll()
-        store.publicSocket?.disconnect()
+        val mgdKey = RoomConnectionPool.managedKey(roomId)
+        store.clearRoomUnread(mgdKey, roomId)
 
         TwilightLogBuffer.debug("Navigation", "Switching to managed room '$roomId' (gen=$gen)")
         store.recordChannelNavigation(WorkspaceSection.MANAGED_ROOMS, roomId)
         store.managedOldestSeq = Long.MAX_VALUE
+        val restoredPresence = store.getRoomPresence(mgdKey)
+        val restoredConn = store.roomConnectionPool?.stateFor(mgdKey) ?: RoomConnectionState.CONNECTING
         state.update {
             it.copy(
                 workspaceSection = WorkspaceSection.MANAGED_ROOMS,
@@ -87,7 +92,8 @@ internal class TwilightStoreManagedRooms(
                 replyTarget = null,
                 savedReadingAnchor = null,
                 visibilityConsent = null,
-                presence = RoomPresenceState(),
+                presence = restoredPresence,
+                connectionState = restoredConn,
                 hasMoreHistory = false,
                 loadingOlderHistory = false,
                 statusBanner = null,
@@ -96,7 +102,7 @@ internal class TwilightStoreManagedRooms(
 
         val scope = store.accountScope ?: return
         val client = store.activeHttpClient ?: return
-        val ws = store.managedSocket ?: return
+        val pool = store.roomConnectionPool ?: return
         val slot = current.activeSlot
         val server = current.activeServer
         val rememberReadingPos = current.chatDisplayPreferences.rememberReadingPosition
@@ -134,7 +140,9 @@ internal class TwilightStoreManagedRooms(
             val cachedSeqs = cached.mapNotNull { AccountCacheRepository.extractManagedSeq(roomId, it.messageId) }
             store.managedOldestSeq = cachedSeqs.minOrNull() ?: Long.MAX_VALUE
             val cachedLatestSeq = cachedSeqs.maxOrNull() ?: 0L
-            store.historySyncCoordinator.resetManagedRoom(roomId, initialAfterSeq = cachedLatestSeq)
+            if (pool.managedSocket(roomId) == null) {
+                store.historySyncCoordinator.resetManagedRoom(roomId, initialAfterSeq = cachedLatestSeq)
+            }
 
             state.update {
                 if (gen != store.currentChannelSwitchGeneration()) return@update it
@@ -147,10 +155,10 @@ internal class TwilightStoreManagedRooms(
             }
 
             if (gen != store.currentChannelSwitchGeneration()) return@launch
-            ws.connect(
-                httpClient = client,
-                server = server,
+            pool.activateManagedRoom(
                 roomId = roomId,
+                httpClient = client,
+                serverProfile = server,
                 accessTokenProvider = { force ->
                     store.sessionEvents.obtainAccessToken(server, slot, client, force)
                 },
@@ -158,6 +166,7 @@ internal class TwilightStoreManagedRooms(
                     cacheRepository.getLatestManagedSeqAsync(slot, roomId)
                 },
             )
+            store.syncPushAttention()
         }
     }
 
@@ -234,9 +243,8 @@ internal class TwilightStoreManagedRooms(
             try {
                 val token = store.sessionEvents.obtainAccessToken(current.activeServer, current.activeSlot, client, false)
                 managedRoomsClient.leaveRoom(current.activeServer, client, token, roomId)
+                store.roomConnectionPool?.disconnectManagedRoom(roomId)
                 if (state.value.activeManagedRoomId == roomId) {
-                    store.historySyncCoordinator.cancelManagedRoom(roomId)
-                    store.managedSocket?.disconnect()
                     state.update {
                         it.copy(
                             activeManagedRoomId = null,
@@ -255,9 +263,13 @@ internal class TwilightStoreManagedRooms(
 
     fun confirmManagedVisibility(visibility: String) {
         val req = state.value.visibilityConsent ?: return
+        val roomId = state.value.activeManagedRoomId ?: return
         val scope = store.accountScope ?: return
         scope.launch {
-            store.managedSocket?.confirmVisibility(visibility = visibility, confirmPolicy = req.requiredPolicy)
+            store.roomConnectionPool?.managedSocket(roomId)?.confirmVisibility(
+                visibility = visibility,
+                confirmPolicy = req.requiredPolicy,
+            )
         }
     }
 
@@ -267,8 +279,10 @@ internal class TwilightStoreManagedRooms(
         val scope = store.accountScope ?: return
         scope.launch {
             val ok = when (current.workspaceSection) {
-                WorkspaceSection.PUBLIC_ROOMS -> store.publicSocket?.setVisibility(visibility) == true
-                WorkspaceSection.MANAGED_ROOMS -> store.managedSocket?.confirmVisibility(visibility, null) == true
+                WorkspaceSection.PUBLIC_ROOMS -> store.roomConnectionPool?.publicSocket(current.activeRoomId)?.setVisibility(visibility) == true
+                WorkspaceSection.MANAGED_ROOMS -> current.activeManagedRoomId?.let { rid ->
+                    store.roomConnectionPool?.managedSocket(rid)?.confirmVisibility(visibility, null) == true
+                } == true
                 WorkspaceSection.DIRECT_MESSAGES -> false
             }
             if (ok) {

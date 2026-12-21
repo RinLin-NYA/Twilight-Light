@@ -14,11 +14,13 @@ import moe.asahinahotaru.twilight.light.auth.model.AccountSlotId
 import moe.asahinahotaru.twilight.light.auth.model.AccountType
 import moe.asahinahotaru.twilight.light.config.OfficialServerPresets
 import moe.asahinahotaru.twilight.light.config.ServerProfile
+import moe.asahinahotaru.twilight.light.core.crypto.Sha256
 import moe.asahinahotaru.twilight.light.core.network.NetworkProxyConfig
 import moe.asahinahotaru.twilight.light.core.network.TwilightJson
 import moe.asahinahotaru.twilight.light.protocol.alerts.AlertPreferences
 import moe.asahinahotaru.twilight.light.protocol.alerts.ChatDisplayPreferences
 import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatRoomProtocol
+import moe.asahinahotaru.twilight.light.protocol.connection.RoomConnectionPool
 import moe.asahinahotaru.twilight.light.storage.DatabaseManager
 import moe.asahinahotaru.twilight.light.storage.meta.Server_profile
 import moe.asahinahotaru.twilight.light.ui.theme.DEFAULT_CUSTOM_SEED_ARGB
@@ -27,6 +29,8 @@ import moe.asahinahotaru.twilight.light.ui.theme.MessageDensity
 import moe.asahinahotaru.twilight.light.ui.theme.ThemeMode
 import moe.asahinahotaru.twilight.light.ui.theme.ThemePaletteStyle
 import moe.asahinahotaru.twilight.light.ui.theme.ThemePreset
+import kotlin.random.Random
+import kotlin.time.Clock
 
 enum class AppLanguage(val tag: String?) {
     SYSTEM(null),
@@ -347,6 +351,43 @@ class AppMetaRepository(
     fun setDesktopMinimizeToTray(enabled: Boolean) =
         setSetting(KEY_DESKTOP_MINIMIZE_TO_TRAY, enabled.toString())
 
+    fun getBackgroundKeepAliveEnabled(): Boolean =
+        getSetting(KEY_BACKGROUND_KEEP_ALIVE)?.let { it == "true" } ?: true
+
+    fun setBackgroundKeepAliveEnabled(enabled: Boolean) =
+        setSetting(KEY_BACKGROUND_KEEP_ALIVE, enabled.toString())
+
+    fun getMaxBackgroundPublicRooms(): Int =
+        getSetting(KEY_MAX_BACKGROUND_PUBLIC_ROOMS)?.toIntOrNull()?.coerceIn(
+            RoomConnectionPool.MIN_BACKGROUND_PUBLIC_ROOMS,
+            RoomConnectionPool.MAX_BACKGROUND_PUBLIC_ROOMS,
+        ) ?: RoomConnectionPool.DEFAULT_MAX_BACKGROUND_PUBLIC_ROOMS
+
+    fun setMaxBackgroundPublicRooms(limit: Int) {
+        val clamped = limit.coerceIn(
+            RoomConnectionPool.MIN_BACKGROUND_PUBLIC_ROOMS,
+            RoomConnectionPool.MAX_BACKGROUND_PUBLIC_ROOMS,
+        )
+        setSetting(KEY_MAX_BACKGROUND_PUBLIC_ROOMS, clamped.toString())
+    }
+
+    fun getAutoWatchManagedRooms(): Boolean =
+        getSetting(KEY_AUTO_WATCH_MANAGED_ROOMS)?.let { it == "true" } ?: true
+
+    fun setAutoWatchManagedRooms(enabled: Boolean) =
+        setSetting(KEY_AUTO_WATCH_MANAGED_ROOMS, enabled.toString())
+
+    fun getOrCreatePushDeviceKey(): String {
+        val existing = getSetting(KEY_PUSH_DEVICE_KEY)
+        if (existing != null && PUSH_DEVICE_KEY_REGEX.matches(existing)) {
+            return existing
+        }
+        val seed = "twilight-push:${Clock.System.now().toEpochMilliseconds()}:${Random.nextLong()}:${Random.nextLong()}"
+        val generated = Sha256.hex(seed)
+        setSetting(KEY_PUSH_DEVICE_KEY, generated)
+        return generated
+    }
+
     fun resetUserPreferencesToDefaults() = databaseManager.withDbLock {
         listOf(
             KEY_THEME_MODE,
@@ -364,6 +405,9 @@ class AppMetaRepository(
             KEY_CHAT_DISPLAY_PREFERENCES,
             KEY_VOICE_AUDIO_PREFERENCES,
             KEY_CHANNEL_CACHE_LIMIT,
+            KEY_BACKGROUND_KEEP_ALIVE,
+            KEY_MAX_BACKGROUND_PUBLIC_ROOMS,
+            KEY_AUTO_WATCH_MANAGED_ROOMS,
         ).forEach { queries.deleteSetting(it) }
     }
 
@@ -437,6 +481,11 @@ class AppMetaRepository(
         private const val KEY_DEBUG_LOGGING = "debug_logging_enabled"
         private const val KEY_DESKTOP_CUSTOM_TITLE_BAR = "desktop_custom_title_bar"
         private const val KEY_DESKTOP_MINIMIZE_TO_TRAY = "desktop_minimize_to_tray"
+        private const val KEY_BACKGROUND_KEEP_ALIVE = "background_keep_alive_enabled"
+        private const val KEY_MAX_BACKGROUND_PUBLIC_ROOMS = "max_background_public_rooms"
+        private const val KEY_AUTO_WATCH_MANAGED_ROOMS = "auto_watch_managed_rooms"
+        private const val KEY_PUSH_DEVICE_KEY = "push_device_key"
+        private val PUSH_DEVICE_KEY_REGEX = Regex("^[a-f0-9]{64}$")
         private const val KEY_GUEST_NICKNAME_GLOBAL = "guest_nickname"
         private const val KEY_GUEST_NICKNAME_PREFIX = "guest_nickname:"
         private const val LEGACY_DEFAULT_GUEST_NICKNAME = "TwilightGuest"

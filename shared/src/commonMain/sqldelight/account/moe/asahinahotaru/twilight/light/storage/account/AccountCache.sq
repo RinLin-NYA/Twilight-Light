@@ -62,11 +62,17 @@ CREATE TABLE channel_reading_anchor (
 selectAllRooms:
 SELECT * FROM cached_room ORDER BY last_activity_at_ms DESC, room_id ASC;
 
+selectRoomById:
+SELECT * FROM cached_room WHERE room_id = ?;
+
 upsertRoom:
 INSERT OR REPLACE INTO cached_room(
     room_id, room_kind, display_name, description, visibility_policy,
     last_message_id, last_activity_at_ms, unread_count
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+
+updateRoomUnreadCount:
+UPDATE cached_room SET unread_count = ? WHERE room_id = ?;
 
 deleteRoomById:
 DELETE FROM cached_room WHERE room_id = ?;

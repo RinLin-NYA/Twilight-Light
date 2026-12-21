@@ -58,6 +58,8 @@ import twilight_light.shared.generated.resources.alert_dnd_tomorrow
 import twilight_light.shared.generated.resources.alert_floating_notice
 import twilight_light.shared.generated.resources.alert_followed_empty
 import twilight_light.shared.generated.resources.alert_followed_remove
+import twilight_light.shared.generated.resources.alert_hide_notification_content
+import twilight_light.shared.generated.resources.alert_hide_notification_content_desc
 import twilight_light.shared.generated.resources.alert_level_all
 import twilight_light.shared.generated.resources.alert_level_mentions
 import twilight_light.shared.generated.resources.alert_level_muted
@@ -88,6 +90,16 @@ import twilight_light.shared.generated.resources.alert_sound_master_desc
 import twilight_light.shared.generated.resources.alert_sound_master_title
 import twilight_light.shared.generated.resources.alert_sound_volume_label
 import twilight_light.shared.generated.resources.alert_voice_cues_enabled
+import twilight_light.shared.generated.resources.settings_auto_watch_managed
+import twilight_light.shared.generated.resources.settings_auto_watch_managed_desc
+import twilight_light.shared.generated.resources.settings_battery_optimization
+import twilight_light.shared.generated.resources.settings_battery_optimization_desc
+import twilight_light.shared.generated.resources.settings_bg_connection_desc
+import twilight_light.shared.generated.resources.settings_bg_connection_section
+import twilight_light.shared.generated.resources.settings_bg_keep_alive
+import twilight_light.shared.generated.resources.settings_bg_keep_alive_desc
+import twilight_light.shared.generated.resources.settings_max_bg_public_rooms
+import twilight_light.shared.generated.resources.settings_max_bg_public_rooms_desc
 import kotlin.math.roundToInt
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -142,6 +154,13 @@ internal fun NotificationsSettingsContent(
             onCheckedChange = { enabled -> store.updateAlertPreferences { it.copy(voiceSoundsEnabled = enabled) } },
             position = ExpressivePosition.MIDDLE,
         )
+        ExpressiveSwitchItem(
+            title = stringResource(Res.string.alert_hide_notification_content),
+            description = stringResource(Res.string.alert_hide_notification_content_desc),
+            checked = prefs.hideNotificationContent,
+            onCheckedChange = { enabled -> store.updateAlertPreferences { it.copy(hideNotificationContent = enabled) } },
+            position = ExpressivePosition.MIDDLE,
+        )
         val currentDndOption = when {
             !dndActive -> DndMenuOption.OFF
             prefs.isDndPermanent() -> DndMenuOption.MANUAL
@@ -174,6 +193,47 @@ internal fun NotificationsSettingsContent(
                 }
             },
             position = ExpressivePosition.BOTTOM,
+        )
+    }
+
+    // 1b. Background Keep-Alive & Multi-Room Connection Pool
+    val showKeepAliveRows = store.isBackgroundKeepAliveSupported
+    val connectionRowCount = (if (showKeepAliveRows) 2 else 0) + 2
+    var connectionRowIdx = 0
+    ExpressiveSettingsGroup(
+        title = stringResource(Res.string.settings_bg_connection_section),
+        subtitle = stringResource(Res.string.settings_bg_connection_desc),
+    ) {
+        if (showKeepAliveRows) {
+            ExpressiveSwitchItem(
+                title = stringResource(Res.string.settings_bg_keep_alive),
+                description = stringResource(Res.string.settings_bg_keep_alive_desc),
+                checked = state.backgroundKeepAliveEnabled,
+                onCheckedChange = store::setBackgroundKeepAliveEnabled,
+                position = expressivePositionFor(connectionRowIdx++, connectionRowCount),
+            )
+            ExpressiveActionRow(
+                title = stringResource(Res.string.settings_battery_optimization),
+                description = stringResource(Res.string.settings_battery_optimization_desc),
+                icon = TwilightIcons.Settings,
+                position = expressivePositionFor(connectionRowIdx++, connectionRowCount),
+                onClick = store::openBatteryOptimizationSettings,
+            )
+        }
+        ExpressiveDropdownItem(
+            title = stringResource(Res.string.settings_max_bg_public_rooms),
+            description = stringResource(Res.string.settings_max_bg_public_rooms_desc),
+            options = (1..8).map { count -> count to count.toString() },
+            selected = state.maxBackgroundPublicRooms,
+            onSelect = store::setMaxBackgroundPublicRooms,
+            position = expressivePositionFor(connectionRowIdx++, connectionRowCount),
+        )
+        ExpressiveSwitchItem(
+            title = stringResource(Res.string.settings_auto_watch_managed),
+            description = stringResource(Res.string.settings_auto_watch_managed_desc),
+            checked = state.autoWatchManagedRooms,
+            onCheckedChange = store::setAutoWatchManagedRooms,
+            position = expressivePositionFor(connectionRowIdx, connectionRowCount),
         )
     }
 

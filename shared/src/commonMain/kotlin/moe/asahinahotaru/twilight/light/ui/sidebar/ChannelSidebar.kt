@@ -9,6 +9,7 @@
  */
 package moe.asahinahotaru.twilight.light.ui.sidebar
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -63,6 +64,8 @@ import moe.asahinahotaru.twilight.light.domain.state.SettingsTab
 import moe.asahinahotaru.twilight.light.domain.state.TwilightAppStore
 import moe.asahinahotaru.twilight.light.domain.state.TwilightUiState
 import moe.asahinahotaru.twilight.light.domain.state.WorkspaceSection
+import moe.asahinahotaru.twilight.light.protocol.chatroom.RoomConnectionState
+import moe.asahinahotaru.twilight.light.protocol.connection.RoomConnectionPool
 import moe.asahinahotaru.twilight.light.protocol.voice.VoiceMemberSnapshot
 import moe.asahinahotaru.twilight.light.ui.components.UserAvatar
 import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
@@ -104,6 +107,8 @@ import twilight_light.shared.generated.resources.quick_switcher_button
 import twilight_light.shared.generated.resources.server_menu_add
 import twilight_light.shared.generated.resources.server_menu_edit
 import twilight_light.shared.generated.resources.server_menu_refresh
+import twilight_light.shared.generated.resources.sidebar_pin_room_watch
+import twilight_light.shared.generated.resources.sidebar_unpin_room_watch
 
 /**
  * `shapes.large` (20dp) tonal channel/DM sidebar card with motion-animated collapsible categories,
@@ -351,13 +356,21 @@ private fun ServerRoomsSidebarContent(
             TwilightAnimatedVisibility(visible = officialExpanded, expandVertically = true, fast = true) {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     for (room in officialRooms) {
+                        val channelKey = RoomConnectionPool.publicKey(room.id)
                         val selected = state.workspaceSection == WorkspaceSection.PUBLIC_ROOMS && room.id == state.activeRoomId
                         val voiceMembersForRoom = if (state.voice.roomId == room.id) state.voice.members else emptyList()
                         val joinedThisVoice = state.voice.joined && state.voice.roomId == room.id
+                        val unreadCount = state.roomUnreadCounts[channelKey] ?: 0
+                        val isPinnedWatch = channelKey in state.pinnedWatchChannels
+                        val isConnectedWatch = state.roomConnectionStates[channelKey] == RoomConnectionState.CONNECTED
                         ChannelEntryRow(
                             icon = TwilightIcons.Hash,
                             label = room.name,
                             selected = selected,
+                            unreadCount = unreadCount,
+                            isPinnedWatch = isPinnedWatch,
+                            isConnectedWatch = isConnectedWatch,
+                            onTogglePinWatch = { store.togglePinWatchChannel(channelKey) },
                             trailingBadge = voiceMembersForRoom.size.takeIf { it > 0 }?.toString(),
                             trailingBadgeColor = if (joinedThisVoice) extended.online else colorScheme.primary,
                             onClick = {
@@ -406,13 +419,21 @@ private fun ServerRoomsSidebarContent(
             TwilightAnimatedVisibility(visible = customExpanded, expandVertically = true, fast = true) {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     for (room in customRooms) {
+                        val channelKey = RoomConnectionPool.publicKey(room.id)
                         val selected = state.workspaceSection == WorkspaceSection.PUBLIC_ROOMS && room.id == state.activeRoomId
                         val voiceMembersForRoom = if (state.voice.roomId == room.id) state.voice.members else emptyList()
                         val joinedThisVoice = state.voice.joined && state.voice.roomId == room.id
+                        val unreadCount = state.roomUnreadCounts[channelKey] ?: 0
+                        val isPinnedWatch = channelKey in state.pinnedWatchChannels
+                        val isConnectedWatch = state.roomConnectionStates[channelKey] == RoomConnectionState.CONNECTED
                         ChannelEntryRow(
                             icon = TwilightIcons.Hash,
                             label = room.name,
                             selected = selected,
+                            unreadCount = unreadCount,
+                            isPinnedWatch = isPinnedWatch,
+                            isConnectedWatch = isConnectedWatch,
+                            onTogglePinWatch = { store.togglePinWatchChannel(channelKey) },
                             trailingBadge = voiceMembersForRoom.size.takeIf { it > 0 }?.toString(),
                             trailingBadgeColor = if (joinedThisVoice) extended.online else colorScheme.primary,
                             onClick = {
@@ -447,13 +468,21 @@ private fun ServerRoomsSidebarContent(
                         )
                     } else {
                         for (room in state.myManagedRooms) {
+                            val channelKey = RoomConnectionPool.managedKey(room.id)
                             val selected = state.workspaceSection == WorkspaceSection.MANAGED_ROOMS &&
                                 room.id == state.activeManagedRoomId
                             val isPrivate = room.joinPolicy != "open"
+                            val unreadCount = state.roomUnreadCounts[channelKey] ?: 0
+                            val isPinnedWatch = channelKey in state.pinnedWatchChannels
+                            val isConnectedWatch = state.roomConnectionStates[channelKey] == RoomConnectionState.CONNECTED
                             ChannelEntryRow(
                                 icon = if (isPrivate) TwilightIcons.Lock else TwilightIcons.Hash,
                                 label = room.name,
                                 selected = selected,
+                                unreadCount = unreadCount,
+                                isPinnedWatch = isPinnedWatch,
+                                isConnectedWatch = isConnectedWatch,
+                                onTogglePinWatch = { store.togglePinWatchChannel(channelKey) },
                                 onClick = {
                                     if (state.workspaceSection != WorkspaceSection.MANAGED_ROOMS) {
                                         store.selectWorkspaceSection(WorkspaceSection.MANAGED_ROOMS)
@@ -999,17 +1028,26 @@ private fun ChannelEntryRow(
     icon: ImageVector,
     label: String,
     selected: Boolean,
+    unreadCount: Int = 0,
+    isPinnedWatch: Boolean = false,
+    isConnectedWatch: Boolean = false,
+    onTogglePinWatch: (() -> Unit)? = null,
     trailingBadge: String? = null,
     trailingBadgeColor: Color = MaterialTheme.colorScheme.primary,
     onClick: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val extended = LocalTwilightExtendedColors.current
     val bgColor by animateTwilightColorAsState(
         targetValue = if (selected) colorScheme.secondaryContainer else Color.Transparent,
         fast = true,
     )
     val contentTint by animateTwilightColorAsState(
-        targetValue = if (selected) colorScheme.onSecondaryContainer else colorScheme.onSurfaceVariant,
+        targetValue = when {
+            selected -> colorScheme.onSecondaryContainer
+            unreadCount > 0 -> colorScheme.onSurface
+            else -> colorScheme.onSurfaceVariant
+        },
         fast = true,
     )
 
@@ -1025,9 +1063,9 @@ private fun ChannelEntryRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(9.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Icon(
                 imageVector = icon,
@@ -1037,11 +1075,27 @@ private fun ChannelEntryRow(
             Text(
                 text = label,
                 style = MaterialTheme.typography.bodyMedium,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                fontWeight = if (selected || unreadCount > 0) FontWeight.SemiBold else FontWeight.Normal,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
+            if (isConnectedWatch && !selected) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(extended.online),
+                )
+            }
+            if (unreadCount > 0) {
+                Badge(
+                    containerColor = colorScheme.error,
+                    contentColor = colorScheme.onError,
+                ) {
+                    Text(if (unreadCount > 99) "99+" else unreadCount.toString())
+                }
+            }
             if (trailingBadge != null) {
                 TwilightStatusBadge(
                     text = trailingBadge,
@@ -1049,6 +1103,24 @@ private fun ChannelEntryRow(
                     containerColor = trailingBadgeColor.copy(alpha = 0.2f),
                     contentColor = trailingBadgeColor,
                     shape = CircleShape,
+                )
+            }
+            if (onTogglePinWatch != null) {
+                TwilightIconButton(
+                    onClick = onTogglePinWatch,
+                    icon = TwilightIcons.Keep,
+                    contentDescription = if (isPinnedWatch) {
+                        stringResource(Res.string.sidebar_unpin_room_watch)
+                    } else {
+                        stringResource(Res.string.sidebar_pin_room_watch)
+                    },
+                    compact = true,
+                    iconSize = 14.dp,
+                    tint = if (isPinnedWatch) {
+                        colorScheme.primary
+                    } else {
+                        colorScheme.onSurfaceVariant.copy(alpha = 0.42f)
+                    },
                 )
             }
         }

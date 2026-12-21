@@ -23,17 +23,17 @@ import moe.asahinahotaru.twilight.light.config.ServerProfile
 import moe.asahinahotaru.twilight.light.core.logging.TwilightLogBuffer
 import moe.asahinahotaru.twilight.light.core.network.HttpClientFactory
 import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatRoomServerEvent
-import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatRoomSocketClient
 import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatUserProfile
 import moe.asahinahotaru.twilight.light.protocol.chatroom.RoomConnectionState
 import moe.asahinahotaru.twilight.light.protocol.chatroom.RoomPresenceState
+import moe.asahinahotaru.twilight.light.protocol.connection.PoolWatchPolicy
+import moe.asahinahotaru.twilight.light.protocol.connection.RoomConnectionPool
 import moe.asahinahotaru.twilight.light.protocol.dm.DmConversation
 import moe.asahinahotaru.twilight.light.protocol.dm.UserInboxEvent
 import moe.asahinahotaru.twilight.light.protocol.dm.UserInboxSocketClient
 import moe.asahinahotaru.twilight.light.protocol.roleplay.RoleplayProtocol
 import moe.asahinahotaru.twilight.light.protocol.rooms.ManagedRoomEvent
 import moe.asahinahotaru.twilight.light.protocol.rooms.ManagedRoomMessage
-import moe.asahinahotaru.twilight.light.protocol.rooms.ManagedRoomSocketClient
 import moe.asahinahotaru.twilight.light.protocol.rooms.ManagedRoomSummary
 import moe.asahinahotaru.twilight.light.protocol.rooms.OfficialRoomInfo
 import moe.asahinahotaru.twilight.light.protocol.rooms.OfficialRoomsClient
@@ -42,6 +42,7 @@ import moe.asahinahotaru.twilight.light.storage.repository.AccountSlotRecord
 import moe.asahinahotaru.twilight.light.storage.repository.CachedMessageModel
 import moe.asahinahotaru.twilight.light.storage.repository.CachedRoomModel
 import moe.asahinahotaru.twilight.light.storage.repository.DeliveryState
+import moe.asahinahotaru.twilight.light.storage.withLock
 import kotlin.time.Clock
 
 /**
@@ -86,14 +87,23 @@ internal class TwilightStoreSessionEvents(
         TwilightLogBuffer.info("Session", "Activating session on '${server.name}' (${resolvedSlot.accountKey})")
         store.channelNavHistory.clear()
 
-        val pubWs = ChatRoomSocketClient(scope, store.platformInfo)
-        val mgdWs = ManagedRoomSocketClient(scope)
+        val pool = RoomConnectionPool(
+            scope = scope,
+            platformInfo = store.platformInfo,
+            initialPolicy = PoolWatchPolicy(
+                pinnedChannels = emptySet(),
+                maxBackgroundPublicRooms = state.value.maxBackgroundPublicRooms,
+                autoWatchManagedRooms = state.value.autoWatchManagedRooms,
+            ),
+            onChannelEvicted = { channelKey ->
+                store.historySyncCoordinator.cancelChannel(channelKey)
+            },
+        )
         val inbWs = UserInboxSocketClient(scope)
 
         store.accountScope = scope
         store.activeHttpClient = client
-        store.publicSocket = pubWs
-        store.managedSocket = mgdWs
+        store.roomConnectionPool = pool
         store.inboxSocket = inbWs
 
         state.update {
@@ -114,6 +124,10 @@ internal class TwilightStoreSessionEvents(
                 hasMoreHistory = isAuth,
                 loadingOlderHistory = false,
                 presence = RoomPresenceState(),
+                roomConnectionStates = emptyMap(),
+                connectedRoomsCount = 0,
+                roomUnreadCounts = emptyMap(),
+                pinnedWatchChannels = emptySet(),
                 stickers = emptyList(),
                 stickersLoading = true,
                 draftText = "",
@@ -125,26 +139,37 @@ internal class TwilightStoreSessionEvents(
         }
 
         store.collectorJobs += scope.launch {
-            pubWs.connectionState.collect { connState ->
-                if (state.value.workspaceSection == WorkspaceSection.PUBLIC_ROOMS) {
-                    state.update { it.copy(connectionState = connState) }
+            pool.connectionStates.collect { connMap ->
+                state.update { current ->
+                    val activeKey = when (current.workspaceSection) {
+                        WorkspaceSection.PUBLIC_ROOMS -> RoomConnectionPool.publicKey(current.activeRoomId)
+                        WorkspaceSection.MANAGED_ROOMS -> current.activeManagedRoomId?.let { RoomConnectionPool.managedKey(it) }
+                        WorkspaceSection.DIRECT_MESSAGES -> null
+                    }
+                    val activeConn = when (current.workspaceSection) {
+                        WorkspaceSection.DIRECT_MESSAGES -> if (current.isAuthenticated) RoomConnectionState.CONNECTED else RoomConnectionState.DISCONNECTED
+                        else -> activeKey?.let { connMap[it] } ?: RoomConnectionState.DISCONNECTED
+                    }
+                    current.copy(
+                        roomConnectionStates = connMap,
+                        connectionState = activeConn,
+                    )
                 }
             }
         }
         store.collectorJobs += scope.launch {
-            mgdWs.connectionState.collect { connState ->
-                if (state.value.workspaceSection == WorkspaceSection.MANAGED_ROOMS) {
-                    state.update { it.copy(connectionState = connState) }
-                }
+            pool.connectedCount.collect { count ->
+                state.update { it.copy(connectedRoomsCount = count) }
+                store.syncKeepAliveService()
             }
         }
         store.collectorJobs += scope.launch {
-            pubWs.events.collect { envelope ->
+            pool.publicEvents.collect { envelope ->
                 handlePublicRoomEvent(resolvedSlot, envelope.roomId, envelope.event)
             }
         }
         store.collectorJobs += scope.launch {
-            mgdWs.events.collect { envelope ->
+            pool.managedEvents.collect { envelope ->
                 handleManagedRoomEvent(resolvedSlot, envelope.roomId, envelope.event)
             }
         }
@@ -229,6 +254,19 @@ internal class TwilightStoreSessionEvents(
                 } else {
                     null
                 }
+                val persistedUnreads = buildMap {
+                    for (r in allRooms) {
+                        if (r.unreadCount > 0) {
+                            val key = if (r.roomKind == "MANAGED") {
+                                RoomConnectionPool.managedKey(r.roomId)
+                            } else {
+                                RoomConnectionPool.publicKey(r.roomId)
+                            }
+                            put(key, r.unreadCount)
+                        }
+                    }
+                }
+                val pinnedChannels = cacheRepository.getPinnedWatchChannels(resolvedSlot)
                 AccountBootstrapSnapshot(
                     cachedPublic = cachedPublic,
                     cachedManaged = cachedManaged,
@@ -240,11 +278,14 @@ internal class TwilightStoreSessionEvents(
                     roleplayCustom = roleplayCustom,
                     roleplayActive = roleplayActive,
                     initialAnchor = initialAnchor,
+                    unreadCounts = persistedUnreads,
+                    pinnedWatchChannels = pinnedChannels,
                 )
             }
 
             if (gen != store.currentChannelSwitchGeneration()) return@launch
             store.recordChannelNavigation(WorkspaceSection.PUBLIC_ROOMS, bootstrap.initialRoomId)
+            val initialPubKey = RoomConnectionPool.publicKey(bootstrap.initialRoomId)
             state.update {
                 if (gen != store.currentChannelSwitchGeneration()) return@update it
                 it.copy(
@@ -258,15 +299,21 @@ internal class TwilightStoreSessionEvents(
                     hasMoreHistory = bootstrap.initialHasLocalOlder || isAuth,
                     draftText = bootstrap.initialDraft,
                     savedReadingAnchor = bootstrap.initialAnchor,
+                    roomUnreadCounts = bootstrap.unreadCounts - initialPubKey,
+                    pinnedWatchChannels = bootstrap.pinnedWatchChannels,
                 )
             }
+            if ((bootstrap.unreadCounts[initialPubKey] ?: 0) > 0) {
+                cacheRepository.updateRoomUnreadCountAsync(resolvedSlot, bootstrap.initialRoomId, 0)
+            }
+            store.preferences.applyWatchPolicyToPool()
 
             // Fetch official rooms config & connect
             val config = store.officialRoomsClient.fetchConfig(server, client)
             val customRooms = state.value.rooms.filter { it.kind != "official" }
             val merged = config.official + customRooms.filter { c -> config.official.none { it.id == c.id } }
             for (room in config.official) {
-                cacheRepository.upsertRoomAsync(
+                cacheRepository.upsertRoomPreservingUnreadAsync(
                     resolvedSlot,
                     CachedRoomModel(
                         roomId = room.id,
@@ -312,6 +359,19 @@ internal class TwilightStoreSessionEvents(
                 state.update { it.copy(rooms = merged, activeRoomId = nextRoomId) }
             }
             connectActivePublicRoom(nextRoomId)
+
+            // Connect pinned background public rooms (paced cleanly via PublicRoomConnectPacer)
+            for (pinnedKey in bootstrap.pinnedWatchChannels) {
+                if (pinnedKey.startsWith(RoomConnectionPool.PUBLIC_PREFIX)) {
+                    val pinnedRoomId = pinnedKey.removePrefix(RoomConnectionPool.PUBLIC_PREFIX)
+                    if (pinnedRoomId != nextRoomId) {
+                        ensureBackgroundPublicRoom(pinnedRoomId)
+                    }
+                }
+            }
+            if (isAuth && bootstrap.cachedManaged.isNotEmpty()) {
+                syncBackgroundManagedRooms(bootstrap.cachedManaged.map { it.id })
+            }
         }
 
         // Load sticker and Nightcord emoji catalogs in parallel
@@ -337,10 +397,10 @@ internal class TwilightStoreSessionEvents(
         }
     }
 
-    internal fun connectActivePublicRoom(roomId: String) {
+    internal fun connectActivePublicRoom(roomId: String, forceReconnect: Boolean = false) {
         val current = state.value
         val client = store.activeHttpClient ?: return
-        val wsClient = store.publicSocket ?: return
+        val pool = store.roomConnectionPool ?: return
         val server = current.activeServer
         val slot = current.activeSlot
 
@@ -349,34 +409,86 @@ internal class TwilightStoreSessionEvents(
         }
         store.voiceController.discover(client, server, roomId)
 
-        if (current.isAuthenticated) {
-            wsClient.connectAuthenticated(
-                httpClient = client,
-                serverProfile = server,
-                roomId = roomId,
-                accessTokenProvider = { force -> obtainAccessToken(server, slot, client, force) },
-                initialAfterProvider = {
-                    val latestTs = cacheRepository.getLatestSentTimestampAsync(
+        pool.activatePublicRoom(
+            roomId = roomId,
+            httpClient = client,
+            serverProfile = server,
+            isAuthenticated = current.isAuthenticated,
+            guestNickname = current.guestNickname,
+            accessTokenProvider = { force -> obtainAccessToken(server, slot, client, force) },
+            guestSessionProvider = { forceRefresh ->
+                store.guestAuthService.ensureGuestSession(server, client, forceRefresh)
+            },
+            initialAfterProvider = {
+                val latestTs = if (current.isAuthenticated) {
+                    cacheRepository.getLatestSentTimestampAsync(
                         slotId = slot,
                         channelKind = AccountCacheRepository.CHANNEL_ROOM,
                         channelId = roomId,
                     )
-                    store.historySyncCoordinator.resetPublicRoom(roomId, initialCursor = latestTs ?: 0L)
-                    latestTs
-                },
-            )
-        } else {
-            store.historySyncCoordinator.resetPublicRoom(roomId, initialCursor = 0L)
-            wsClient.connectGuest(
-                httpClient = client,
-                serverProfile = server,
-                roomId = roomId,
-                nickname = current.guestNickname,
-                guestSessionProvider = { forceRefresh ->
-                    store.guestAuthService.ensureGuestSession(server, client, forceRefresh)
-                },
-            )
-        }
+                } else {
+                    null
+                }
+                store.historySyncCoordinator.resetPublicRoom(roomId, initialCursor = latestTs ?: 0L)
+                latestTs
+            },
+            forceReconnect = forceReconnect,
+        )
+        store.syncPushAttention()
+    }
+
+    internal fun ensureBackgroundPublicRoom(roomId: String) {
+        val current = state.value
+        val client = store.activeHttpClient ?: return
+        val pool = store.roomConnectionPool ?: return
+        val server = current.activeServer
+        val slot = current.activeSlot
+
+        pool.ensureBackgroundPublicRoom(
+            roomId = roomId,
+            httpClient = client,
+            serverProfile = server,
+            isAuthenticated = current.isAuthenticated,
+            guestNickname = current.guestNickname,
+            accessTokenProvider = { force -> obtainAccessToken(server, slot, client, force) },
+            guestSessionProvider = { forceRefresh ->
+                store.guestAuthService.ensureGuestSession(server, client, forceRefresh)
+            },
+            initialAfterProvider = {
+                val latestTs = if (current.isAuthenticated) {
+                    cacheRepository.getLatestSentTimestampAsync(
+                        slotId = slot,
+                        channelKind = AccountCacheRepository.CHANNEL_ROOM,
+                        channelId = roomId,
+                    )
+                } else {
+                    null
+                }
+                store.historySyncCoordinator.resetPublicRoom(roomId, initialCursor = latestTs ?: 0L)
+                latestTs
+            },
+        )
+    }
+
+    internal fun syncBackgroundManagedRooms(joinedManagedRoomIds: List<String>) {
+        val current = state.value
+        if (!current.isAuthenticated) return
+        val client = store.activeHttpClient ?: return
+        val pool = store.roomConnectionPool ?: return
+        val server = current.activeServer
+        val slot = current.activeSlot
+
+        pool.syncBackgroundManagedRooms(
+            joinedManagedRoomIds = joinedManagedRoomIds,
+            httpClient = client,
+            serverProfile = server,
+            accessTokenProvider = { force -> obtainAccessToken(server, slot, client, force) },
+            initialAfterSeqProvider = { roomId ->
+                val latest = cacheRepository.getLatestManagedSeqAsync(slot, roomId)
+                store.historySyncCoordinator.resetManagedRoom(roomId, initialAfterSeq = latest ?: 0L)
+                latest
+            },
+        )
     }
 
     internal suspend fun obtainAccessToken(
@@ -396,23 +508,28 @@ internal class TwilightStoreSessionEvents(
     }
 
     private suspend fun handlePublicRoomEvent(slot: AccountSlotId, roomId: String, event: ChatRoomServerEvent) {
+        val channelKey = RoomConnectionPool.publicKey(roomId)
         val isActiveRoom = state.value.workspaceSection == WorkspaceSection.PUBLIC_ROOMS &&
             state.value.activeRoomId == roomId
         when (event) {
             ChatRoomServerEvent.SessionReset -> {
                 store.historySyncCoordinator.cancelPublicRoom(roomId)
+                val cleared = store.updateRoomPresence(channelKey) { RoomPresenceState() }
                 if (isActiveRoom) {
-                    state.update { it.copy(presence = RoomPresenceState()) }
+                    state.update { it.copy(presence = cleared) }
                 }
             }
             is ChatRoomServerEvent.SessionEstablished -> {
                 syncAuthenticatedProfileMetadata(slot, event.user)
+                val updatedPresence = store.updateRoomPresence(channelKey) {
+                    it.onSessionEstablished(event.user, event.visibility)
+                }
                 if (isActiveRoom) {
                     state.update {
                         it.copy(
                             currentUser = event.user,
                             roomVisibility = event.visibility.ifBlank { it.roomVisibility },
-                            presence = it.presence.onSessionEstablished(event.user, event.visibility),
+                            presence = updatedPresence,
                         )
                     }
                 }
@@ -421,6 +538,8 @@ internal class TwilightStoreSessionEvents(
                 syncAuthenticatedProfileMetadata(slot, event.user)
                 if (isActiveRoom) {
                     state.update { it.copy(currentUser = event.user, statusBanner = null) }
+                } else if (state.value.currentUser == null) {
+                    state.update { it.copy(currentUser = event.user) }
                 }
                 if (store.voiceController.state.value.joined) {
                     store.voiceController.onChatAuthRefreshed(event.user.id)
@@ -429,45 +548,54 @@ internal class TwilightStoreSessionEvents(
                 if (client != null && isActiveRoom) {
                     store.voiceController.discover(client, state.value.activeServer, roomId)
                 }
+                store.syncPushAttention()
             }
             is ChatRoomServerEvent.MembersSnapshot -> {
+                val updatedPresence = store.updateRoomPresence(channelKey) { it.onMembersSnapshot(event.users) }
                 if (isActiveRoom) {
-                    state.update { it.copy(presence = it.presence.onMembersSnapshot(event.users)) }
+                    state.update { it.copy(presence = updatedPresence) }
                 }
             }
             is ChatRoomServerEvent.MemberJoined -> {
-                if (!isActiveRoom) return
-                state.update { it.copy(presence = it.presence.onMemberJoined(event.name, event.user)) }
+                val updatedPresence = store.updateRoomPresence(channelKey) { it.onMemberJoined(event.name, event.user) }
+                if (isActiveRoom) {
+                    state.update { it.copy(presence = updatedPresence) }
+                }
                 val uid = event.user?.id?.takeIf { it.isNotBlank() }
                 if (uid != null) {
+                    val roomLabel = "#${state.value.rooms.firstOrNull { it.id == roomId }?.name ?: roomId}"
                     store.composerAlerts.schedulePresenceAlert(
                         userId = uid,
                         displayName = event.user.displayName.ifBlank { event.name },
                         online = true,
                         channelKind = AccountCacheRepository.CHANNEL_ROOM,
                         channelId = roomId,
-                        channelLabel = "#${state.value.activeRoom.name}",
+                        channelLabel = roomLabel,
                     )
                 }
             }
             is ChatRoomServerEvent.MemberLeft -> {
-                if (!isActiveRoom) return
-                state.update { it.copy(presence = it.presence.onMemberLeft(event.name, event.user)) }
+                val updatedPresence = store.updateRoomPresence(channelKey) { it.onMemberLeft(event.name, event.user) }
+                if (isActiveRoom) {
+                    state.update { it.copy(presence = updatedPresence) }
+                }
                 val uid = event.user?.id?.takeIf { it.isNotBlank() }
                 if (uid != null) {
+                    val roomLabel = "#${state.value.rooms.firstOrNull { it.id == roomId }?.name ?: roomId}"
                     store.composerAlerts.schedulePresenceAlert(
                         userId = uid,
                         displayName = event.user.displayName.ifBlank { event.name },
                         online = false,
                         channelKind = AccountCacheRepository.CHANNEL_ROOM,
                         channelId = roomId,
-                        channelLabel = "#${state.value.activeRoom.name}",
+                        channelLabel = roomLabel,
                     )
                 }
             }
             is ChatRoomServerEvent.MemberProfileUpdated -> {
+                val updatedPresence = store.updateRoomPresence(channelKey) { it.onMemberProfileUpdated(event.user) }
                 if (isActiveRoom) {
-                    state.update { it.copy(presence = it.presence.onMemberProfileUpdated(event.user)) }
+                    state.update { it.copy(presence = updatedPresence) }
                 }
             }
             is ChatRoomServerEvent.HistoryPage -> {
@@ -490,12 +618,13 @@ internal class TwilightStoreSessionEvents(
                         deliveryState = DeliveryState.SENT,
                     )
                 }
-                val reconciledPendingIds = cacheRepository.reconcileAndUpsertMessagesAsync(
+                val upsertResult = cacheRepository.reconcileAndUpsertMessagesWithResultAsync(
                     slotId = slot,
                     channelKind = AccountCacheRepository.CHANNEL_ROOM,
                     channelId = roomId,
                     confirmedMessages = converted,
                 )
+                val reconciledPendingIds = upsertResult.reconciledPendingIds
 
                 // Seamless unlimited forward catch-up (never triggers backward `before` on `truncated`)
                 val scope = store.accountScope
@@ -505,12 +634,24 @@ internal class TwilightStoreSessionEvents(
                         roomId = roomId,
                         event = event,
                         requestNextAfter = { nextAfterTs ->
-                            store.publicSocket?.requestHistory(after = nextAfterTs)
+                            store.roomConnectionPool?.publicSocket(roomId)?.requestHistory(after = nextAfterTs)
                         },
                     )
                 }
 
-                if (!isActiveRoom) return
+                if (!isActiveRoom) {
+                    if (event.direction == "after" || event.initial) {
+                        handleBackgroundCatchUpMessages(
+                            slot = slot,
+                            channelKey = channelKey,
+                            roomId = roomId,
+                            channelLabel = "#${state.value.rooms.firstOrNull { it.id == roomId }?.name ?: roomId}",
+                            messages = converted,
+                            newlyInsertedIds = upsertResult.newlyInsertedIds,
+                        )
+                    }
+                    return
+                }
                 val snapshot = state.value
                 val candidateOldestTs = (snapshot.messages + converted).minOfOrNull { it.createdAtMs }
                 val hasLocalOlder = candidateOldestTs != null && cacheRepository.hasMessagesBeforeAsync(
@@ -554,12 +695,13 @@ internal class TwilightStoreSessionEvents(
                     createdAtMs = event.timestamp,
                     deliveryState = DeliveryState.SENT,
                 )
-                val reconciledPendingIds = cacheRepository.reconcileAndUpsertMessagesAsync(
+                val upsertResult = cacheRepository.reconcileAndUpsertMessagesWithResultAsync(
                     slotId = slot,
                     channelKind = AccountCacheRepository.CHANNEL_ROOM,
                     channelId = roomId,
                     confirmedMessages = listOf(confirmed),
                 )
+                val reconciledPendingIds = upsertResult.reconciledPendingIds
 
                 if (isActiveRoom) {
                     state.update { current ->
@@ -571,35 +713,47 @@ internal class TwilightStoreSessionEvents(
                         }
                         current.copy(messages = (cleaned + confirmed).sortedBy { it.createdAtMs })
                     }
+                } else if (!event.repeated &&
+                    confirmed.messageId in upsertResult.newlyInsertedIds &&
+                    !isSelfMessage(confirmed, state.value)
+                ) {
+                    store.incrementRoomUnread(channelKey, roomId, 1)
                 }
                 val roomLabel = "#${state.value.rooms.firstOrNull { it.id == roomId }?.name ?: roomId}"
-                store.composerAlerts.processIncomingMessageAlert(
+                store.composerAlerts.processIncomingMessageAlertAsync(
+                    slot = slot,
                     message = confirmed,
-                    channelKey = "pub:$roomId",
+                    channelKey = channelKey,
                     channelLabel = roomLabel,
                     isDirectMessage = false,
                     repeated = event.repeated,
                 )
             }
             is ChatRoomServerEvent.ServerError -> {
-                val hint = if (event.retryAfterSeconds != null) {
-                    "${event.message} (${event.retryAfterSeconds}s)"
-                } else {
-                    event.message
+                if (isActiveRoom) {
+                    val hint = if (event.retryAfterSeconds != null) {
+                        "${event.message} (${event.retryAfterSeconds}s)"
+                    } else {
+                        event.message
+                    }
+                    state.update { it.copy(statusBanner = hint) }
                 }
-                state.update { it.copy(statusBanner = hint) }
             }
             is ChatRoomServerEvent.VoiceTicketResult -> {
                 store.voiceController.onTicketResult(event.requestId, event.ticket, event.code)
             }
             is ChatRoomServerEvent.VoiceStateChanged -> {
-                store.voiceController.onVoicePresenceSnapshot(event.snapshot)
+                if (isActiveRoom) {
+                    store.voiceController.onVoicePresenceSnapshot(event.snapshot)
+                }
             }
             is ChatRoomServerEvent.VisibilityUpdated -> {
-                if (!event.code.isNullOrBlank()) {
-                    state.update { it.copy(statusBanner = event.code) }
-                } else if (!event.visibility.isNullOrBlank()) {
-                    state.update { it.copy(roomVisibility = event.visibility) }
+                if (isActiveRoom) {
+                    if (!event.code.isNullOrBlank()) {
+                        state.update { it.copy(statusBanner = event.code) }
+                    } else if (!event.visibility.isNullOrBlank()) {
+                        state.update { it.copy(roomVisibility = event.visibility) }
+                    }
                 }
             }
             is ChatRoomServerEvent.Ignored -> Unit
@@ -607,19 +761,24 @@ internal class TwilightStoreSessionEvents(
     }
 
     private suspend fun handleManagedRoomEvent(slot: AccountSlotId, roomId: String, event: ManagedRoomEvent) {
+        val channelKey = RoomConnectionPool.managedKey(roomId)
         val isActiveRoom = state.value.workspaceSection == WorkspaceSection.MANAGED_ROOMS &&
             state.value.activeManagedRoomId == roomId
         when (event) {
             is ManagedRoomEvent.Ready -> {
                 val converted = event.messages.map { it.toCachedMessage(roomId) }
-                val reconciledPendingIds = cacheRepository.reconcileAndUpsertMessagesAsync(
+                val upsertResult = cacheRepository.reconcileAndUpsertMessagesWithResultAsync(
                     slotId = slot,
                     channelKind = AccountCacheRepository.CHANNEL_MANAGED_ROOM,
                     channelId = roomId,
                     confirmedMessages = converted,
                 )
+                val reconciledPendingIds = upsertResult.reconciledPendingIds
                 val minSeq = event.messages.minOfOrNull { it.seq }
                 if (isActiveRoom && minSeq != null) store.managedOldestSeq = minOf(store.managedOldestSeq, minSeq)
+
+                val presence = buildManagedPresence(event.onlineIds, event.members)
+                store.updateRoomPresence(channelKey) { presence }
 
                 val isForwardSync = event.syncedAfterSeq != null
                 val scope = store.accountScope
@@ -631,13 +790,23 @@ internal class TwilightStoreSessionEvents(
                         hasMore = event.hasMoreHistory,
                         isForwardSync = true,
                         requestNextAfterSeq = { nextAfterSeq ->
-                            store.managedSocket?.requestNewerHistory(nextAfterSeq) == true
+                            store.roomConnectionPool?.managedSocket(roomId)?.requestNewerHistory(nextAfterSeq) == true
                         },
                     )
                 }
+                store.syncPushAttention()
 
-                if (!isActiveRoom) return
-                val presence = buildManagedPresence(event.onlineIds, event.members)
+                if (!isActiveRoom) {
+                    handleBackgroundCatchUpMessages(
+                        slot = slot,
+                        channelKey = channelKey,
+                        roomId = roomId,
+                        channelLabel = "#${event.room.name.ifBlank { roomId }}",
+                        messages = converted,
+                        newlyInsertedIds = upsertResult.newlyInsertedIds,
+                    )
+                    return
+                }
                 val candidateOldestTs = (state.value.messages + converted).minOfOrNull { it.createdAtMs }
                 val hasLocalOlder = candidateOldestTs != null && cacheRepository.hasMessagesBeforeAsync(
                     slot,
@@ -689,12 +858,13 @@ internal class TwilightStoreSessionEvents(
             }
             is ManagedRoomEvent.MessageReceived -> {
                 val msg = event.message.toCachedMessage(roomId)
-                val reconciledPendingIds = cacheRepository.reconcileAndUpsertMessagesAsync(
+                val upsertResult = cacheRepository.reconcileAndUpsertMessagesWithResultAsync(
                     slotId = slot,
                     channelKind = AccountCacheRepository.CHANNEL_MANAGED_ROOM,
                     channelId = roomId,
                     confirmedMessages = listOf(msg),
                 )
+                val reconciledPendingIds = upsertResult.reconciledPendingIds
                 if (isActiveRoom && event.message.seq > 0L) store.managedOldestSeq = minOf(store.managedOldestSeq, event.message.seq)
                 if (isActiveRoom) {
                     state.update { current ->
@@ -706,23 +876,27 @@ internal class TwilightStoreSessionEvents(
                         }
                         current.copy(messages = (cleaned + msg).sortedBy { it.createdAtMs })
                     }
+                } else if (msg.messageId in upsertResult.newlyInsertedIds && !isSelfMessage(msg, state.value)) {
+                    store.incrementRoomUnread(channelKey, roomId, 1)
                 }
                 val roomLabel = "#${state.value.myManagedRooms.firstOrNull { it.id == roomId }?.name ?: roomId}"
-                store.composerAlerts.processIncomingMessageAlert(
+                store.composerAlerts.processIncomingMessageAlertAsync(
+                    slot = slot,
                     message = msg,
-                    channelKey = "mgd:$roomId",
+                    channelKey = channelKey,
                     channelLabel = roomLabel,
                     isDirectMessage = false,
                 )
             }
             is ManagedRoomEvent.HistoryLoaded -> {
                 val converted = event.messages.map { it.toCachedMessage(roomId) }
-                val reconciledPendingIds = cacheRepository.reconcileAndUpsertMessagesAsync(
+                val upsertResult = cacheRepository.reconcileAndUpsertMessagesWithResultAsync(
                     slotId = slot,
                     channelKind = AccountCacheRepository.CHANNEL_MANAGED_ROOM,
                     channelId = roomId,
                     confirmedMessages = converted,
                 )
+                val reconciledPendingIds = upsertResult.reconciledPendingIds
                 val minSeq = event.messages.minOfOrNull { it.seq }
                 if (isActiveRoom && minSeq != null) store.managedOldestSeq = minOf(store.managedOldestSeq, minSeq)
 
@@ -736,12 +910,24 @@ internal class TwilightStoreSessionEvents(
                         hasMore = event.hasMore,
                         isForwardSync = true,
                         requestNextAfterSeq = { nextAfterSeq ->
-                            store.managedSocket?.requestNewerHistory(nextAfterSeq) == true
+                            store.roomConnectionPool?.managedSocket(roomId)?.requestNewerHistory(nextAfterSeq) == true
                         },
                     )
                 }
 
-                if (!isActiveRoom) return
+                if (!isActiveRoom) {
+                    if (isForwardSync) {
+                        handleBackgroundCatchUpMessages(
+                            slot = slot,
+                            channelKey = channelKey,
+                            roomId = roomId,
+                            channelLabel = "#${state.value.myManagedRooms.firstOrNull { it.id == roomId }?.name ?: roomId}",
+                            messages = converted,
+                            newlyInsertedIds = upsertResult.newlyInsertedIds,
+                        )
+                    }
+                    return
+                }
                 val candidateOldestTs = (state.value.messages + converted).minOfOrNull { it.createdAtMs }
                 val hasLocalOlder = candidateOldestTs != null && cacheRepository.hasMessagesBeforeAsync(
                     slot,
@@ -772,12 +958,15 @@ internal class TwilightStoreSessionEvents(
                 }
             }
             is ManagedRoomEvent.PresenceUpdated -> {
-                if (!isActiveRoom) return
-                val prevOnline = state.value.presence.onlineMembers.mapNotNull { it.id.takeIf(String::isNotBlank) }.toSet()
-                val members = event.members ?: (state.value.presence.onlineMembers + state.value.presence.offlineMembers)
+                val prevPresence = store.getRoomPresence(channelKey)
+                val prevOnline = prevPresence.onlineMembers.mapNotNull { it.id.takeIf(String::isNotBlank) }.toSet()
+                val members = event.members ?: (prevPresence.onlineMembers + prevPresence.offlineMembers)
                 val nextPresence = buildManagedPresence(event.onlineIds, members)
-                state.update { it.copy(presence = nextPresence) }
-                val roomLabel = "#${state.value.activeManagedRoom?.name ?: roomId}"
+                store.updateRoomPresence(channelKey) { nextPresence }
+                if (isActiveRoom) {
+                    state.update { it.copy(presence = nextPresence) }
+                }
+                val roomLabel = "#${state.value.myManagedRooms.firstOrNull { it.id == roomId }?.name ?: roomId}"
                 val memberById = members.associateBy { it.id }
                 val nextOnline = event.onlineIds.toSet()
                 for (joinedId in nextOnline - prevOnline) {
@@ -809,9 +998,44 @@ internal class TwilightStoreSessionEvents(
                 }
             }
             is ManagedRoomEvent.Error -> {
-                state.update { it.copy(statusBanner = "Managed room: ${event.code}", loadingOlderHistory = false) }
+                if (isActiveRoom) {
+                    state.update { it.copy(statusBanner = "Managed room: ${event.code}", loadingOlderHistory = false) }
+                }
             }
         }
+    }
+
+    private suspend fun handleBackgroundCatchUpMessages(
+        slot: AccountSlotId,
+        channelKey: String,
+        roomId: String,
+        channelLabel: String,
+        messages: List<CachedMessageModel>,
+        newlyInsertedIds: Set<String>,
+    ) {
+        if (newlyInsertedIds.isEmpty()) return
+        val current = state.value
+        val newFromOthers = messages.filter { msg ->
+            msg.messageId in newlyInsertedIds && !isSelfMessage(msg, current)
+        }
+        if (newFromOthers.isEmpty()) return
+        store.incrementRoomUnread(channelKey, roomId, newFromOthers.size)
+        for (msg in newFromOthers) {
+            store.composerAlerts.recordSilentCatchUpAlertAsync(
+                slot = slot,
+                message = msg,
+                channelKey = channelKey,
+                channelLabel = channelLabel,
+                isDirectMessage = false,
+            )
+        }
+    }
+
+    private fun isSelfMessage(message: CachedMessageModel, current: TwilightUiState): Boolean {
+        val currentUserId = if (current.isAuthenticated) current.activeSlot.accountKey else current.currentUser?.id
+        return (!currentUserId.isNullOrBlank() && message.senderId == currentUserId) ||
+            (currentUserId.isNullOrBlank() && current.activeDisplayName.isNotBlank() &&
+                message.senderName.equals(current.activeDisplayName, ignoreCase = true))
     }
 
     private suspend fun handleInboxEvent(
@@ -843,7 +1067,8 @@ internal class TwilightStoreSessionEvents(
                         createdAtMs = event.conversation.updatedAt.takeIf { it > 0L }
                             ?: Clock.System.now().toEpochMilliseconds(),
                     )
-                    store.composerAlerts.processIncomingMessageAlert(
+                    store.composerAlerts.processIncomingMessageAlertAsync(
+                        slot = slot,
                         message = synthetic,
                         channelKey = "dm:${event.id}",
                         channelLabel = "@$peerName",
@@ -920,16 +1145,18 @@ internal class TwilightStoreSessionEvents(
         store.collectorJobs.forEach { it.cancel() }
         store.composerAlerts.cancelPresenceDebounceJobs()
         store.collectorJobs.clear()
-        store.publicSocket?.disconnect()
-        store.managedSocket?.disconnect()
+        store.roomConnectionPool?.disconnectAll()
         store.inboxSocket?.disconnect()
+        store.presenceMapLock.withLock {
+            store.roomPresenceByChannel.clear()
+        }
         store.activeHttpClient?.close()
         store.accountScope?.cancel()
-        store.publicSocket = null
-        store.managedSocket = null
+        store.roomConnectionPool = null
         store.inboxSocket = null
         store.activeHttpClient = null
         store.accountScope = null
+        store.syncKeepAliveService()
     }
 }
 
@@ -944,6 +1171,8 @@ private data class AccountBootstrapSnapshot(
     val roleplayCustom: List<String>,
     val roleplayActive: String?,
     val initialAnchor: moe.asahinahotaru.twilight.light.storage.repository.ReadingAnchorModel?,
+    val unreadCounts: Map<String, Int>,
+    val pinnedWatchChannels: Set<String>,
 )
 
 private data class Quad<A, B, C, D>(

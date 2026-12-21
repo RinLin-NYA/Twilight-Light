@@ -32,25 +32,34 @@ import moe.asahinahotaru.twilight.light.core.logging.installPlatformCrashHandler
 import moe.asahinahotaru.twilight.light.core.media.PlatformSoundEffects
 import moe.asahinahotaru.twilight.light.core.media.SoundCue
 import moe.asahinahotaru.twilight.light.core.network.NetworkProxyConfig
+import moe.asahinahotaru.twilight.light.core.platform.AppLifecycleMonitor
+import moe.asahinahotaru.twilight.light.core.platform.BackgroundKeepAliveController
+import moe.asahinahotaru.twilight.light.core.platform.NetworkMonitor
+import moe.asahinahotaru.twilight.light.core.platform.NotificationNavigationBus
 import moe.asahinahotaru.twilight.light.core.platform.PickedFile
 import moe.asahinahotaru.twilight.light.core.platform.PlatformClipboardMedia
 import moe.asahinahotaru.twilight.light.core.platform.PlatformFilePicker
 import moe.asahinahotaru.twilight.light.core.platform.PlatformInfo
+import moe.asahinahotaru.twilight.light.core.platform.PlatformNotificationBridge
+import moe.asahinahotaru.twilight.light.core.platform.createAppLifecycleMonitor
+import moe.asahinahotaru.twilight.light.core.platform.createBackgroundKeepAliveController
+import moe.asahinahotaru.twilight.light.core.platform.createNetworkMonitor
+import moe.asahinahotaru.twilight.light.core.platform.createPlatformNotificationBridge
 import moe.asahinahotaru.twilight.light.core.voice.VoiceMediaEngine
 import moe.asahinahotaru.twilight.light.domain.sync.HistorySyncCoordinator
 import moe.asahinahotaru.twilight.light.protocol.alerts.AlertLevel
 import moe.asahinahotaru.twilight.light.protocol.alerts.AlertPreferences
 import moe.asahinahotaru.twilight.light.protocol.alerts.ChatDisplayPreferences
 import moe.asahinahotaru.twilight.light.protocol.alerts.InboxAlertItem
-import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatRoomSocketClient
 import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatUserProfile
 import moe.asahinahotaru.twilight.light.protocol.chatroom.MentionCandidate
+import moe.asahinahotaru.twilight.light.protocol.chatroom.RoomPresenceState
+import moe.asahinahotaru.twilight.light.protocol.connection.RoomConnectionPool
 import moe.asahinahotaru.twilight.light.protocol.dm.SocialAndDmClient
 import moe.asahinahotaru.twilight.light.protocol.dm.UserInboxSocketClient
 import moe.asahinahotaru.twilight.light.protocol.emoji.EmojiCatalogClient
 import moe.asahinahotaru.twilight.light.protocol.emoji.EmojiEntry
 import moe.asahinahotaru.twilight.light.protocol.nako.NakoAiClient
-import moe.asahinahotaru.twilight.light.protocol.rooms.ManagedRoomSocketClient
 import moe.asahinahotaru.twilight.light.protocol.rooms.ManagedRoomsClient
 import moe.asahinahotaru.twilight.light.protocol.rooms.OfficialRoomsClient
 import moe.asahinahotaru.twilight.light.protocol.sticker.StickerCatalogClient
@@ -96,6 +105,10 @@ class TwilightAppStore(
     internal val filePicker: PlatformFilePicker,
     internal val clipboardMedia: PlatformClipboardMedia,
     internal val historySyncCoordinator: HistorySyncCoordinator = HistorySyncCoordinator(),
+    internal val appLifecycleMonitor: AppLifecycleMonitor = createAppLifecycleMonitor(),
+    internal val networkMonitor: NetworkMonitor = createNetworkMonitor(),
+    internal val notificationBridge: PlatformNotificationBridge = createPlatformNotificationBridge(),
+    internal val keepAliveController: BackgroundKeepAliveController = createBackgroundKeepAliveController(),
 ) {
     internal val coroutineExceptionHandler = CoroutineExceptionHandler { _, throwable ->
         TwilightLogBuffer.error(
@@ -125,9 +138,11 @@ class TwilightAppStore(
 
     internal var accountScope: CoroutineScope? = null
     internal var activeHttpClient: HttpClient? = null
-    internal var publicSocket: ChatRoomSocketClient? = null
-    internal var managedSocket: ManagedRoomSocketClient? = null
+    internal var roomConnectionPool: RoomConnectionPool? = null
     internal var inboxSocket: UserInboxSocketClient? = null
+    internal val roomPresenceByChannel = mutableMapOf<String, RoomPresenceState>()
+    internal val presenceMapLock = createPlatformDbLock()
+    internal var pushDeviceKey: String = ""
     internal var nakoStreamJob: Job? = null
     internal val collectorJobs = mutableListOf<Job>()
     internal var managedOldestSeq: Long = Long.MAX_VALUE
@@ -136,6 +151,9 @@ class TwilightAppStore(
     internal val channelNavHistory = ChannelNavigationHistory()
     private var navigatingHistory = false
     private var started = false
+
+    val isBackgroundKeepAliveSupported: Boolean
+        get() = keepAliveController.isSupported
 
     private val generationLock = createPlatformDbLock()
     private var channelSwitchGenerationValue: Long = 0L
@@ -173,6 +191,53 @@ class TwilightAppStore(
                 _state.update { it.copy(voice = voiceState) }
             }
         }
+        rootScope.launch {
+            var prevForeground = appLifecycleMonitor.isForeground.value
+            appLifecycleMonitor.isForeground.collect { foreground ->
+                if (!prevForeground && foreground) {
+                    roomConnectionPool?.wakeAllForReconnect("app_foreground")
+                    inboxSocket?.wakeReconnect()
+                    val activeKey = activeChannelKey(_state.value)
+                    if (activeKey != null) {
+                        notificationBridge.cancelForChannel(activeKey)
+                    }
+                }
+                prevForeground = foreground
+                syncPushAttention()
+            }
+        }
+        rootScope.launch {
+            var prevOnline = networkMonitor.isOnline.value
+            networkMonitor.isOnline.collect { online ->
+                if (!prevOnline && online) {
+                    roomConnectionPool?.wakeAllForReconnect("network_online")
+                    inboxSocket?.wakeReconnect()
+                }
+                prevOnline = online
+            }
+        }
+        rootScope.launch {
+            NotificationNavigationBus.targets.collect { target ->
+                when (target.channelKind) {
+                    AccountCacheRepository.CHANNEL_ROOM -> selectRoom(target.channelId)
+                    AccountCacheRepository.CHANNEL_MANAGED_ROOM -> {
+                        if (_state.value.workspaceSection != WorkspaceSection.MANAGED_ROOMS) {
+                            selectWorkspaceSection(WorkspaceSection.MANAGED_ROOMS)
+                        }
+                        selectManagedRoom(target.channelId)
+                    }
+                    AccountCacheRepository.CHANNEL_DM -> {
+                        if (_state.value.workspaceSection != WorkspaceSection.DIRECT_MESSAGES) {
+                            selectWorkspaceSection(WorkspaceSection.DIRECT_MESSAGES)
+                        }
+                        selectDmConversation(target.channelId)
+                    }
+                }
+                if (target.messageId.isNotBlank()) {
+                    requestJumpToMessage(target.messageId)
+                }
+            }
+        }
     }
 
     fun start() {
@@ -204,6 +269,10 @@ class TwilightAppStore(
         val debugLoggingEnabled = metaRepository.getDebugLoggingEnabled()
         val desktopCustomTitleBar = metaRepository.getDesktopCustomTitleBar()
         val desktopMinimizeToTray = metaRepository.getDesktopMinimizeToTray()
+        val backgroundKeepAliveEnabled = metaRepository.getBackgroundKeepAliveEnabled()
+        val maxBackgroundPublicRooms = metaRepository.getMaxBackgroundPublicRooms()
+        val autoWatchManagedRooms = metaRepository.getAutoWatchManagedRooms()
+        pushDeviceKey = metaRepository.getOrCreatePushDeviceKey()
 
         TwilightLogBuffer.setDebugEnabled(debugLoggingEnabled)
         TwilightLogBuffer.info("App", "Starting Twilight Light on ${platformInfo.displayName} (debug=$debugLoggingEnabled)")
@@ -235,10 +304,14 @@ class TwilightAppStore(
                 debugLoggingEnabled = debugLoggingEnabled,
                 desktopCustomTitleBar = desktopCustomTitleBar,
                 desktopMinimizeToTray = desktopMinimizeToTray,
+                backgroundKeepAliveEnabled = backgroundKeepAliveEnabled,
+                maxBackgroundPublicRooms = maxBackgroundPublicRooms,
+                autoWatchManagedRooms = autoWatchManagedRooms,
             )
         }
         val savedAccountKey = metaRepository.getActiveAccountKey(activeServer.id)
         sessionEvents.activateAccountSession(activeServer, AccountSlotId(activeServer.id, savedAccountKey))
+        syncKeepAliveService()
     }
 
     // -------------------------------------------------------------------------
@@ -370,6 +443,77 @@ class TwilightAppStore(
         WorkspaceSection.DIRECT_MESSAGES -> state.activeDmId?.let { AccountCacheRepository.CHANNEL_DM to it }
     }
 
+    internal fun activeChannelKey(state: TwilightUiState): String? = when (state.workspaceSection) {
+        WorkspaceSection.PUBLIC_ROOMS -> RoomConnectionPool.publicKey(state.activeRoomId)
+        WorkspaceSection.MANAGED_ROOMS -> state.activeManagedRoomId?.let { RoomConnectionPool.managedKey(it) }
+        WorkspaceSection.DIRECT_MESSAGES -> state.activeDmId?.let { "dm:$it" }
+    }
+
+    internal fun syncPushAttention() {
+        val pool = roomConnectionPool ?: return
+        val devKey = pushDeviceKey
+        if (devKey.isBlank()) return
+        val activeKey = activeChannelKey(_state.value)
+        pool.updateAttention(
+            activeChannelKey = activeKey,
+            isForeground = appLifecycleMonitor.isForeground.value,
+            deviceKey = devKey,
+        )
+    }
+
+    internal fun syncKeepAliveService() {
+        val s = _state.value
+        val activeSession = accountScope != null
+        keepAliveController.syncKeepAlive(
+            enabled = s.backgroundKeepAliveEnabled,
+            connectedRoomCount = s.connectedRoomsCount,
+            isSignedInOrConnected = activeSession,
+        )
+    }
+
+    internal fun getRoomPresence(channelKey: String): RoomPresenceState = presenceMapLock.withLock {
+        roomPresenceByChannel[channelKey] ?: RoomPresenceState()
+    }
+
+    internal fun updateRoomPresence(
+        channelKey: String,
+        transform: (RoomPresenceState) -> RoomPresenceState,
+    ): RoomPresenceState = presenceMapLock.withLock {
+        val next = transform(roomPresenceByChannel[channelKey] ?: RoomPresenceState())
+        roomPresenceByChannel[channelKey] = next
+        next
+    }
+
+    internal fun clearRoomUnread(channelKey: String, roomId: String) {
+        val prev = _state.value.roomUnreadCounts[channelKey] ?: 0
+        notificationBridge.cancelForChannel(channelKey)
+        if (prev <= 0) return
+        val slot = _state.value.activeSlot
+        _state.update { s ->
+            if ((s.roomUnreadCounts[channelKey] ?: 0) == 0) s
+            else s.copy(roomUnreadCounts = s.roomUnreadCounts - channelKey)
+        }
+        val scope = accountScope ?: rootScope
+        scope.launch {
+            cacheRepository.updateRoomUnreadCountAsync(slot, roomId, 0)
+        }
+    }
+
+    internal fun incrementRoomUnread(channelKey: String, roomId: String, delta: Int) {
+        if (delta <= 0) return
+        val slot = _state.value.activeSlot
+        var nextCount = 0
+        _state.update { s ->
+            val updated = (s.roomUnreadCounts[channelKey] ?: 0) + delta
+            nextCount = updated
+            s.copy(roomUnreadCounts = s.roomUnreadCounts + (channelKey to updated))
+        }
+        val scope = accountScope ?: rootScope
+        scope.launch {
+            cacheRepository.updateRoomUnreadCountAsync(slot, roomId, nextCount)
+        }
+    }
+
     internal fun saveCurrentDraftAsync() {
         val current = _state.value
         val (kind, channelId) = activeChannelTuple(current) ?: return
@@ -431,6 +575,11 @@ class TwilightAppStore(
     fun setDebugLoggingEnabled(enabled: Boolean) = preferences.setDebugLoggingEnabled(enabled)
     fun setDesktopCustomTitleBar(enabled: Boolean) = preferences.setDesktopCustomTitleBar(enabled)
     fun setDesktopMinimizeToTray(enabled: Boolean) = preferences.setDesktopMinimizeToTray(enabled)
+    fun setBackgroundKeepAliveEnabled(enabled: Boolean) = preferences.setBackgroundKeepAliveEnabled(enabled)
+    fun openBatteryOptimizationSettings() = preferences.openBatteryOptimizationSettings()
+    fun setMaxBackgroundPublicRooms(limit: Int) = preferences.setMaxBackgroundPublicRooms(limit)
+    fun setAutoWatchManagedRooms(enabled: Boolean) = preferences.setAutoWatchManagedRooms(enabled)
+    fun togglePinWatchChannel(channelKey: String) = preferences.togglePinWatchChannel(channelKey)
     fun exportCurrentChannelHistory(format: ExportFormat) = preferences.exportCurrentChannelHistory(format)
     fun exportRuntimeLogs() = preferences.exportRuntimeLogs()
     fun resetDefaultPreferences() = preferences.resetDefaultPreferences()
@@ -576,7 +725,7 @@ class TwilightAppStore(
         val current = _state.value
         if (current.workspaceSection != WorkspaceSection.PUBLIC_ROOMS) return
         val client = activeHttpClient ?: return
-        val ws = publicSocket ?: return
+        val ws = roomConnectionPool?.publicSocket(current.activeRoomId) ?: return
         val userId = current.currentUser?.id
             ?: current.activeSlot.accountKey.takeIf { current.isAuthenticated }
             ?: ""
@@ -612,6 +761,8 @@ class TwilightAppStore(
     fun close() {
         TwilightLogBuffer.info("App", "Closing TwilightAppStore")
         TwilightLogBuffer.flushSync()
+        keepAliveController.syncKeepAlive(enabled = false, connectedRoomCount = 0, isSignedInOrConnected = false)
+        notificationBridge.cancelAll()
         voiceController.close()
         sessionEvents.teardownAccountSession()
         rootScope.cancel()

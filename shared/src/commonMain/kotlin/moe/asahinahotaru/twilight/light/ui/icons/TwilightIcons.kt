@@ -44,6 +44,7 @@ import twilight_light.shared.generated.resources.ic_ms_headphones
 import twilight_light.shared.generated.resources.ic_ms_headset_off
 import twilight_light.shared.generated.resources.ic_ms_image
 import twilight_light.shared.generated.resources.ic_ms_info
+import twilight_light.shared.generated.resources.ic_ms_keep
 import twilight_light.shared.generated.resources.ic_ms_lock
 import twilight_light.shared.generated.resources.ic_ms_logout
 import twilight_light.shared.generated.resources.ic_ms_menu
@@ -149,4 +150,5 @@ object TwilightIcons {
     val ErrorOutline: ImageVector @Composable get() = vectorResource(Res.drawable.ic_ms_error)
     val Dns: ImageVector @Composable get() = vectorResource(Res.drawable.ic_ms_dns)
     val AutoAwesome: ImageVector @Composable get() = vectorResource(Res.drawable.ic_ms_auto_awesome)
+    val Keep: ImageVector @Composable get() = vectorResource(Res.drawable.ic_ms_keep)
 }

@@ -66,6 +66,11 @@ data class CachedMessageModel(
     val deliveryState: DeliveryState = DeliveryState.SENT,
 )
 
+data class ReconcileUpsertResult(
+    val reconciledPendingIds: Set<String> = emptySet(),
+    val newlyInsertedIds: Set<String> = emptySet(),
+)
+
 /**
  * Per-(serverId, accountKey) isolated repository backed by SQLDelight AccountDatabase.
  * All operations are serialized through [DatabaseManager] to prevent SQLite write-lock races,
@@ -108,6 +113,35 @@ class AccountCacheRepository(
 
     suspend fun upsertRoomAsync(slotId: AccountSlotId, room: CachedRoomModel) =
         runDbOp("upsertRoomAsync") { upsertRoom(slotId, room) }
+
+    fun upsertRoomPreservingUnread(slotId: AccountSlotId, room: CachedRoomModel) = lockedOp("upsertRoomPreservingUnread") {
+        val queries = databaseManager.openAccountDatabase(slotId).accountCacheQueries
+        val existing = queries.selectRoomById(room.roomId).executeAsOneOrNull()
+        val preservedUnread = existing?.unread_count ?: room.unreadCount.toLong()
+        val preservedActivity = maxOf(existing?.last_activity_at_ms ?: 0L, room.lastActivityAtMs)
+        queries.upsertRoom(
+            room_id = room.roomId,
+            room_kind = room.roomKind,
+            display_name = room.displayName,
+            description = room.description,
+            visibility_policy = room.visibilityPolicy ?: existing?.visibility_policy,
+            last_message_id = existing?.last_message_id,
+            last_activity_at_ms = preservedActivity,
+            unread_count = preservedUnread,
+        )
+    }
+
+    suspend fun upsertRoomPreservingUnreadAsync(slotId: AccountSlotId, room: CachedRoomModel) =
+        runDbOp("upsertRoomPreservingUnreadAsync") { upsertRoomPreservingUnread(slotId, room) }
+
+    fun updateRoomUnreadCount(slotId: AccountSlotId, roomId: String, unreadCount: Int) =
+        lockedOp("updateRoomUnreadCount") {
+            val queries = databaseManager.openAccountDatabase(slotId).accountCacheQueries
+            queries.updateRoomUnreadCount(unreadCount.coerceAtLeast(0).toLong(), roomId)
+        }
+
+    suspend fun updateRoomUnreadCountAsync(slotId: AccountSlotId, roomId: String, unreadCount: Int) =
+        runDbOp("updateRoomUnreadCountAsync") { updateRoomUnreadCount(slotId, roomId, unreadCount) }
 
     fun getRooms(slotId: AccountSlotId): List<CachedRoomModel> = lockedOp("getRooms") {
         val queries = databaseManager.openAccountDatabase(slotId).accountCacheQueries
@@ -208,35 +242,62 @@ class AccountCacheRepository(
      * Combines pending-message reconciliation and confirmed-message upsert into a single
      * atomic SQLite transaction, eliminating multi-transaction write lock races.
      */
-    fun reconcileAndUpsertMessages(
+    fun reconcileAndUpsertMessagesWithResult(
         slotId: AccountSlotId,
         channelKind: String,
         channelId: String,
         confirmedMessages: List<CachedMessageModel>,
-    ): Set<String> {
-        if (confirmedMessages.isEmpty()) return emptySet()
+    ): ReconcileUpsertResult {
+        if (confirmedMessages.isEmpty()) return ReconcileUpsertResult()
         return lockedOp("reconcileAndUpsertMessages(${confirmedMessages.size})") {
             val db = databaseManager.openAccountDatabase(slotId)
             val queries = db.accountCacheQueries
             db.transactionWithResult {
                 val deletedIds = reconcilePendingInTx(queries, channelKind, channelId, confirmedMessages)
-                upsertMessagesInTx(queries, confirmedMessages)
-                deletedIds
+                val insertedIds = upsertMessagesInTx(queries, confirmedMessages)
+                ReconcileUpsertResult(
+                    reconciledPendingIds = deletedIds,
+                    newlyInsertedIds = insertedIds,
+                )
             }
         }
     }
+
+    suspend fun reconcileAndUpsertMessagesWithResultAsync(
+        slotId: AccountSlotId,
+        channelKind: String,
+        channelId: String,
+        confirmedMessages: List<CachedMessageModel>,
+    ): ReconcileUpsertResult {
+        if (confirmedMessages.isEmpty()) return ReconcileUpsertResult()
+        return runDbOp("reconcileAndUpsertMessagesAsync(${confirmedMessages.size})") {
+            reconcileAndUpsertMessagesWithResult(slotId, channelKind, channelId, confirmedMessages)
+        }
+    }
+
+    fun reconcileAndUpsertMessages(
+        slotId: AccountSlotId,
+        channelKind: String,
+        channelId: String,
+        confirmedMessages: List<CachedMessageModel>,
+    ): Set<String> = reconcileAndUpsertMessagesWithResult(
+        slotId = slotId,
+        channelKind = channelKind,
+        channelId = channelId,
+        confirmedMessages = confirmedMessages,
+    ).reconciledPendingIds
 
     suspend fun reconcileAndUpsertMessagesAsync(
         slotId: AccountSlotId,
         channelKind: String,
         channelId: String,
         confirmedMessages: List<CachedMessageModel>,
-    ): Set<String> {
-        if (confirmedMessages.isEmpty()) return emptySet()
-        return runDbOp("reconcileAndUpsertMessagesAsync(${confirmedMessages.size})") {
-            reconcileAndUpsertMessages(slotId, channelKind, channelId, confirmedMessages)
-        }
-    }
+    ): Set<String> = reconcileAndUpsertMessagesWithResultAsync(
+        slotId = slotId,
+        channelKind = channelKind,
+        channelId = channelId,
+        confirmedMessages = confirmedMessages,
+    ).reconciledPendingIds
 
     private fun reconcilePendingInTx(
         queries: moe.asahinahotaru.twilight.light.storage.account.AccountCacheQueries,
@@ -273,10 +334,13 @@ class AccountCacheRepository(
     private fun upsertMessagesInTx(
         queries: moe.asahinahotaru.twilight.light.storage.account.AccountCacheQueries,
         messages: List<CachedMessageModel>,
-    ) {
+    ): Set<String> {
+        val insertedIds = linkedSetOf<String>()
         for (message in messages) {
             val existing = queries.selectMessageById(message.messageId).executeAsOneOrNull()
-            if (existing != null &&
+            if (existing == null) {
+                insertedIds += message.messageId
+            } else if (
                 existing.channel_kind == message.channelKind &&
                 existing.channel_id == message.channelId &&
                 existing.client_message_id == message.clientMessageId &&
@@ -304,7 +368,19 @@ class AccountCacheRepository(
                 raw_json = null,
             )
         }
+        return insertedIds
     }
+
+    fun getMessageById(slotId: AccountSlotId, messageId: String): CachedMessageModel? = lockedOp("getMessageById") {
+        databaseManager.openAccountDatabase(slotId)
+            .accountCacheQueries
+            .selectMessageById(messageId)
+            .executeAsOneOrNull()
+            ?.toCachedMessageModel()
+    }
+
+    suspend fun getMessageByIdAsync(slotId: AccountSlotId, messageId: String): CachedMessageModel? =
+        runDbOp("getMessageByIdAsync") { getMessageById(slotId, messageId) }
 
     fun deleteMessage(slotId: AccountSlotId, messageId: String) = lockedOp("deleteMessage") {
         val queries = databaseManager.openAccountDatabase(slotId).accountCacheQueries
@@ -668,6 +744,24 @@ class AccountCacheRepository(
         saveDraft(slotId, CHANNEL_META, "$META_NAKO_CLEAR_PREFIX$scopeKey", timestampMs.toString(), timestampMs)
     }
 
+    fun getPinnedWatchChannels(slotId: AccountSlotId): Set<String> = lockedOp("getPinnedWatchChannels") {
+        val raw = getDraft(slotId, CHANNEL_META, META_PINNED_WATCH_CHANNELS)
+        if (raw.isBlank()) return@lockedOp emptySet()
+        runCatching { TwilightJson.decodeFromString<List<String>>(raw) }
+            .getOrNull()
+            .orEmpty()
+            .filter { it.startsWith("pub:") || it.startsWith("mgd:") }
+            .toSet()
+    }
+
+    fun savePinnedWatchChannels(slotId: AccountSlotId, channels: Set<String>, nowMs: Long = 0L) {
+        val encoded = TwilightJson.encodeToString(channels.sorted())
+        saveDraft(slotId, CHANNEL_META, META_PINNED_WATCH_CHANNELS, encoded, nowMs)
+    }
+
+    suspend fun savePinnedWatchChannelsAsync(slotId: AccountSlotId, channels: Set<String>, nowMs: Long = 0L) =
+        runDbOp("savePinnedWatchChannelsAsync") { savePinnedWatchChannels(slotId, channels, nowMs) }
+
     companion object {
         const val CHANNEL_ROOM = "ROOM"
         const val CHANNEL_MANAGED_ROOM = "MANAGED_ROOM"
@@ -677,6 +771,7 @@ class AccountCacheRepository(
         private const val META_ROLEPLAY_ROLES = "roleplay_custom_roles"
         private const val META_ROLEPLAY_ACTIVE = "roleplay_active_role"
         private const val META_NAKO_CLEAR_PREFIX = "nako_clear:"
+        private const val META_PINNED_WATCH_CHANNELS = "pinned_watch_channels"
         private const val SLOW_OP_WARN_MS = 150L
 
         fun roomMessageId(roomId: String, timestamp: Long): String = "room_${roomId}_$timestamp"

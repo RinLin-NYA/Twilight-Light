@@ -22,6 +22,8 @@ import moe.asahinahotaru.twilight.light.core.logging.TwilightLogBuffer
 import moe.asahinahotaru.twilight.light.core.network.NetworkProxyConfig
 import moe.asahinahotaru.twilight.light.protocol.alerts.AlertPreferences
 import moe.asahinahotaru.twilight.light.protocol.alerts.ChatDisplayPreferences
+import moe.asahinahotaru.twilight.light.protocol.connection.PoolWatchPolicy
+import moe.asahinahotaru.twilight.light.protocol.connection.RoomConnectionPool
 import moe.asahinahotaru.twilight.light.storage.repository.AccountCacheRepository
 import moe.asahinahotaru.twilight.light.storage.repository.AccountSlotRecord
 import moe.asahinahotaru.twilight.light.storage.repository.AppLanguage
@@ -321,6 +323,72 @@ internal class TwilightStorePreferences(
         state.update { it.copy(desktopMinimizeToTray = enabled) }
     }
 
+    fun setBackgroundKeepAliveEnabled(enabled: Boolean) {
+        metaRepository.setBackgroundKeepAliveEnabled(enabled)
+        state.update { it.copy(backgroundKeepAliveEnabled = enabled) }
+        store.syncKeepAliveService()
+    }
+
+    fun openBatteryOptimizationSettings() {
+        store.keepAliveController.openBatteryOptimizationSettings()
+    }
+
+    fun setMaxBackgroundPublicRooms(limit: Int) {
+        metaRepository.setMaxBackgroundPublicRooms(limit)
+        val clamped = metaRepository.getMaxBackgroundPublicRooms()
+        state.update { it.copy(maxBackgroundPublicRooms = clamped) }
+        applyWatchPolicyToPool()
+    }
+
+    fun setAutoWatchManagedRooms(enabled: Boolean) {
+        metaRepository.setAutoWatchManagedRooms(enabled)
+        state.update { it.copy(autoWatchManagedRooms = enabled) }
+        applyWatchPolicyToPool()
+        if (enabled && state.value.isAuthenticated) {
+            store.sessionEvents.syncBackgroundManagedRooms(state.value.myManagedRooms.map { it.id })
+        }
+    }
+
+    fun togglePinWatchChannel(channelKey: String) {
+        if (!channelKey.startsWith(RoomConnectionPool.PUBLIC_PREFIX) &&
+            !channelKey.startsWith(RoomConnectionPool.MANAGED_PREFIX)
+        ) {
+            return
+        }
+        val current = state.value
+        val nextPinned = if (channelKey in current.pinnedWatchChannels) {
+            current.pinnedWatchChannels - channelKey
+        } else {
+            current.pinnedWatchChannels + channelKey
+        }
+        state.update { it.copy(pinnedWatchChannels = nextPinned) }
+        val slot = current.activeSlot
+        val now = Clock.System.now().toEpochMilliseconds()
+        (store.accountScope ?: store.rootScope).launch {
+            cacheRepository.savePinnedWatchChannelsAsync(slot, nextPinned, now)
+        }
+        applyWatchPolicyToPool()
+        if (channelKey in nextPinned) {
+            if (channelKey.startsWith(RoomConnectionPool.PUBLIC_PREFIX)) {
+                val roomId = channelKey.removePrefix(RoomConnectionPool.PUBLIC_PREFIX)
+                store.sessionEvents.ensureBackgroundPublicRoom(roomId)
+            } else if (channelKey.startsWith(RoomConnectionPool.MANAGED_PREFIX) && current.isAuthenticated) {
+                store.sessionEvents.syncBackgroundManagedRooms(current.myManagedRooms.map { it.id })
+            }
+        }
+    }
+
+    internal fun applyWatchPolicyToPool() {
+        val s = state.value
+        store.roomConnectionPool?.updatePolicy(
+            PoolWatchPolicy(
+                pinnedChannels = s.pinnedWatchChannels,
+                maxBackgroundPublicRooms = s.maxBackgroundPublicRooms,
+                autoWatchManagedRooms = s.autoWatchManagedRooms,
+            ),
+        )
+    }
+
     fun exportCurrentChannelHistory(format: ExportFormat) {
         val current = state.value
         if (current.exportBusy) return
@@ -427,8 +495,13 @@ internal class TwilightStorePreferences(
                 chatDisplayPreferences = ChatDisplayPreferences(),
                 voiceAudioPreferences = defaultVoice,
                 channelCacheLimit = 2000,
+                backgroundKeepAliveEnabled = true,
+                maxBackgroundPublicRooms = RoomConnectionPool.DEFAULT_MAX_BACKGROUND_PUBLIC_ROOMS,
+                autoWatchManagedRooms = true,
             )
         }
+        applyWatchPolicyToPool()
+        store.syncKeepAliveService()
     }
 
     fun refreshStorageStats() {
@@ -512,7 +585,7 @@ internal class TwilightStorePreferences(
             )
         }
         if (!state.value.isAuthenticated && state.value.workspaceSection == WorkspaceSection.PUBLIC_ROOMS) {
-            store.sessionEvents.connectActivePublicRoom(state.value.activeRoomId)
+            store.sessionEvents.connectActivePublicRoom(state.value.activeRoomId, forceReconnect = true)
         }
     }
 }
