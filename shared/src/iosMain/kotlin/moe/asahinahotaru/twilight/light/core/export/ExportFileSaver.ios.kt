@@ -10,9 +10,13 @@
 package moe.asahinahotaru.twilight.light.core.export
 
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.addressOf
+import kotlinx.cinterop.usePinned
+import platform.Foundation.NSData
 import platform.Foundation.NSString
 import platform.Foundation.NSTemporaryDirectory
 import platform.Foundation.NSUTF8StringEncoding
+import platform.Foundation.create
 import platform.Foundation.writeToFile
 
 @OptIn(ExperimentalForeignApi::class)
@@ -22,7 +26,8 @@ actual suspend fun saveExportedTextFile(
     content: String,
 ): String? {
     val dir = NSTemporaryDirectory()
-    val path = if (dir.endsWith("/")) "$dir$suggestedFileName" else "$dir/$suggestedFileName"
+    val safeName = suggestedFileName.replace(Regex("""[\\/\x00-\x1f]"""), "_").ifBlank { "export.txt" }
+    val path = if (dir.endsWith("/")) "$dir$safeName" else "$dir/$safeName"
     @Suppress("CAST_NEVER_SUCCEEDS")
     val ok = (content as NSString).writeToFile(
         path = path,
@@ -30,5 +35,25 @@ actual suspend fun saveExportedTextFile(
         encoding = NSUTF8StringEncoding,
         error = null,
     )
+    return if (ok) path else null
+}
+
+@OptIn(ExperimentalForeignApi::class)
+actual suspend fun saveExportedBytesFile(
+    suggestedFileName: String,
+    mimeType: String,
+    bytes: ByteArray,
+): String? {
+    val dir = NSTemporaryDirectory()
+    val safeName = suggestedFileName.replace(Regex("""[\\/\x00-\x1f]"""), "_").ifBlank { "download.bin" }
+    val path = if (dir.endsWith("/")) "$dir$safeName" else "$dir/$safeName"
+    val nsData: NSData = if (bytes.isEmpty()) {
+        NSData.create(bytes = null, length = 0u)
+    } else {
+        bytes.usePinned { pinned ->
+            NSData.create(bytes = pinned.addressOf(0), length = bytes.size.toULong())
+        }
+    }
+    val ok = nsData.writeToFile(path = path, atomically = true)
     return if (ok) path else null
 }

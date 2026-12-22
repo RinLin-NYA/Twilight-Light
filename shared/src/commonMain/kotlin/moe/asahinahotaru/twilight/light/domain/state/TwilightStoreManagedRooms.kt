@@ -74,6 +74,7 @@ internal class TwilightStoreManagedRooms(
             return
         }
         val gen = store.nextChannelSwitchGeneration()
+        store.revisionsReactions.clearTransientState()
         store.saveCurrentDraftAsync()
         val mgdKey = RoomConnectionPool.managedKey(roomId)
         store.clearRoomUnread(mgdKey, roomId)
@@ -164,6 +165,10 @@ internal class TwilightStoreManagedRooms(
                 },
                 initialAfterSeqProvider = {
                     cacheRepository.getLatestManagedSeqAsync(slot, roomId)
+                },
+                initialSyncCursorsProvider = {
+                    val cursor = cacheRepository.getChannelSyncCursorAsync(slot, AccountCacheRepository.CHANNEL_MANAGED_ROOM, roomId)
+                    cursor?.changeCursor to cursor?.reactionCursor
                 },
             )
             store.syncPushAttention()

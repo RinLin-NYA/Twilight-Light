@@ -24,6 +24,7 @@ import moe.asahinahotaru.twilight.light.protocol.dm.DmMessage
 import moe.asahinahotaru.twilight.light.storage.repository.AccountCacheRepository
 import moe.asahinahotaru.twilight.light.storage.repository.CachedDmConversationModel
 import moe.asahinahotaru.twilight.light.storage.repository.CachedMessageModel
+import moe.asahinahotaru.twilight.light.storage.repository.ChannelSyncCursorModel
 import moe.asahinahotaru.twilight.light.storage.repository.DeliveryState
 
 /**
@@ -229,6 +230,7 @@ internal class TwilightStoreSocialDm(
         val current = state.value
         if (!current.isAuthenticated) return
         val gen = store.nextChannelSwitchGeneration()
+        store.revisionsReactions.clearTransientState()
         store.saveCurrentDraftAsync()
         store.roomConnectionPool?.setActiveNonRoomChannel("dm:$conversationId")
         store.notificationBridge.cancelForChannel("dm:$conversationId")
@@ -327,60 +329,97 @@ internal class TwilightStoreSocialDm(
         expectedGeneration: Long? = null,
     ) {
         val scope = store.accountScope ?: return
-        store.historySyncCoordinator.syncDmForward(
-            scope = scope,
-            conversationId = conversationId,
-            initialAfterSeq = initialAfterSeq,
-            fetchPage = { afterSeq ->
-                val token = store.sessionEvents.obtainAccessToken(server, slot, client, false)
-                socialAndDmClient.fetchMessages(
-                    server = server,
-                    httpClient = client,
-                    accessToken = token,
-                    conversationId = conversationId,
-                    afterSeq = afterSeq,
-                )
-            },
-            onPageLoaded = { resp, isForward ->
-                resp.conversation?.let { conv ->
-                    cacheDmConversationAsync(slot, conv, 0L)
-                    upsertDmInState(conv)
-                }
-                if (expectedGeneration != null && expectedGeneration != store.currentChannelSwitchGeneration()) {
-                    // Still persist messages into SQLite even if user switched away, just don't overwrite active UI
-                    val converted = convertDmMessages(slot, conversationId, resp.messages)
-                    cacheRepository.reconcileAndUpsertMessagesAsync(
-                        slotId = slot,
-                        channelKind = AccountCacheRepository.CHANNEL_DM,
-                        channelId = conversationId,
-                        confirmedMessages = converted,
+        scope.launch {
+            val savedCursor = cacheRepository.getChannelSyncCursorAsync(
+                slot,
+                AccountCacheRepository.CHANNEL_DM,
+                conversationId,
+            )
+            val initialChangesAfter = savedCursor?.changeCursor ?: if (initialAfterSeq != null) 0L else null
+            store.historySyncCoordinator.syncDmForwardWithChanges(
+                scope = scope,
+                conversationId = conversationId,
+                initialAfterSeq = initialAfterSeq,
+                initialChangesAfter = initialChangesAfter,
+                fetchPage = { afterSeq, changesAfter ->
+                    val token = store.sessionEvents.obtainAccessToken(server, slot, client, false)
+                    socialAndDmClient.fetchMessages(
+                        server = server,
+                        httpClient = client,
+                        accessToken = token,
+                        conversationId = conversationId,
+                        afterSeq = afterSeq,
+                        changesAfter = changesAfter,
                     )
-                    return@syncDmForward
-                }
-                val effectiveHasMore = if (isForward) {
-                    hasLocalOlder || (store.dmOldestSeq > 1L && store.dmOldestSeq != Long.MAX_VALUE)
-                } else {
-                    resp.more || hasLocalOlder
-                }
-                mergeDmMessagesAsync(slot, conversationId, resp.messages, effectiveHasMore)
-            },
-            onCompleted = { highestSeq ->
-                if (expectedGeneration != null && expectedGeneration != store.currentChannelSwitchGeneration()) return@syncDmForward
-                if (highestSeq > 0L) {
-                    try {
-                        val token = store.sessionEvents.obtainAccessToken(server, slot, client, false)
-                        val updated = socialAndDmClient.markRead(server, client, token, conversationId, highestSeq)
-                        upsertDmInState(updated)
-                    } catch (_: Exception) {
-                        // Best-effort read receipt
+                },
+                onPageLoaded = { resp, isForward ->
+                    resp.conversation?.let { conv ->
+                        cacheDmConversationAsync(slot, conv, 0L)
+                        upsertDmInState(conv)
                     }
-                }
-            },
-            onError = { e ->
-                if (expectedGeneration == null || expectedGeneration == store.currentChannelSwitchGeneration()) {
-                    state.update { it.copy(statusBanner = e.message ?: "Failed to load DM messages") }
-                }
-            },
+                    if (resp.changes.isNotEmpty()) {
+                        applyDmRevisionMessagesAsync(slot, conversationId, resp.changes)
+                    }
+                    if (expectedGeneration != null && expectedGeneration != store.currentChannelSwitchGeneration()) {
+                        val converted = convertDmMessages(slot, conversationId, resp.messages)
+                        cacheRepository.reconcileAndUpsertMessagesAsync(
+                            slotId = slot,
+                            channelKind = AccountCacheRepository.CHANNEL_DM,
+                            channelId = conversationId,
+                            confirmedMessages = converted,
+                        )
+                        return@syncDmForwardWithChanges
+                    }
+                    val effectiveHasMore = if (isForward) {
+                        hasLocalOlder || (store.dmOldestSeq > 1L && store.dmOldestSeq != Long.MAX_VALUE)
+                    } else {
+                        resp.more || hasLocalOlder
+                    }
+                    mergeDmMessagesAsync(slot, conversationId, resp.messages, effectiveHasMore)
+                },
+                onCompleted = { highestSeq, finalChangeCursor ->
+                    if (finalChangeCursor > 0L) {
+                        cacheRepository.saveChannelSyncCursorAsync(
+                            slot,
+                            ChannelSyncCursorModel(
+                                channelKind = AccountCacheRepository.CHANNEL_DM,
+                                channelId = conversationId,
+                                changeCursor = finalChangeCursor,
+                            ),
+                        )
+                    }
+                    if (expectedGeneration != null && expectedGeneration != store.currentChannelSwitchGeneration()) return@syncDmForwardWithChanges
+                    if (highestSeq > 0L) {
+                        try {
+                            val token = store.sessionEvents.obtainAccessToken(server, slot, client, false)
+                            val updated = socialAndDmClient.markRead(server, client, token, conversationId, highestSeq)
+                            upsertDmInState(updated)
+                        } catch (_: Exception) {
+                            // Best-effort read receipt
+                        }
+                    }
+                },
+                onError = { e ->
+                    if (expectedGeneration == null || expectedGeneration == store.currentChannelSwitchGeneration()) {
+                        state.update { it.copy(statusBanner = e.message ?: "Failed to load DM messages") }
+                    }
+                },
+            )
+        }
+    }
+
+    internal suspend fun applyDmRevisionMessagesAsync(
+        slot: AccountSlotId,
+        conversationId: String,
+        changes: List<DmMessage>,
+    ) {
+        if (changes.isEmpty()) return
+        val converted = convertDmMessages(slot, conversationId, changes)
+        val persisted = cacheRepository.applyMessageRevisionsAsync(slot, converted)
+        store.revisionsReactions.applyRevisionsInUi(
+            channelKind = AccountCacheRepository.CHANNEL_DM,
+            channelId = conversationId,
+            updated = if (persisted.isNotEmpty()) persisted else converted,
         )
     }
 
@@ -587,9 +626,13 @@ internal class TwilightStoreSocialDm(
                 senderId = msg.senderId,
                 senderName = senderName,
                 senderAvatarUrl = senderAvatar,
-                content = store.composerAlerts.formatSeqReplyContent(msg.replyTo, msg.displayContent),
+                content = if (msg.recalled) "" else store.composerAlerts.formatSeqReplyContent(msg.replyTo, msg.displayContent),
                 createdAtMs = msg.timestamp,
                 deliveryState = DeliveryState.SENT,
+                version = msg.version,
+                editedAtMs = msg.editedAt,
+                recalled = msg.recalled,
+                replyVersion = msg.replyVersion,
             )
         }
     }

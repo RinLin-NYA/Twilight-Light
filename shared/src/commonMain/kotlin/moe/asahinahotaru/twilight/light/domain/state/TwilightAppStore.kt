@@ -135,6 +135,7 @@ class TwilightAppStore(
     internal val composerAlerts = TwilightStoreComposerAlerts(this)
     internal val nakoRoleplay = TwilightStoreNakoRoleplay(this)
     internal val sessionEvents = TwilightStoreSessionEvents(this)
+    internal val revisionsReactions = TwilightStoreRevisionsReactions(this)
 
     internal var accountScope: CoroutineScope? = null
     internal var activeHttpClient: HttpClient? = null
@@ -272,6 +273,7 @@ class TwilightAppStore(
         val backgroundKeepAliveEnabled = metaRepository.getBackgroundKeepAliveEnabled()
         val maxBackgroundPublicRooms = metaRepository.getMaxBackgroundPublicRooms()
         val autoWatchManagedRooms = metaRepository.getAutoWatchManagedRooms()
+        val recentReactionEmojis = metaRepository.getRecentReactionEmojis()
         pushDeviceKey = metaRepository.getOrCreatePushDeviceKey()
 
         TwilightLogBuffer.setDebugEnabled(debugLoggingEnabled)
@@ -307,6 +309,7 @@ class TwilightAppStore(
                 backgroundKeepAliveEnabled = backgroundKeepAliveEnabled,
                 maxBackgroundPublicRooms = maxBackgroundPublicRooms,
                 autoWatchManagedRooms = autoWatchManagedRooms,
+                recentReactionEmojis = recentReactionEmojis,
             )
         }
         val savedAccountKey = metaRepository.getActiveAccountKey(activeServer.id)
@@ -718,7 +721,25 @@ class TwilightAppStore(
         _state.update { it.copy(showVoiceSettingsDialog = show) }
     }
     fun setPreviewImageUrl(url: String?) = _state.update { it.copy(previewImageUrl = url) }
+    fun saveOriginalImage(imageUrl: String) = revisionsReactions.saveOriginalImage(imageUrl)
     fun dismissBanner() = _state.update { it.copy(statusBanner = null) }
+
+    // Message Revisions (Edit, Recall, History) & Emoji Reactions
+    fun startEditingMessage(message: CachedMessageModel) = revisionsReactions.startEditingMessage(message)
+    fun updateEditingPart(index: Int, value: String) = revisionsReactions.updateEditingPart(index, value)
+    fun cancelEditingMessage() = revisionsReactions.cancelEditingMessage()
+    fun submitEditingMessage() = revisionsReactions.submitEditingMessage()
+    fun requestRecallMessage(message: CachedMessageModel) = revisionsReactions.requestRecallMessage(message)
+    fun dismissRecallDialog() = revisionsReactions.dismissRecallDialog()
+    fun confirmRecallMessage() = revisionsReactions.confirmRecallMessage()
+    fun openRevisionHistory(message: CachedMessageModel) = revisionsReactions.openRevisionHistory(message)
+    fun dismissRevisionHistory() = revisionsReactions.dismissRevisionHistory()
+    fun toggleReaction(message: CachedMessageModel, emoji: String) = revisionsReactions.toggleReaction(message, emoji)
+    fun openReactionPicker(message: CachedMessageModel) = revisionsReactions.openReactionPicker(message)
+    fun dismissReactionPicker() = revisionsReactions.dismissReactionPicker()
+    fun openReactionDetails(message: CachedMessageModel, initialEmoji: String? = null) =
+        revisionsReactions.openReactionDetails(message, initialEmoji)
+    fun dismissReactionDetails() = revisionsReactions.dismissReactionDetails()
 
     // Voice Chat Controls
     fun joinVoice() {

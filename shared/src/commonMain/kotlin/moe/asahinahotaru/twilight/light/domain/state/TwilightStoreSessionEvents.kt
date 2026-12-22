@@ -488,6 +488,10 @@ internal class TwilightStoreSessionEvents(
                 store.historySyncCoordinator.resetManagedRoom(roomId, initialAfterSeq = latest ?: 0L)
                 latest
             },
+            initialSyncCursorsProvider = { roomId ->
+                val cursor = cacheRepository.getChannelSyncCursorAsync(slot, AccountCacheRepository.CHANNEL_MANAGED_ROOM, roomId)
+                cursor?.changeCursor to cursor?.reactionCursor
+            },
         )
     }
 
@@ -609,13 +613,23 @@ internal class TwilightStoreSessionEvents(
                         messageId = AccountCacheRepository.roomMessageId(roomId, m.timestamp),
                         channelKind = AccountCacheRepository.CHANNEL_ROOM,
                         channelId = roomId,
-                        clientMessageId = null,
+                        clientMessageId = m.clientMessageId,
                         senderId = m.user.id.ifBlank { null },
                         senderName = m.senderName,
                         senderAvatarUrl = m.user.avatarUrl,
-                        content = m.message,
+                        content = if (m.recalled) "" else m.message,
                         createdAtMs = m.timestamp,
                         deliveryState = DeliveryState.SENT,
+                        version = m.version,
+                        editedAtMs = m.editedAt,
+                        recalled = m.recalled,
+                        unverified = m.unverified,
+                        replyVersion = m.replyVersion,
+                        replyVersions = m.replyVersions,
+                        questionId = m.questionId,
+                        questionAt = m.questionAt,
+                        forwardedAs = m.forwardedAs,
+                        reactions = if (m.recalled || m.unverified) emptyList() else m.reactions,
                     )
                 }
                 val upsertResult = cacheRepository.reconcileAndUpsertMessagesWithResultAsync(
@@ -687,13 +701,23 @@ internal class TwilightStoreSessionEvents(
                     messageId = AccountCacheRepository.roomMessageId(roomId, event.timestamp),
                     channelKind = AccountCacheRepository.CHANNEL_ROOM,
                     channelId = roomId,
-                    clientMessageId = null,
+                    clientMessageId = event.clientMessageId,
                     senderId = event.user.id.ifBlank { null },
                     senderName = event.senderName,
                     senderAvatarUrl = event.user.avatarUrl,
-                    content = event.message,
+                    content = if (event.recalled) "" else event.message,
                     createdAtMs = event.timestamp,
                     deliveryState = DeliveryState.SENT,
+                    version = event.version,
+                    editedAtMs = event.editedAt,
+                    recalled = event.recalled,
+                    unverified = event.unverified,
+                    replyVersion = event.replyVersion,
+                    replyVersions = event.replyVersions,
+                    questionId = event.questionId,
+                    questionAt = event.questionAt,
+                    forwardedAs = event.forwardedAs,
+                    reactions = if (event.recalled || event.unverified) emptyList() else event.reactions,
                 )
                 val upsertResult = cacheRepository.reconcileAndUpsertMessagesWithResultAsync(
                     slotId = slot,
@@ -756,6 +780,21 @@ internal class TwilightStoreSessionEvents(
                     }
                 }
             }
+            is ChatRoomServerEvent.RoomChanges -> {
+                store.revisionsReactions.onPublicRoomChanges(slot, roomId, event)
+            }
+            is ChatRoomServerEvent.RevisionResult -> {
+                store.revisionsReactions.onPublicRevisionResult(slot, roomId, event)
+            }
+            is ChatRoomServerEvent.ReactionBroadcast -> {
+                store.revisionsReactions.onPublicReactionBroadcast(slot, roomId, event.target, event.reactions)
+            }
+            is ChatRoomServerEvent.ReactionResult -> {
+                store.revisionsReactions.onPublicReactionResult(slot, roomId, event)
+            }
+            is ChatRoomServerEvent.ReactionsSnapshot -> {
+                store.revisionsReactions.onPublicReactionsSnapshot(slot, roomId, event.oldest, event.reactions)
+            }
             is ChatRoomServerEvent.Ignored -> Unit
         }
     }
@@ -777,7 +816,13 @@ internal class TwilightStoreSessionEvents(
                 val minSeq = event.messages.minOfOrNull { it.seq }
                 if (isActiveRoom && minSeq != null) store.managedOldestSeq = minOf(store.managedOldestSeq, minSeq)
 
-                val presence = buildManagedPresence(event.onlineIds, event.members)
+                val prevPresence = store.getRoomPresence(channelKey)
+                val effectiveMembers = if (event.hasMembersSnapshot) {
+                    event.members
+                } else {
+                    prevPresence.onlineMembers + prevPresence.offlineMembers
+                }
+                val presence = buildManagedPresence(event.onlineIds, effectiveMembers)
                 store.updateRoomPresence(channelKey) { presence }
 
                 val isForwardSync = event.syncedAfterSeq != null
@@ -791,6 +836,30 @@ internal class TwilightStoreSessionEvents(
                         isForwardSync = true,
                         requestNextAfterSeq = { nextAfterSeq ->
                             store.roomConnectionPool?.managedSocket(roomId)?.requestNewerHistory(nextAfterSeq) == true
+                        },
+                    )
+                }
+                store.revisionsReactions.onManagedChangesAndReactions(
+                    slot = slot,
+                    roomId = roomId,
+                    changes = event.changes,
+                    changeCursor = event.changeCursor,
+                    reactionUpdates = event.reactionUpdates,
+                    reactionCursor = event.reactionCursor,
+                )
+                if (scope != null && (event.moreChanges || event.moreReactions)) {
+                    store.historySyncCoordinator.onManagedRoomCursorSync(
+                        scope = scope,
+                        roomId = roomId,
+                        changeCursor = event.changeCursor,
+                        moreChanges = event.moreChanges,
+                        reactionCursor = event.reactionCursor,
+                        moreReactions = event.moreReactions,
+                        requestNextCursors = { nextChangeCursor, nextReactionCursor ->
+                            store.roomConnectionPool?.managedSocket(roomId)?.requestCursorSync(
+                                changesAfter = nextChangeCursor,
+                                reactionsAfter = nextReactionCursor,
+                            ) == true
                         },
                     )
                 }
@@ -824,10 +893,10 @@ internal class TwilightStoreSessionEvents(
                         .toMutableMap()
                     for (m in converted) existingById[m.messageId] = m
                     val sorted = existingById.values.sortedBy { it.createdAtMs }
-                    val nextHasMore = if (isForwardSync) {
-                        hasLocalOlder || (store.managedOldestSeq > 1L && store.managedOldestSeq != Long.MAX_VALUE)
-                    } else {
-                        event.hasMoreHistory || hasLocalOlder
+                    val nextHasMore = when {
+                        !event.hasHistoryPayload -> current.hasMoreHistory || hasLocalOlder
+                        isForwardSync -> hasLocalOlder || (store.managedOldestSeq > 1L && store.managedOldestSeq != Long.MAX_VALUE)
+                        else -> event.hasMoreHistory || hasLocalOlder
                     }
                     current.copy(
                         currentUser = event.user,
@@ -888,7 +957,52 @@ internal class TwilightStoreSessionEvents(
                     isDirectMessage = false,
                 )
             }
+            is ManagedRoomEvent.MessageChanged -> {
+                store.revisionsReactions.onManagedMessageChanged(slot, roomId, event.message)
+            }
+            is ManagedRoomEvent.RevisionResult -> {
+                store.revisionsReactions.onManagedRevisionResult(slot, roomId, event)
+            }
+            is ManagedRoomEvent.ReactionUpdated -> {
+                store.revisionsReactions.onManagedReactionUpdated(
+                    slot,
+                    roomId,
+                    event.target,
+                    event.reactions,
+                    event.reactionCursor,
+                )
+            }
+            is ManagedRoomEvent.ReactionResult -> {
+                store.revisionsReactions.onManagedReactionResult(slot, roomId, event)
+            }
             is ManagedRoomEvent.HistoryLoaded -> {
+                val isCursorSyncOnly = event.direction == "sync"
+                store.revisionsReactions.onManagedChangesAndReactions(
+                    slot = slot,
+                    roomId = roomId,
+                    changes = event.changes,
+                    changeCursor = event.changeCursor,
+                    reactionUpdates = event.reactionUpdates,
+                    reactionCursor = event.reactionCursor,
+                )
+                val scope = store.accountScope
+                if (scope != null && (event.moreChanges || event.moreReactions)) {
+                    store.historySyncCoordinator.onManagedRoomCursorSync(
+                        scope = scope,
+                        roomId = roomId,
+                        changeCursor = event.changeCursor,
+                        moreChanges = event.moreChanges,
+                        reactionCursor = event.reactionCursor,
+                        moreReactions = event.moreReactions,
+                        requestNextCursors = { nextChangeCursor, nextReactionCursor ->
+                            store.roomConnectionPool?.managedSocket(roomId)?.requestCursorSync(
+                                changesAfter = nextChangeCursor,
+                                reactionsAfter = nextReactionCursor,
+                            ) == true
+                        },
+                    )
+                }
+                if (isCursorSyncOnly) return
                 val converted = event.messages.map { it.toCachedMessage(roomId) }
                 val upsertResult = cacheRepository.reconcileAndUpsertMessagesWithResultAsync(
                     slotId = slot,
@@ -901,7 +1015,6 @@ internal class TwilightStoreSessionEvents(
                 if (isActiveRoom && minSeq != null) store.managedOldestSeq = minOf(store.managedOldestSeq, minSeq)
 
                 val isForwardSync = event.direction == "after"
-                val scope = store.accountScope
                 if (scope != null && isForwardSync) {
                     store.historySyncCoordinator.onManagedRoomHistoryPage(
                         scope = scope,
@@ -998,7 +1111,8 @@ internal class TwilightStoreSessionEvents(
                 }
             }
             is ManagedRoomEvent.Error -> {
-                if (isActiveRoom) {
+                val handled = store.revisionsReactions.onManagedRequestError(event.requestId, event.code)
+                if (!handled && isActiveRoom) {
                     state.update { it.copy(statusBanner = "Managed room: ${event.code}", loadingOlderHistory = false) }
                 }
             }
@@ -1099,9 +1213,15 @@ internal class TwilightStoreSessionEvents(
         senderId = senderId.ifBlank { null },
         senderName = senderName,
         senderAvatarUrl = senderAvatarUrl,
-        content = store.composerAlerts.formatSeqReplyContent(replyTo, text),
+        content = if (recalled) "" else store.composerAlerts.formatSeqReplyContent(replyTo, text),
         createdAtMs = timestamp,
         deliveryState = DeliveryState.SENT,
+        version = version,
+        editedAtMs = editedAt,
+        recalled = recalled,
+        replyVersion = replyVersion,
+        replyVersions = replyVersions,
+        reactions = if (recalled) emptyList() else reactions,
     )
 
     private fun buildManagedPresence(
@@ -1139,6 +1259,7 @@ internal class TwilightStoreSessionEvents(
             TwilightLogBuffer.info("Session", "Tearing down active account session")
         }
         store.historySyncCoordinator.cancelAll()
+        store.revisionsReactions.clearTransientState()
         store.voiceController.leaveAsync()
         store.nakoStreamJob?.cancel()
         store.nakoStreamJob = null

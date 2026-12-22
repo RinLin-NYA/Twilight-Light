@@ -33,6 +33,7 @@ internal class TwilightStoreNavigation(
     fun selectWorkspaceSection(section: WorkspaceSection) {
         val current = state.value
         if (current.workspaceSection == section) return
+        store.revisionsReactions.clearTransientState()
         store.saveCurrentDraftAsync()
 
         when (section) {
@@ -151,6 +152,7 @@ internal class TwilightStoreNavigation(
         }
 
         val gen = store.nextChannelSwitchGeneration()
+        store.revisionsReactions.clearTransientState()
         store.saveCurrentDraftAsync()
         val pubKey = RoomConnectionPool.publicKey(normalized)
         store.clearRoomUnread(pubKey, normalized)

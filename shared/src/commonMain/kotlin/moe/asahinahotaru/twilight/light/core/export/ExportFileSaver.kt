@@ -18,3 +18,13 @@ expect suspend fun saveExportedTextFile(
     mimeType: String,
     content: String,
 ): String?
+
+/**
+ * Persists binary file bytes (e.g. original images or shareable cards) to a platform-appropriate
+ * location and returns the saved path on success, or null if cancelled / failed.
+ */
+expect suspend fun saveExportedBytesFile(
+    suggestedFileName: String,
+    mimeType: String,
+    bytes: ByteArray,
+): String?

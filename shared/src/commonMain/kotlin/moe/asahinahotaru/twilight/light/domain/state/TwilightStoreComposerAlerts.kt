@@ -35,6 +35,9 @@ import moe.asahinahotaru.twilight.light.protocol.alerts.MessageAlertClassifier
 import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatRoomProtocol
 import moe.asahinahotaru.twilight.light.protocol.chatroom.MentionCandidate
 import moe.asahinahotaru.twilight.light.protocol.chatroom.MentionProtocol
+import moe.asahinahotaru.twilight.light.protocol.chatroom.MessageRevisionPolicy
+import moe.asahinahotaru.twilight.light.protocol.chatroom.SekaiComposerRepair
+import moe.asahinahotaru.twilight.light.protocol.chatroom.SpoilerIssue
 import moe.asahinahotaru.twilight.light.protocol.connection.RoomConnectionPool
 import moe.asahinahotaru.twilight.light.protocol.emoji.EmojiEntry
 import moe.asahinahotaru.twilight.light.protocol.nako.NakoProtocol
@@ -568,7 +571,17 @@ internal class TwilightStoreComposerAlerts(
     private suspend fun uploadPickedFile(picked: PickedFile) {
         val current = state.value
         val client = store.activeHttpClient ?: return
-        state.update { it.copy(uploadProgress = 0.01f, statusBanner = null) }
+        val safeLabel = picked.name.replace(Regex("""[\r\n\[\]]"""), "").take(28).ifBlank { "file" }
+        val placeholder = "[Uploading $safeLabel...]"
+        state.update { s ->
+            val sep = if (s.draftText.isBlank() || s.draftText.last().isWhitespace()) "" else " "
+            s.copy(
+                draftText = "${s.draftText}$sep$placeholder",
+                uploadProgress = 0.01f,
+                activeUploadPlaceholder = placeholder,
+                statusBanner = null,
+            )
+        }
         try {
             val token = if (current.isAuthenticated) {
                 runCatching { store.sessionEvents.obtainAccessToken(current.activeServer, current.activeSlot, client, false) }.getOrNull()
@@ -588,14 +601,26 @@ internal class TwilightStoreComposerAlerts(
             )
             val tokenText = uploaded.toSekaiToken()
             state.update { s ->
-                val nextDraft = if (s.draftText.isBlank()) tokenText else "${s.draftText} $tokenText"
-                s.copy(draftText = nextDraft, uploadProgress = null)
+                val nextDraft = if (placeholder in s.draftText) {
+                    s.draftText.replaceFirst(placeholder, tokenText)
+                } else if (s.draftText.isBlank()) {
+                    tokenText
+                } else {
+                    "${s.draftText} $tokenText"
+                }
+                s.copy(draftText = nextDraft, uploadProgress = null, activeUploadPlaceholder = null)
             }
         } catch (e: Exception) {
             TwilightLogBuffer.error("Upload", "File upload failed for '${picked.name}': ${e.message}", e)
-            state.update {
-                it.copy(
+            state.update { s ->
+                val cleaned = s.draftText
+                    .replace(" $placeholder", "")
+                    .replace("$placeholder ", "")
+                    .replace(placeholder, "")
+                s.copy(
+                    draftText = cleaned,
                     uploadProgress = null,
+                    activeUploadPlaceholder = null,
                     statusBanner = e.message ?: "File upload failed",
                 )
             }
@@ -604,12 +629,32 @@ internal class TwilightStoreComposerAlerts(
 
     fun sendCurrentDraft() {
         val current = state.value
+        if (current.uploadProgress != null) {
+            state.update { it.copy(statusBanner = "Please wait for the attachment upload to finish.") }
+            return
+        }
         val trimmed = current.draftText.trim()
         if (trimmed.isEmpty()) return
-        val rawBody = if (current.chatDisplayPreferences.autoSpaceCjk && !trimmed.startsWith("/")) {
-            CjkAutoSpacer.format(trimmed)
+
+        val isPlainDm = current.workspaceSection == WorkspaceSection.DIRECT_MESSAGES
+        val prepared = SekaiComposerRepair.prepareForSend(trimmed, plain = isPlainDm)
+        if (prepared.emptyAfterCleanup) {
+            state.update { it.copy(draftText = "") }
+            return
+        }
+        if (prepared.spoilerIssue != null) {
+            val errMsg = when (prepared.spoilerIssue) {
+                SpoilerIssue.MULTILINE -> "Spoiler markers || cannot span multiple lines; wrap each line separately or escape with backticks `||`."
+                SpoilerIssue.UNCLOSED -> "Unclosed spoiler marker || detected; close it with || or wrap in backticks `||`."
+            }
+            state.update { it.copy(statusBanner = errMsg) }
+            return
+        }
+
+        val rawBody = if (current.chatDisplayPreferences.autoSpaceCjk && !prepared.text.startsWith("/")) {
+            CjkAutoSpacer.format(prepared.text)
         } else {
-            trimmed
+            prepared.text
         }
 
         when (current.workspaceSection) {
@@ -724,6 +769,17 @@ internal class TwilightStoreComposerAlerts(
 
     private fun enqueuePublicRoomSend(current: TwilightUiState, wireContent: String, now: Long) {
         val clientMessageId = ChatRoomProtocol.generateClientMessageId(now)
+        val replyIds = MessageRevisionPolicy.extractReplyTargetIds(wireContent)
+        val byTs = current.messages.associateBy { it.createdAtMs }
+        val replyVersionsMap = buildMap {
+            for (id in replyIds) {
+                val target = byTs[id] ?: current.replyTarget?.takeIf { it.createdAtMs == id }
+                if (target != null && !target.recalled) {
+                    put(id, target.version)
+                }
+            }
+        }
+        val primaryReplyVersion = replyIds.firstOrNull()?.let { replyVersionsMap[it] }
         val pendingMsg = CachedMessageModel(
             messageId = AccountCacheRepository.pendingMessageId(clientMessageId),
             channelKind = AccountCacheRepository.CHANNEL_ROOM,
@@ -735,6 +791,8 @@ internal class TwilightStoreComposerAlerts(
             content = wireContent,
             createdAtMs = now,
             deliveryState = DeliveryState.PENDING,
+            replyVersion = primaryReplyVersion,
+            replyVersions = replyVersionsMap,
         )
 
         state.update {
@@ -752,7 +810,12 @@ internal class TwilightStoreComposerAlerts(
                 cacheRepository.upsertMessage(current.activeSlot, pendingMsg)
                 cacheRepository.saveDraft(current.activeSlot, AccountCacheRepository.CHANNEL_ROOM, current.activeRoomId, "", now)
             }
-            val sent = store.roomConnectionPool?.publicSocket(current.activeRoomId)?.sendMessage(wireContent, clientMessageId) == true
+            val sent = store.roomConnectionPool?.publicSocket(current.activeRoomId)?.sendMessage(
+                content = wireContent,
+                clientMessageId = clientMessageId,
+                replyVersion = primaryReplyVersion,
+                replyVersions = replyVersionsMap.takeIf { it.size > 1 },
+            ) == true
             if (!sent) {
                 TwilightLogBuffer.warn("Send", "Failed to send public room message in '${current.activeRoomId}'")
                 markMessageFailedAsync(current.activeSlot, pendingMsg)
@@ -768,7 +831,9 @@ internal class TwilightStoreComposerAlerts(
         }
         val now = Clock.System.now().toEpochMilliseconds()
         val clientMessageId = ChatRoomProtocol.generateClientMessageId(now)
-        val replySeq = current.replyTarget?.messageId?.substringAfterLast('_')?.toLongOrNull()
+        val replyTarget = current.replyTarget?.takeUnless { it.recalled }
+        val replySeq = replyTarget?.messageId?.substringAfterLast('_')?.toLongOrNull()
+        val replyVersion = replyTarget?.version
         val pendingMsg = CachedMessageModel(
             messageId = AccountCacheRepository.pendingMessageId(clientMessageId),
             channelKind = AccountCacheRepository.CHANNEL_MANAGED_ROOM,
@@ -780,6 +845,7 @@ internal class TwilightStoreComposerAlerts(
             content = formatSeqReplyContent(replySeq, rawBody),
             createdAtMs = now,
             deliveryState = DeliveryState.PENDING,
+            replyVersion = replyVersion,
         )
 
         state.update {
@@ -798,7 +864,13 @@ internal class TwilightStoreComposerAlerts(
                 cacheRepository.saveDraft(current.activeSlot, AccountCacheRepository.CHANNEL_MANAGED_ROOM, roomId, "", now)
             }
             val (kind, payload) = resolveManagedOrDmPayload(rawBody)
-            val sent = store.roomConnectionPool?.managedSocket(roomId)?.sendMessage(payload, clientMessageId, replySeq, kind) == true
+            val sent = store.roomConnectionPool?.managedSocket(roomId)?.sendMessage(
+                text = payload,
+                clientMessageId = clientMessageId,
+                replyToSeq = replySeq,
+                kind = kind,
+                replyVersion = replyVersion,
+            ) == true
             if (!sent) {
                 TwilightLogBuffer.warn("Send", "Failed to send managed room message in '$roomId'")
                 markMessageFailedAsync(current.activeSlot, pendingMsg)
@@ -832,7 +904,9 @@ internal class TwilightStoreComposerAlerts(
         val client = store.activeHttpClient ?: return
         val now = Clock.System.now().toEpochMilliseconds()
         val clientMessageId = ChatRoomProtocol.generateClientMessageId(now)
-        val replySeq = current.replyTarget?.messageId?.substringAfterLast('_')?.toLongOrNull()
+        val replyTarget = current.replyTarget?.takeUnless { it.recalled }
+        val replySeq = replyTarget?.messageId?.substringAfterLast('_')?.toLongOrNull()
+        val replyVersion = replyTarget?.version
 
         val pendingMsg = CachedMessageModel(
             messageId = AccountCacheRepository.pendingMessageId(clientMessageId),
@@ -845,6 +919,7 @@ internal class TwilightStoreComposerAlerts(
             content = formatSeqReplyContent(replySeq, rawBody),
             createdAtMs = now,
             deliveryState = DeliveryState.PENDING,
+            replyVersion = replyVersion,
         )
 
         state.update {
@@ -873,6 +948,7 @@ internal class TwilightStoreComposerAlerts(
                     clientMessageId = clientMessageId,
                     replyToSeq = replySeq,
                     kind = kind,
+                    replyVersion = replyVersion,
                 )
                 resp.conversation?.let { conv ->
                     store.socialDm.cacheDmConversationAsync(current.activeSlot, conv, resp.revision)

@@ -24,7 +24,24 @@ actual suspend fun saveExportedTextFile(
     val baseDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
         ?: File(context.filesDir, "exports")
     baseDir.mkdirs()
-    val target = File(baseDir, suggestedFileName)
+    val target = File(baseDir, sanitizeExportName(suggestedFileName))
     target.writeText(content, Charsets.UTF_8)
     target.absolutePath
 }
+
+actual suspend fun saveExportedBytesFile(
+    suggestedFileName: String,
+    mimeType: String,
+    bytes: ByteArray,
+): String? = withContext(Dispatchers.IO) {
+    val context = AndroidPlatformContext.requireContext()
+    val baseDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+        ?: File(context.filesDir, "exports")
+    baseDir.mkdirs()
+    val target = File(baseDir, sanitizeExportName(suggestedFileName))
+    target.writeBytes(bytes)
+    target.absolutePath
+}
+
+private fun sanitizeExportName(name: String): String =
+    name.replace(Regex("""[\\/\x00-\x1f]"""), "_").ifBlank { "download.bin" }

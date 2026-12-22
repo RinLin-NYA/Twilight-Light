@@ -17,6 +17,8 @@ import moe.asahinahotaru.twilight.light.protocol.alerts.AlertPreferences
 import moe.asahinahotaru.twilight.light.protocol.alerts.ChatDisplayPreferences
 import moe.asahinahotaru.twilight.light.protocol.alerts.InboxAlertItem
 import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatUserProfile
+import moe.asahinahotaru.twilight.light.protocol.chatroom.LockedToken
+import moe.asahinahotaru.twilight.light.protocol.chatroom.MessageVersionEntry
 import moe.asahinahotaru.twilight.light.protocol.chatroom.RoomConnectionState
 import moe.asahinahotaru.twilight.light.protocol.chatroom.RoomPresenceState
 import moe.asahinahotaru.twilight.light.protocol.connection.RoomConnectionPool
@@ -208,8 +210,29 @@ data class TwilightUiState(
     val draftText: String = "",
     val replyTarget: CachedMessageModel? = null,
     val uploadProgress: Float? = null,
+    val activeUploadPlaceholder: String? = null,
     val previewImageUrl: String? = null,
+    val imageSaveBusy: Boolean = false,
     val statusBanner: String? = null,
+    val editingMessageId: String? = null,
+    val editingChannelKey: String? = null,
+    val editingOriginalText: String = "",
+    val editingParts: List<String> = emptyList(),
+    val editingLocks: List<LockedToken> = emptyList(),
+    val editingPrefix: String = "",
+    val editingIsPlain: Boolean = false,
+    val editingError: String? = null,
+    val editingBusy: Boolean = false,
+    val revisionHistoryTarget: CachedMessageModel? = null,
+    val revisionHistoryVersions: List<MessageVersionEntry> = emptyList(),
+    val revisionHistoryLoading: Boolean = false,
+    val revisionHistoryError: String? = null,
+    val recallConfirmMessage: CachedMessageModel? = null,
+    val recallBusy: Boolean = false,
+    val recentReactionEmojis: List<String> = emptyList(),
+    val reactionPickerTarget: CachedMessageModel? = null,
+    val reactionDetailsTarget: CachedMessageModel? = null,
+    val reactionDetailsInitialEmoji: String? = null,
     val showMembersPane: Boolean = true,
     val showStickerPicker: Boolean = false,
     val showServerDialog: Boolean = false,

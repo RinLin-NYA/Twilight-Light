@@ -20,10 +20,21 @@ actual suspend fun saveExportedTextFile(
     suggestedFileName: String,
     mimeType: String,
     content: String,
+): String? = saveExportedBytesFile(
+    suggestedFileName = suggestedFileName,
+    mimeType = mimeType,
+    bytes = content.encodeToByteArray(),
+)
+
+actual suspend fun saveExportedBytesFile(
+    suggestedFileName: String,
+    mimeType: String,
+    bytes: ByteArray,
 ): String? = withContext(Dispatchers.IO) {
+    val safeName = suggestedFileName.replace(Regex("""[\\/\x00-\x1f]"""), "_").ifBlank { "download.bin" }
     val targetFile: File = if (!GraphicsEnvironment.isHeadless()) {
-        val dialog = FileDialog(null as Frame?, "Export Chat History", FileDialog.SAVE)
-        dialog.file = suggestedFileName
+        val dialog = FileDialog(null as Frame?, "Save File", FileDialog.SAVE)
+        dialog.file = safeName
         dialog.isVisible = true
         val dir = dialog.directory
         val file = dialog.file
@@ -33,9 +44,9 @@ actual suspend fun saveExportedTextFile(
     } else {
         val home = System.getProperty("user.home").orEmpty()
         val exportsDir = File(home, "Downloads").takeIf { it.isDirectory } ?: File(home)
-        File(exportsDir, suggestedFileName)
+        File(exportsDir, safeName)
     }
     targetFile.parentFile?.mkdirs()
-    targetFile.writeText(content, Charsets.UTF_8)
+    targetFile.writeBytes(bytes)
     targetFile.absolutePath
 }
