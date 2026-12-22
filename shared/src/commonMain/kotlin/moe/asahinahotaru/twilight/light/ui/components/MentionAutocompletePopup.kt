@@ -45,7 +45,7 @@ import twilight_light.shared.generated.resources.Res
 import twilight_light.shared.generated.resources.member_guest_badge
 import twilight_light.shared.generated.resources.mention_everyone_desc
 import twilight_light.shared.generated.resources.mention_popup_header
-import twilight_light.shared.generated.resources.visibility_offline
+import twilight_light.shared.generated.resources.status_offline
 import twilight_light.shared.generated.resources.visibility_online
 
 /**
@@ -114,7 +114,8 @@ fun MentionAutocompletePopup(
                 val subtitle = when {
                     candidate.kind == MentionKind.ALL -> stringResource(Res.string.mention_everyone_desc)
                     !candidate.authenticated -> stringResource(Res.string.member_guest_badge)
-                    candidate.id.isNotBlank() -> candidate.id
+                    candidate.username.isNotBlank() &&
+                        !candidate.username.equals(candidate.displayName, ignoreCase = true) -> "@${candidate.username}"
                     else -> ""
                 }
 
@@ -177,7 +178,7 @@ fun MentionAutocompletePopup(
                             val statusText = if (candidate.isOnline) {
                                 stringResource(Res.string.visibility_online)
                             } else {
-                                stringResource(Res.string.visibility_offline)
+                                stringResource(Res.string.status_offline)
                             }
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,

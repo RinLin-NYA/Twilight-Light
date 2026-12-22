@@ -112,31 +112,41 @@ object QuickSwitcherEngine {
                     id = room.id,
                     kind = QuickSwitcherKind.MANAGED_ROOM,
                     title = room.name,
-                    subtitle = room.description.ifBlank { room.id },
+                    subtitle = room.description.trim(),
                     searchTokens = "${room.name} ${room.id} ${room.description}",
                 )
             }
             for (conv in state.dmConversations) {
                 val peerName = conv.peer.displayName.ifBlank { conv.peer.id }
+                val handleSubtitle = conv.peer.username
+                    .trim()
+                    .takeIf { it.isNotBlank() && !it.equals(peerName, ignoreCase = true) }
+                    ?.let { "@$it" }
+                    .orEmpty()
                 result += QuickSwitcherItem(
                     id = conv.id,
                     kind = QuickSwitcherKind.DIRECT_MESSAGE,
                     title = peerName,
-                    subtitle = conv.peer.id,
+                    subtitle = handleSubtitle,
                     avatarUrl = conv.peer.avatarUrl,
-                    searchTokens = "$peerName ${conv.peer.id}",
+                    searchTokens = "$peerName ${conv.peer.username} ${conv.peer.id}",
                 )
             }
             val dmPeerIds = state.dmConversations.map { it.peer.id }.toSet()
             for (friend in state.friends.filter { (it.state == "friends" || it.state == "friend") && it.profile.id !in dmPeerIds }) {
                 val name = friend.profile.displayName.ifBlank { friend.profile.id }
+                val handleSubtitle = friend.profile.username
+                    .trim()
+                    .takeIf { it.isNotBlank() && !it.equals(name, ignoreCase = true) }
+                    ?.let { "@$it" }
+                    .orEmpty()
                 result += QuickSwitcherItem(
                     id = friend.profile.id,
                     kind = QuickSwitcherKind.FRIEND,
                     title = name,
-                    subtitle = friend.profile.id,
+                    subtitle = handleSubtitle,
                     avatarUrl = friend.profile.avatarUrl,
-                    searchTokens = "$name ${friend.profile.id}",
+                    searchTokens = "$name ${friend.profile.username} ${friend.profile.id}",
                 )
             }
         }

@@ -21,6 +21,7 @@ data class MentionCandidate(
     val kind: MentionKind,
     val id: String,
     val displayName: String,
+    val username: String = "",
     val avatarUrl: String? = null,
     val isOnline: Boolean = false,
     val authenticated: Boolean = false,
@@ -180,13 +181,15 @@ object MentionProtocol {
             if (!seenKeys.add(dedupKey)) return
             if (needle.isNotEmpty()) {
                 val matchesName = name.lowercase().contains(needle)
+                val matchesUsername = profile.username.isNotBlank() && profile.username.lowercase().contains(needle)
                 val matchesId = profile.id.lowercase().contains(needle)
-                if (!matchesName && !matchesId) return
+                if (!matchesName && !matchesUsername && !matchesId) return
             }
             result += MentionCandidate(
                 kind = MentionKind.USER,
                 id = profile.id,
                 displayName = name,
+                username = profile.username.trim(),
                 avatarUrl = profile.avatarUrl,
                 isOnline = online,
                 authenticated = profile.authenticated,

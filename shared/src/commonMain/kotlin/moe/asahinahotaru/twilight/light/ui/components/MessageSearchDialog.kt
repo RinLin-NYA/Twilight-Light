@@ -14,17 +14,22 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.ExpandedFullScreenSearchBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItemDefaults
@@ -46,28 +51,36 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.delay
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import moe.asahinahotaru.twilight.light.protocol.alerts.MessageAlertClassifier
 import moe.asahinahotaru.twilight.light.storage.repository.CachedMessageModel
 import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
 import moe.asahinahotaru.twilight.light.ui.kit.LocalUiDensity
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightAnimatedVisibility
 import moe.asahinahotaru.twilight.light.ui.kit.TwilightIconButton
 import moe.asahinahotaru.twilight.light.ui.kit.TwilightSegmentedListItem
+import moe.asahinahotaru.twilight.light.ui.kit.handCursor
 import org.jetbrains.compose.resources.stringResource
 import twilight_light.shared.generated.resources.Res
 import twilight_light.shared.generated.resources.action_back
 import twilight_light.shared.generated.resources.action_clear
 import twilight_light.shared.generated.resources.action_close
 import twilight_light.shared.generated.resources.search_messages_empty
+import twilight_light.shared.generated.resources.search_messages_filter_sender
+import twilight_light.shared.generated.resources.search_messages_guide_desc
 import twilight_light.shared.generated.resources.search_messages_hint
 import twilight_light.shared.generated.resources.search_messages_results_count
 import twilight_light.shared.generated.resources.search_messages_sender_hint
+import twilight_light.shared.generated.resources.search_messages_title
 import kotlin.time.Instant
 
 object MessageSearchEngine {
@@ -105,17 +118,35 @@ fun MessageSearchDialog(
 ) {
     val isTouch = LocalUiDensity.current.isTouch
     val colorScheme = MaterialTheme.colorScheme
+    val keyboardController = LocalSoftwareKeyboardController.current
     val textFieldState = rememberTextFieldState()
     val searchBarState = rememberSearchBarState(initialValue = SearchBarValue.Expanded)
     var senderFilter by remember { mutableStateOf("") }
+    var showSenderFilter by remember { mutableStateOf(false) }
     val focusRequester = remember { FocusRequester() }
+    val senderFocusRequester = remember { FocusRequester() }
     val query = textFieldState.text.toString()
+    val hasActiveCriteria = query.isNotBlank() || senderFilter.isNotBlank()
 
     LaunchedEffect(Unit) {
+        delay(80)
         try {
             focusRequester.requestFocus()
+            keyboardController?.show()
         } catch (_: Exception) {
             // Best-effort initial focus
+        }
+    }
+
+    LaunchedEffect(showSenderFilter) {
+        if (showSenderFilter) {
+            delay(60)
+            try {
+                senderFocusRequester.requestFocus()
+                keyboardController?.show()
+            } catch (_: Exception) {
+                // Best-effort filter focus
+            }
         }
     }
 
@@ -189,55 +220,162 @@ fun MessageSearchDialog(
         Column(
             modifier = Modifier.fillMaxWidth(),
         ) {
-            OutlinedTextField(
-                value = senderFilter,
-                onValueChange = { senderFilter = it },
-                placeholder = { Text(stringResource(Res.string.search_messages_sender_hint)) },
-                leadingIcon = {
-                    Icon(
-                        imageVector = TwilightIcons.AlternateEmail,
-                        contentDescription = null,
-                    )
-                },
-                trailingIcon = if (senderFilter.isNotEmpty()) {
-                    {
-                        TwilightIconButton(
-                            onClick = { senderFilter = "" },
-                            icon = TwilightIcons.Close,
-                            contentDescription = stringResource(Res.string.action_clear),
-                            compact = true,
-                        )
-                    }
-                } else {
-                    null
-                },
-                shape = MaterialTheme.shapes.small,
-                singleLine = true,
+            // Lightweight collapsible sender filter chip + result count on the same compact row
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-            )
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val filterActive = showSenderFilter || senderFilter.isNotBlank()
+                val filterChipLabel = if (senderFilter.isNotBlank()) {
+                    "${stringResource(Res.string.search_messages_filter_sender)}: ${senderFilter.trim()}"
+                } else {
+                    stringResource(Res.string.search_messages_filter_sender)
+                }
+                FilterChip(
+                    selected = filterActive,
+                    onClick = { showSenderFilter = !showSenderFilter },
+                    shape = CircleShape,
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = colorScheme.surfaceContainer,
+                        labelColor = colorScheme.onSurfaceVariant,
+                        selectedContainerColor = colorScheme.secondaryContainer,
+                        selectedLabelColor = colorScheme.onSecondaryContainer,
+                        selectedLeadingIconColor = colorScheme.onSecondaryContainer,
+                    ),
+                    border = null,
+                    leadingIcon = {
+                        Icon(
+                            imageVector = TwilightIcons.AlternateEmail,
+                            contentDescription = null,
+                            modifier = Modifier.size(FilterChipDefaults.IconSize),
+                        )
+                    },
+                    trailingIcon = if (senderFilter.isNotBlank()) {
+                        {
+                            TwilightIconButton(
+                                onClick = {
+                                    senderFilter = ""
+                                    showSenderFilter = false
+                                },
+                                icon = TwilightIcons.Close,
+                                contentDescription = stringResource(Res.string.action_clear),
+                                compact = true,
+                                iconSize = 14.dp,
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                    label = {
+                        Text(
+                            text = filterChipLabel,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    modifier = Modifier.handCursor(),
+                )
 
-            if (query.isNotBlank() || senderFilter.isNotBlank()) {
-                Text(
-                    text = stringResource(Res.string.search_messages_results_count, results.size),
-                    color = colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.labelSmall,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+                Spacer(modifier = Modifier.weight(1f))
+
+                if (hasActiveCriteria) {
+                    Text(
+                        text = stringResource(Res.string.search_messages_results_count, results.size),
+                        color = colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                    )
+                }
+            }
+
+            TwilightAnimatedVisibility(
+                visible = showSenderFilter,
+                expandVertically = true,
+                fast = true,
+            ) {
+                OutlinedTextField(
+                    value = senderFilter,
+                    onValueChange = { senderFilter = it },
+                    placeholder = { Text(stringResource(Res.string.search_messages_sender_hint)) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = TwilightIcons.AlternateEmail,
+                            contentDescription = null,
+                        )
+                    },
+                    trailingIcon = if (senderFilter.isNotEmpty()) {
+                        {
+                            TwilightIconButton(
+                                onClick = { senderFilter = "" },
+                                icon = TwilightIcons.Close,
+                                contentDescription = stringResource(Res.string.action_clear),
+                                compact = true,
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                    shape = MaterialTheme.shapes.small,
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
+                        .focusRequester(senderFocusRequester),
                 )
             }
 
-            if (results.isEmpty()) {
+            if (!hasActiveCriteria) {
+                // Clean M3E initial guide state when query & sender filter are both blank
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 36.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Surface(
+                        modifier = Modifier.size(52.dp),
+                        shape = CircleShape,
+                        color = colorScheme.secondaryContainer,
+                        contentColor = colorScheme.onSecondaryContainer,
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = TwilightIcons.Search,
+                                contentDescription = null,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                    }
+                    Text(
+                        text = stringResource(Res.string.search_messages_title),
+                        color = colorScheme.onSurface,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center,
+                    )
+                    Text(
+                        text = stringResource(Res.string.search_messages_guide_desc),
+                        color = colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            } else if (results.isEmpty()) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 28.dp),
+                        .padding(vertical = 32.dp, horizontal = 24.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text = stringResource(Res.string.search_messages_empty),
                         color = colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodyMedium,
+                        textAlign = TextAlign.Center,
                     )
                 }
             } else {
