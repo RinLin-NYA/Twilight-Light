@@ -21,18 +21,21 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -115,104 +118,118 @@ fun MessageReactionBar(
     if (visible.isEmpty()) return
     val colorScheme = MaterialTheme.colorScheme
 
-    FlowRow(
-        modifier = modifier.padding(top = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        for (group in visible) {
-            val active = !currentUserId.isNullOrBlank() && group.users.any { it.id == currentUserId }
-            Surface(
-                shape = CircleShape,
-                color = if (active) colorScheme.primaryContainer else colorScheme.surfaceContainerHigh,
-                contentColor = if (active) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant,
-                border = if (active) {
-                    BorderStroke(1.dp, colorScheme.primary)
-                } else {
-                    BorderStroke(1.dp, colorScheme.outlineVariant)
-                },
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .handCursor()
-                    .pointerInput(group.emoji) {
-                        awaitPointerEventScope {
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
-                                    onOpenDetails(group.emoji)
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+        FlowRow(
+            modifier = modifier.padding(top = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            for (group in visible) {
+                val active = !currentUserId.isNullOrBlank() && group.users.any { it.id == currentUserId }
+                Surface(
+                    shape = CircleShape,
+                    color = if (active) colorScheme.primaryContainer else colorScheme.surfaceContainerHigh,
+                    contentColor = if (active) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant,
+                    border = if (active) {
+                        BorderStroke(1.dp, colorScheme.primary)
+                    } else {
+                        BorderStroke(1.dp, colorScheme.outlineVariant)
+                    },
+                    modifier = Modifier
+                        .heightIn(min = 28.dp)
+                        .clip(CircleShape)
+                        .handCursor()
+                        .pointerInput(group.emoji) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
+                                        onOpenDetails(group.emoji)
+                                    }
                                 }
                             }
                         }
-                    }
-                    .combinedClickable(
-                        onClick = {
-                            if (canReact) {
-                                onToggleReaction(group.emoji)
-                            } else {
-                                onOpenDetails(group.emoji)
-                            }
-                        },
-                        onLongClick = { onOpenDetails(group.emoji) },
-                    ),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        .combinedClickable(
+                            onClick = {
+                                if (canReact) {
+                                    onToggleReaction(group.emoji)
+                                } else {
+                                    onOpenDetails(group.emoji)
+                                }
+                            },
+                            onLongClick = { onOpenDetails(group.emoji) },
+                        ),
                 ) {
-                    ReactionEmojiGlyph(
-                        shortcode = group.emoji,
-                        emojiCatalog = emojiCatalog,
-                        size = 16.dp,
-                    )
-                    Text(
-                        text = group.count.toString(),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                    )
+                    Row(
+                        modifier = Modifier
+                            .heightIn(min = 28.dp)
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        ReactionEmojiGlyph(
+                            shortcode = group.emoji,
+                            emojiCatalog = emojiCatalog,
+                            size = 16.dp,
+                        )
+                        Text(
+                            text = group.count.toString(),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        )
+                    }
                 }
             }
-        }
 
-        if (canReact) {
+            if (canReact) {
+                Surface(
+                    onClick = onOpenPicker,
+                    shape = CircleShape,
+                    color = colorScheme.surfaceContainerHigh,
+                    contentColor = colorScheme.onSurfaceVariant,
+                    border = BorderStroke(1.dp, colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .heightIn(min = 28.dp)
+                        .handCursor(),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .heightIn(min = 28.dp)
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = TwilightIcons.Add,
+                            contentDescription = stringResource(Res.string.chat_action_add_reaction),
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+            }
+
             Surface(
-                onClick = onOpenPicker,
+                onClick = { onOpenDetails(null) },
                 shape = CircleShape,
                 color = colorScheme.surfaceContainerHigh,
                 contentColor = colorScheme.onSurfaceVariant,
                 border = BorderStroke(1.dp, colorScheme.outlineVariant),
-                modifier = Modifier.handCursor(),
+                modifier = Modifier
+                    .heightIn(min = 28.dp)
+                    .handCursor(),
             ) {
                 Box(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .heightIn(min = 28.dp)
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        imageVector = TwilightIcons.Add,
-                        contentDescription = stringResource(Res.string.chat_action_add_reaction),
+                        imageVector = TwilightIcons.People,
+                        contentDescription = stringResource(Res.string.reaction_view_who),
                         modifier = Modifier.size(16.dp),
                     )
                 }
-            }
-        }
-
-        Surface(
-            onClick = { onOpenDetails(null) },
-            shape = CircleShape,
-            color = colorScheme.surfaceContainerHigh,
-            contentColor = colorScheme.onSurfaceVariant,
-            border = BorderStroke(1.dp, colorScheme.outlineVariant),
-            modifier = Modifier.handCursor(),
-        ) {
-            Box(
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = TwilightIcons.People,
-                    contentDescription = stringResource(Res.string.reaction_view_who),
-                    modifier = Modifier.size(16.dp),
-                )
             }
         }
     }

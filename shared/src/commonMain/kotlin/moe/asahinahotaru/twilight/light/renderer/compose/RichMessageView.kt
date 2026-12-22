@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -38,6 +39,7 @@ import androidx.compose.material3.SliderState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -58,6 +60,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import moe.asahinahotaru.twilight.light.config.ServerProfile
@@ -82,6 +85,11 @@ import twilight_light.shared.generated.resources.Res
 import twilight_light.shared.generated.resources.action_copy
 import twilight_light.shared.generated.resources.audio_pause
 import twilight_light.shared.generated.resources.audio_play
+import twilight_light.shared.generated.resources.chat_preview_code
+import twilight_light.shared.generated.resources.chat_preview_file
+import twilight_light.shared.generated.resources.chat_preview_image
+import twilight_light.shared.generated.resources.chat_preview_spoiler
+import twilight_light.shared.generated.resources.chat_recalled_placeholder
 import twilight_light.shared.generated.resources.chat_reply_unknown
 import twilight_light.shared.generated.resources.chat_spoiler_tap
 import twilight_light.shared.generated.resources.image_download
@@ -169,106 +177,122 @@ fun RichMessageView(
 
     Column(
         modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        for (reply in replyRefs) {
-            val referenced = if (reply.isSeq) {
-                lookupReplyBySeq(reply.timestampMs)
-            } else {
-                lookupReplyMessage(reply.timestampMs)
-            }
-            val referencedHasSpoiler = remember(referenced?.messageId, referenced?.content, referenced?.recalled) {
-                referenced != null &&
-                    !referenced.recalled &&
-                    SekaiMessageParser.maskSpoilers(referenced.content) != referenced.content
-            }
-            val referencedRevealed = !maskSpoilersByDefault ||
-                (referenced != null && sharedSpoilerReveals?.get(referenced.messageId) == true)
-            val replyContent: @Composable () -> Unit = {
-                Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(width = 3.dp, height = 16.dp)
-                            .clip(CircleShape)
-                            .background(colorScheme.primary),
-                    )
-                    when {
-                        referenced == null -> {
-                            Text(
-                                text = stringResource(Res.string.chat_reply_unknown),
-                                color = colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        referenced.recalled -> {
-                            Text(
-                                text = "${referenced.senderName}: [Recalled]",
-                                color = colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        referencedHasSpoiler && !referencedRevealed -> {
-                            Text(
-                                text = "${referenced.senderName}:",
-                                color = colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
-                            )
-                            Text(
-                                text = stringResource(Res.string.chat_spoiler_tap),
-                                color = colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
+        if (replyRefs.isNotEmpty()) {
+            val imagePlaceholder = stringResource(Res.string.chat_preview_image)
+            val filePlaceholder = stringResource(Res.string.chat_preview_file)
+            val codePlaceholder = stringResource(Res.string.chat_preview_code)
+            val spoilerPlaceholder = stringResource(Res.string.chat_preview_spoiler)
+            val recalledPlaceholder = stringResource(Res.string.chat_recalled_placeholder)
+
+            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                for (reply in replyRefs) {
+                    val referenced = if (reply.isSeq) {
+                        lookupReplyBySeq(reply.timestampMs)
+                    } else {
+                        lookupReplyMessage(reply.timestampMs)
+                    }
+                    val referencedHasSpoiler = remember(referenced?.messageId, referenced?.content, referenced?.recalled) {
+                        referenced != null &&
+                            !referenced.recalled &&
+                            SekaiMessageParser.maskSpoilers(referenced.content) != referenced.content
+                    }
+                    val referencedRevealed = !maskSpoilersByDefault ||
+                        (referenced != null && sharedSpoilerReveals?.get(referenced.messageId) == true)
+                    val replyContent: @Composable () -> Unit = {
+                        Row(
+                            modifier = Modifier
+                                .heightIn(min = 28.dp)
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Box(
                                 modifier = Modifier
-                                    .clip(MaterialTheme.shapes.extraSmall)
-                                    .background(colorScheme.surfaceContainerHighest)
-                                    .handCursor()
-                                    .clickable {
-                                        sharedSpoilerReveals?.put(referenced.messageId, true)
-                                    }
-                                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                                    .size(width = 3.dp, height = 14.dp)
+                                    .clip(CircleShape)
+                                    .background(colorScheme.primary),
                             )
-                        }
-                        else -> {
-                            Text(
-                                text = "${referenced.senderName}: ${
-                                    MessageAlertClassifier.plainPreview(
-                                        rawContent = referenced.content,
-                                        maxLen = 50,
-                                        maskSpoilers = !referencedRevealed,
+                            when {
+                                referenced == null -> {
+                                    Text(
+                                        text = stringResource(Res.string.chat_reply_unknown),
+                                        color = colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
-                                }",
-                                color = colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                                }
+                                referenced.recalled -> {
+                                    Text(
+                                        text = "${referenced.senderName}: [$recalledPlaceholder]",
+                                        color = colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                referencedHasSpoiler && !referencedRevealed -> {
+                                    Text(
+                                        text = "${referenced.senderName}:",
+                                        color = colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                    )
+                                    Text(
+                                        text = stringResource(Res.string.chat_spoiler_tap),
+                                        color = colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        modifier = Modifier
+                                            .clip(MaterialTheme.shapes.extraSmall)
+                                            .background(colorScheme.surfaceContainerHighest)
+                                            .handCursor()
+                                            .clickable {
+                                                sharedSpoilerReveals?.put(referenced.messageId, true)
+                                            }
+                                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                                    )
+                                }
+                                else -> {
+                                    Text(
+                                        text = "${referenced.senderName}: ${
+                                            MessageAlertClassifier.plainPreview(
+                                                rawContent = referenced.content,
+                                                maxLen = 50,
+                                                spoilerPlaceholder = spoilerPlaceholder,
+                                                maskSpoilers = !referencedRevealed,
+                                                imagePlaceholder = imagePlaceholder,
+                                                filePlaceholder = filePlaceholder,
+                                                codePlaceholder = codePlaceholder,
+                                            )
+                                        }",
+                                        color = colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
                         }
                     }
+                    if (referenced != null && onJumpToReply != null) {
+                        Surface(
+                            onClick = { onJumpToReply(referenced.messageId) },
+                            shape = MaterialTheme.shapes.extraSmall,
+                            color = colorScheme.surfaceContainer,
+                            modifier = Modifier.handCursor(),
+                            content = replyContent,
+                        )
+                    } else {
+                        Surface(
+                            shape = MaterialTheme.shapes.extraSmall,
+                            color = colorScheme.surfaceContainer,
+                            content = replyContent,
+                        )
+                    }
                 }
-            }
-            if (referenced != null && onJumpToReply != null) {
-                Surface(
-                    onClick = { onJumpToReply(referenced.messageId) },
-                    shape = MaterialTheme.shapes.extraSmall,
-                    color = colorScheme.surfaceContainer,
-                    modifier = Modifier.handCursor(),
-                    content = replyContent,
-                )
-            } else {
-                Surface(
-                    shape = MaterialTheme.shapes.extraSmall,
-                    color = colorScheme.surfaceContainer,
-                    content = replyContent,
-                )
             }
         }
 

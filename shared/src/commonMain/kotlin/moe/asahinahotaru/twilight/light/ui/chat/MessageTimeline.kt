@@ -33,12 +33,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -71,6 +74,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -145,17 +149,29 @@ import twilight_light.shared.generated.resources.chat_edited_tag
 import twilight_light.shared.generated.resources.chat_empty_timeline
 import twilight_light.shared.generated.resources.chat_load_older
 import twilight_light.shared.generated.resources.chat_loading_older
+import twilight_light.shared.generated.resources.chat_preview_code
+import twilight_light.shared.generated.resources.chat_preview_file
+import twilight_light.shared.generated.resources.chat_preview_image
+import twilight_light.shared.generated.resources.chat_preview_spoiler
 import twilight_light.shared.generated.resources.chat_recalled_placeholder
 import twilight_light.shared.generated.resources.chat_reply
 import twilight_light.shared.generated.resources.chat_resume_reading_pill
 import twilight_light.shared.generated.resources.chat_revision_history_title
 import twilight_light.shared.generated.resources.chat_unverified_placeholder
+import twilight_light.shared.generated.resources.chat_welcome_dm_subtitle
+import twilight_light.shared.generated.resources.chat_welcome_room_subtitle
+import twilight_light.shared.generated.resources.dm_open_conversations_action
 import twilight_light.shared.generated.resources.dm_select_hint
+import twilight_light.shared.generated.resources.dm_select_hint_mobile
+import twilight_light.shared.generated.resources.managed_open_rooms_action
 import twilight_light.shared.generated.resources.managed_select_hint
+import twilight_light.shared.generated.resources.managed_select_hint_mobile
 import twilight_light.shared.generated.resources.message_fold_collapse
 import twilight_light.shared.generated.resources.message_fold_expand
 import twilight_light.shared.generated.resources.nako_ai_badge
 import twilight_light.shared.generated.resources.nako_forwarded_by
+import twilight_light.shared.generated.resources.nav_dm_tab
+import twilight_light.shared.generated.resources.nav_managed_rooms_tab
 import twilight_light.shared.generated.resources.roleplay_badge
 import twilight_light.shared.generated.resources.status_error
 import kotlin.math.roundToInt
@@ -200,6 +216,7 @@ fun MessageTimeline(
     scrollRegistry: TimelineScrollRegistry,
     isTouchPlatform: Boolean,
     bottomOverlayPadding: Dp = 0.dp,
+    onOpenNavDrawer: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -236,10 +253,13 @@ fun MessageTimeline(
     }
 
     val hasTimelineItems = state.messages.isNotEmpty() || activeStreaming != null
+    // Always 1 leading header item when timeline is mounted:
+    // either "load-older-history" (when hasMoreHistory) or "channel-welcome-header" (when at top of history).
+    val leadingHeaderCount = if (hasTimelineItems) 1 else 0
     val totalListItems = if (!hasTimelineItems) {
         0
     } else {
-        (if (state.hasMoreHistory) 1 else 0) +
+        leadingHeaderCount +
             state.messages.size +
             (if (activeStreaming != null) 1 else 0) +
             1
@@ -321,10 +341,9 @@ fun MessageTimeline(
         if (previousFirst != null && currentFirst != null && previousFirst != currentFirst && currentCount > prevMessageCount) {
             val shiftedIndex = state.messages.indexOfFirst { it.messageId == previousFirst }
             if (shiftedIndex > 0) {
-                val headerOffset = if (state.hasMoreHistory) 1 else 0
                 val currentOffset = listState.firstVisibleItemScrollOffset
                 listState.scrollToItem(
-                    index = (shiftedIndex + headerOffset).coerceAtLeast(0),
+                    index = (shiftedIndex + leadingHeaderCount).coerceAtLeast(0),
                     scrollOffset = currentOffset,
                 )
             }
@@ -337,7 +356,7 @@ fun MessageTimeline(
     LaunchedEffect(channelScopeKey, listState, rememberReading) {
         if (!rememberReading) return@LaunchedEffect
         snapshotFlow {
-            val headerOffset = if (store.state.value.hasMoreHistory) 1 else 0
+            val headerOffset = 1
             val visible = listState.layoutInfo.visibleItemsInfo
             val msgs = store.state.value.messages
             val lastMsgIndex = visible
@@ -356,48 +375,113 @@ fun MessageTimeline(
     }
 
     var highlightedMessageId by remember(channelScopeKey) { mutableStateOf<String?>(null) }
+    var highlightNonce by remember(channelScopeKey) { mutableIntStateOf(0) }
     LaunchedEffect(state.jumpToMessageId, state.messages.size, state.hasMoreHistory) {
         val targetId = state.jumpToMessageId ?: return@LaunchedEffect
         val idx = state.messages.indexOfFirst { it.messageId == targetId }
         store.clearJumpToMessage()
         if (idx >= 0) {
-            val headerOffset = if (state.hasMoreHistory) 1 else 0
-            listState.scrollToItem((idx + headerOffset).coerceAtLeast(0))
+            listState.scrollToItem((idx + leadingHeaderCount).coerceAtLeast(0))
             highlightedMessageId = targetId
-            delay(1800L)
-            if (highlightedMessageId == targetId) {
-                highlightedMessageId = null
-            }
+            highlightNonce += 1
+        }
+    }
+    LaunchedEffect(highlightedMessageId, highlightNonce) {
+        val activeId = highlightedMessageId ?: return@LaunchedEffect
+        delay(1000L)
+        if (highlightedMessageId == activeId) {
+            highlightedMessageId = null
         }
     }
 
     if (!hasActiveChannel) {
+        val isManaged = state.workspaceSection == WorkspaceSection.MANAGED_ROOMS
         Box(
-            modifier = modifier.fillMaxWidth(),
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(horizontal = 32.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Text(
-                text = if (state.workspaceSection == WorkspaceSection.MANAGED_ROOMS) {
-                    stringResource(Res.string.managed_select_hint)
-                } else {
-                    stringResource(Res.string.dm_select_hint)
-                },
-                color = colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodyMedium,
-            )
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = colorScheme.secondaryContainer,
+                    contentColor = colorScheme.onSecondaryContainer,
+                    modifier = Modifier.size(64.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (isManaged) TwilightIcons.PublicGlobe else TwilightIcons.ChatBubble,
+                            contentDescription = null,
+                            modifier = Modifier.size(28.dp),
+                        )
+                    }
+                }
+                Text(
+                    text = stringResource(
+                        if (isManaged) Res.string.nav_managed_rooms_tab else Res.string.nav_dm_tab,
+                    ),
+                    color = colorScheme.onSurface,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                )
+                Text(
+                    text = when {
+                        isManaged && onOpenNavDrawer != null -> stringResource(Res.string.managed_select_hint_mobile)
+                        isManaged -> stringResource(Res.string.managed_select_hint)
+                        onOpenNavDrawer != null -> stringResource(Res.string.dm_select_hint_mobile)
+                        else -> stringResource(Res.string.dm_select_hint)
+                    },
+                    color = colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                    textAlign = TextAlign.Center,
+                )
+                if (onOpenNavDrawer != null) {
+                    FilledTonalButton(
+                        onClick = onOpenNavDrawer,
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+                        modifier = Modifier.padding(top = 4.dp).handCursor(),
+                    ) {
+                        Icon(
+                            imageVector = TwilightIcons.Menu,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(
+                                if (isManaged) {
+                                    Res.string.managed_open_rooms_action
+                                } else {
+                                    Res.string.dm_open_conversations_action
+                                },
+                            ),
+                        )
+                    }
+                }
+            }
         }
         return
     }
 
     if (!hasTimelineItems) {
-        Box(
-            modifier = modifier.fillMaxWidth().padding(horizontal = 24.dp),
-            contentAlignment = Alignment.Center,
+        Column(
+            modifier = modifier
+                .fillMaxSize()
+                .padding(bottom = bottomOverlayPadding),
+            verticalArrangement = Arrangement.Bottom,
         ) {
+            ChannelWelcomeHeader(state = state)
             Text(
                 text = stringResource(Res.string.chat_empty_timeline),
                 color = colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 20.dp),
             )
         }
         return
@@ -449,6 +533,10 @@ fun MessageTimeline(
                             )
                         }
                     }
+                }
+            } else {
+                item(key = "channel-welcome-header") {
+                    ChannelWelcomeHeader(state = state)
                 }
             }
 
@@ -725,6 +813,17 @@ private fun DiscordMessageRow(
     var showContextMenu by remember { mutableStateOf(false) }
     val swipeOffsetX = remember { Animatable(0f) }
 
+    var wasHighlighted by remember(message.messageId) { mutableStateOf(isHighlighted) }
+    val fadingOutFromHighlight = wasHighlighted && !isHighlighted
+    LaunchedEffect(isHighlighted) {
+        if (isHighlighted) {
+            wasHighlighted = true
+        } else if (wasHighlighted) {
+            delay(650L)
+            wasHighlighted = false
+        }
+    }
+
     val hoverTint = colorScheme.onSurface.copy(alpha = if (extended.isDark) 0.06f else 0.04f)
     val rowBg by animateTwilightColorAsState(
         targetValue = when {
@@ -734,7 +833,8 @@ private fun DiscordMessageRow(
             isHovered || showContextMenu -> hoverTint
             else -> Color.Transparent
         },
-        fast = true,
+        fast = !fadingOutFromHighlight,
+        slow = fadingOutFromHighlight,
     )
     val mentionBarColor = extended.mentionIndicator
 
@@ -961,25 +1061,48 @@ private fun DiscordMessageRow(
                     }
                 }
 
+                val imagePlaceholder = stringResource(Res.string.chat_preview_image)
+                val filePlaceholder = stringResource(Res.string.chat_preview_file)
+                val codePlaceholder = stringResource(Res.string.chat_preview_code)
+                val spoilerPlaceholder = stringResource(Res.string.chat_preview_spoiler)
                 val shouldFold = remember(message.messageId, identity.displayContent, displayPrefs.foldLongMessages) {
                     !message.recalled && !message.unverified &&
                         displayPrefs.foldLongMessages && MessageFoldPolicy.shouldFold(identity.displayContent)
                 }
                 var expandedLong by remember(message.messageId) { mutableStateOf(false) }
                 val effectiveContent = if (shouldFold && !expandedLong) {
-                    MessageAlertClassifier.plainPreview(identity.displayContent, maxLen = 260)
+                    MessageAlertClassifier.plainPreview(
+                        rawContent = identity.displayContent,
+                        maxLen = 260,
+                        spoilerPlaceholder = spoilerPlaceholder,
+                        imagePlaceholder = imagePlaceholder,
+                        filePlaceholder = filePlaceholder,
+                        codePlaceholder = codePlaceholder,
+                    )
                 } else {
                     identity.displayContent
                 }
 
                 when {
                     message.recalled -> {
-                        Text(
-                            text = stringResource(Res.string.chat_recalled_placeholder),
-                            color = colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontStyle = FontStyle.Italic,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(vertical = 1.dp),
+                        ) {
+                            Icon(
+                                imageVector = TwilightIcons.Undo,
+                                contentDescription = null,
+                                tint = colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = stringResource(Res.string.chat_recalled_placeholder),
+                                color = colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                                style = MaterialTheme.typography.bodySmall,
+                                fontStyle = FontStyle.Italic,
+                            )
+                        }
                     }
                     message.unverified -> {
                         Text(
@@ -1088,64 +1211,79 @@ private fun DiscordMessageRow(
             }
         }
 
-        // Desktop native MD3E HorizontalFloatingToolbar quick-action bar on hover
+        // Desktop native MD3E HorizontalFloatingToolbar quick-action bar on hover.
+        // Wrapped in a zero-footprint layout modifier so hovering NEVER alters message row height or shifts neighbors.
         if (!isTouchPlatform && isHovered && !showContextMenu && !isEditing && !message.recalled && !message.unverified) {
-            HorizontalFloatingToolbar(
-                expanded = true,
+            Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(end = 16.dp)
-                    .offset(y = (-14).dp),
+                    .layout { measurable, constraints ->
+                        val placeable = measurable.measure(
+                            constraints.copy(minWidth = 0, minHeight = 0),
+                        )
+                        val endPadPx = 16.dp.roundToPx()
+                        val topOffsetPx = (-16).dp.roundToPx()
+                        layout(0, 0) {
+                            placeable.placeRelative(
+                                x = -placeable.width - endPadPx,
+                                y = topOffsetPx,
+                            )
+                        }
+                    },
             ) {
-                if (canReact) {
+                HorizontalFloatingToolbar(
+                    expanded = true,
+                ) {
+                    if (canReact) {
+                        TwilightIconButton(
+                            onClick = onOpenReactionPicker,
+                            icon = TwilightIcons.AddReaction,
+                            contentDescription = stringResource(Res.string.chat_action_add_reaction),
+                            compact = true,
+                            iconSize = 16.dp,
+                        )
+                    }
                     TwilightIconButton(
-                        onClick = onOpenReactionPicker,
-                        icon = TwilightIcons.AddReaction,
-                        contentDescription = stringResource(Res.string.chat_action_add_reaction),
+                        onClick = onReply,
+                        icon = TwilightIcons.Reply,
+                        contentDescription = stringResource(Res.string.chat_reply),
+                        compact = true,
+                        iconSize = 16.dp,
+                    )
+                    if (canEdit) {
+                        TwilightIconButton(
+                            onClick = onStartEdit,
+                            icon = TwilightIcons.Edit,
+                            contentDescription = stringResource(Res.string.chat_action_edit),
+                            compact = true,
+                            iconSize = 16.dp,
+                        )
+                    }
+                    if (canRecall) {
+                        TwilightIconButton(
+                            onClick = onRecall,
+                            icon = TwilightIcons.Delete,
+                            contentDescription = stringResource(Res.string.chat_action_recall),
+                            tint = colorScheme.error,
+                            compact = true,
+                            iconSize = 16.dp,
+                        )
+                    }
+                    TwilightIconButton(
+                        onClick = onCopyText,
+                        icon = TwilightIcons.ContentCopy,
+                        contentDescription = stringResource(Res.string.action_copy_text),
+                        compact = true,
+                        iconSize = 16.dp,
+                    )
+                    TwilightIconButton(
+                        onClick = { onMentionUser(message.senderId.orEmpty(), message.senderName) },
+                        icon = TwilightIcons.AlternateEmail,
+                        contentDescription = stringResource(Res.string.action_mention),
                         compact = true,
                         iconSize = 16.dp,
                     )
                 }
-                TwilightIconButton(
-                    onClick = onReply,
-                    icon = TwilightIcons.Reply,
-                    contentDescription = stringResource(Res.string.chat_reply),
-                    compact = true,
-                    iconSize = 16.dp,
-                )
-                if (canEdit) {
-                    TwilightIconButton(
-                        onClick = onStartEdit,
-                        icon = TwilightIcons.Edit,
-                        contentDescription = stringResource(Res.string.chat_action_edit),
-                        compact = true,
-                        iconSize = 16.dp,
-                    )
-                }
-                if (canRecall) {
-                    TwilightIconButton(
-                        onClick = onRecall,
-                        icon = TwilightIcons.Delete,
-                        contentDescription = stringResource(Res.string.chat_action_recall),
-                        tint = colorScheme.error,
-                        compact = true,
-                        iconSize = 16.dp,
-                    )
-                }
-                TwilightIconButton(
-                    onClick = onCopyText,
-                    icon = TwilightIcons.ContentCopy,
-                    contentDescription = stringResource(Res.string.action_copy_text),
-                    compact = true,
-                    iconSize = 16.dp,
-                )
-                TwilightIconButton(
-                    onClick = { onMentionUser(message.senderId.orEmpty(), message.senderName) },
-                    icon = TwilightIcons.AlternateEmail,
-                    contentDescription = stringResource(Res.string.action_mention),
-                    compact = true,
-                    iconSize = 16.dp,
-                )
             }
         }
 
@@ -1287,7 +1425,14 @@ private fun DiscordMessageRow(
                 }
             }
         } else if (showContextMenu) {
-            val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden)
+            val sheetState = rememberBottomSheetState(
+                initialValue = SheetValue.Hidden,
+                enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+            )
+            val sheetImagePh = stringResource(Res.string.chat_preview_image)
+            val sheetFilePh = stringResource(Res.string.chat_preview_file)
+            val sheetCodePh = stringResource(Res.string.chat_preview_code)
+            val sheetSpoilerPh = stringResource(Res.string.chat_preview_spoiler)
             ModalBottomSheet(
                 onDismissRequest = { showContextMenu = false },
                 sheetState = sheetState,
@@ -1346,9 +1491,10 @@ private fun DiscordMessageRow(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
                         .navigationBarsPadding()
-                        .padding(start = 18.dp, end = 18.dp, bottom = 20.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                        .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (canReact) {
                         QuickReactionStrip(
@@ -1368,12 +1514,12 @@ private fun DiscordMessageRow(
 
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = MaterialTheme.shapes.large,
+                        shape = MaterialTheme.shapes.medium,
                         color = colorScheme.surfaceContainer,
                     ) {
                         Column(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1398,8 +1544,12 @@ private fun DiscordMessageRow(
                                     message.recalled -> stringResource(Res.string.chat_recalled_placeholder)
                                     message.unverified -> stringResource(Res.string.chat_unverified_placeholder)
                                     else -> MessageAlertClassifier.plainPreview(
-                                        identity.displayContent.ifBlank { message.content },
+                                        rawContent = identity.displayContent.ifBlank { message.content },
                                         maxLen = 120,
+                                        spoilerPlaceholder = sheetSpoilerPh,
+                                        imagePlaceholder = sheetImagePh,
+                                        filePlaceholder = sheetFilePh,
+                                        codePlaceholder = sheetCodePh,
                                     )
                                 },
                                 color = colorScheme.onSurfaceVariant,
@@ -1417,19 +1567,20 @@ private fun DiscordMessageRow(
                                 count = actions.size,
                                 onClick = action.onClick,
                                 containerColor = colorScheme.surfaceContainerHighest,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                                 leadingContent = {
                                     Icon(
                                         imageVector = action.icon,
                                         contentDescription = null,
                                         tint = if (action.destructive) colorScheme.error else colorScheme.primary,
-                                        modifier = Modifier.size(20.dp),
+                                        modifier = Modifier.size(19.dp),
                                     )
                                 },
                                 headlineContent = {
                                     Text(
                                         text = action.label,
                                         color = if (action.destructive) colorScheme.error else colorScheme.onSurface,
-                                        style = MaterialTheme.typography.bodyLarge,
+                                        style = MaterialTheme.typography.bodyMedium,
                                         fontWeight = FontWeight.Medium,
                                     )
                                 },
@@ -1439,6 +1590,95 @@ private fun DiscordMessageRow(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ChannelWelcomeHeader(
+    state: TwilightUiState,
+    modifier: Modifier = Modifier,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val isDm = state.workspaceSection == WorkspaceSection.DIRECT_MESSAGES
+    val dmPeer = state.activeDmConversation?.peer
+    val roomName = when (state.workspaceSection) {
+        WorkspaceSection.PUBLIC_ROOMS -> state.activeRoom.name
+        WorkspaceSection.MANAGED_ROOMS -> state.activeManagedRoom?.name.orEmpty()
+        WorkspaceSection.DIRECT_MESSAGES -> dmPeer?.displayName?.ifBlank { dmPeer.id }.orEmpty()
+    }
+    val roomDescription = when (state.workspaceSection) {
+        WorkspaceSection.PUBLIC_ROOMS -> state.activeRoom.description
+        WorkspaceSection.MANAGED_ROOMS -> state.activeManagedRoom?.description.orEmpty()
+        WorkspaceSection.DIRECT_MESSAGES -> dmPeer?.bio.orEmpty()
+    }
+    val subtitle = roomDescription.ifBlank {
+        if (isDm) {
+            stringResource(Res.string.chat_welcome_dm_subtitle, roomName)
+        } else {
+            stringResource(Res.string.chat_welcome_room_subtitle, roomName)
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (isDm && dmPeer != null) {
+            val resolvedAvatar = remember(
+                dmPeer,
+                state.friends,
+                state.socialSearchResults,
+                state.onlineMembers,
+                state.offlineMembers,
+                state.messages,
+            ) {
+                resolvePeerAvatarUrl(dmPeer, state)
+            }
+            UserAvatar(
+                displayName = roomName,
+                avatarUrl = resolvedAvatar,
+                size = 52.dp,
+                containerColor = colorScheme.secondaryContainer,
+                contentColor = colorScheme.onSecondaryContainer,
+            )
+        } else {
+            val isPrivate = state.workspaceSection == WorkspaceSection.MANAGED_ROOMS &&
+                state.activeManagedRoom?.joinPolicy != "open"
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = colorScheme.secondaryContainer,
+                contentColor = colorScheme.onSecondaryContainer,
+                modifier = Modifier.size(52.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (isPrivate) TwilightIcons.Lock else TwilightIcons.Hash,
+                        contentDescription = null,
+                        modifier = Modifier.size(26.dp),
+                    )
+                }
+            }
+        }
+
+        Text(
+            text = if (isDm) roomName else "#$roomName",
+            color = colorScheme.onSurface,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = subtitle,
+            color = colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        HorizontalDivider(
+            color = colorScheme.outlineVariant.copy(alpha = 0.45f),
+            modifier = Modifier.padding(top = 6.dp),
+        )
     }
 }
 

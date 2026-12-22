@@ -313,6 +313,9 @@ object MessageAlertClassifier {
         maxLen: Int = 96,
         spoilerPlaceholder: String = SekaiMessageParser.SPOILER_PLACEHOLDER,
         maskSpoilers: Boolean = true,
+        imagePlaceholder: String = "[Image]",
+        filePlaceholder: String = "[File]",
+        codePlaceholder: String = "[Code]",
     ): String {
         val prepared = if (maskSpoilers) {
             SekaiMessageParser.maskSpoilers(rawContent, spoilerPlaceholder)
@@ -323,8 +326,8 @@ object MessageAlertClassifier {
             .replace(Regex("<\\\$SEKAI:Reply:[^>]*>\\s*"), "")
             .replace(Regex("<\\\$SEKAI:Mention:[^:>]*display=([^;>]+)[^>]*:[^>]*>"), "@$1")
             .replace(Regex("<\\\$SEKAI:Mention:[^:>]*:([^>]+)>"), "@$1")
-            .replace(Regex("<\\\$SEKAI:Image:[^>]*>"), "[Image]")
-            .replace(Regex("<\\\$SEKAI:Files:[^>]*>"), "[File]")
+            .replace(Regex("<\\\$SEKAI:Image:[^>]*>"), imagePlaceholder)
+            .replace(Regex("<\\\$SEKAI:Files:[^>]*>"), filePlaceholder)
             .replace(Regex("<\\\$SEKAI:Stamp:[^>]*:([^>]+)>"), "[$1]")
             .replace(Regex("<\\\$SEKAI:Format:([^:>]*):([^>]*)>")) { m ->
                 val desc = m.groupValues[1]
@@ -335,8 +338,8 @@ object MessageAlertClassifier {
                     payload
                 }
             }
-            .replace(Regex("<\\\$SEKAI:Code:[^>]*>\\r?\\n[\\s\\S]*?^<&SEKAI>\\s*$", RegexOption.MULTILINE), "[Code]")
-            .replace(Regex("<\\\$SEKAI:Code:[^>]*>"), "[Code]")
+            .replace(Regex("<\\\$SEKAI:Code:[^>]*>\\r?\\n[\\s\\S]*?^<&SEKAI>\\s*$", RegexOption.MULTILINE), codePlaceholder)
+            .replace(Regex("<\\\$SEKAI:Code:[^>]*>"), codePlaceholder)
             .replace(Regex("<\\\$SEKAI:Embed:[^>]*:([^>]+)>"), "$1")
             .replace(Regex("\\s+"), " ")
             .trim()

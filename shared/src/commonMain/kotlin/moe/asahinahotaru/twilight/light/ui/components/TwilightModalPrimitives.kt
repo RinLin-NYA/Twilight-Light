@@ -269,13 +269,14 @@ private fun TwilightModalBodyLayout(
                             imageVector = headerIcon,
                             contentDescription = null,
                             tint = AlertDialogDefaults.iconContentColor,
-                            modifier = Modifier.size(24.dp),
+                            modifier = Modifier.size(22.dp),
                         )
                     }
                     Text(
                         text = title,
                         color = AlertDialogDefaults.titleContentColor,
-                        style = MaterialTheme.typography.headlineSmall,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),

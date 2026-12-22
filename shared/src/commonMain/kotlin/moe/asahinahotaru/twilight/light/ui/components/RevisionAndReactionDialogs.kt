@@ -43,13 +43,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import moe.asahinahotaru.twilight.light.domain.state.TwilightUiState
 import moe.asahinahotaru.twilight.light.protocol.alerts.TimestampFormatMode
+import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatUserProfile
 import moe.asahinahotaru.twilight.light.protocol.chatroom.MessageVersionEntry
 import moe.asahinahotaru.twilight.light.protocol.chatroom.ReactionProtocol
 import moe.asahinahotaru.twilight.light.protocol.emoji.EmojiCatalogIndex
 import moe.asahinahotaru.twilight.light.storage.repository.CachedMessageModel
 import moe.asahinahotaru.twilight.light.ui.chat.ReactionEmojiGlyph
 import moe.asahinahotaru.twilight.light.ui.chat.formatTimestamp
+import moe.asahinahotaru.twilight.light.ui.chat.resolvePeerAvatarUrl
 import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
 import moe.asahinahotaru.twilight.light.ui.kit.TwilightButtonDefaults
 import moe.asahinahotaru.twilight.light.ui.kit.TwilightIconButton
@@ -409,6 +412,7 @@ fun ReactionDetailsDialog(
     target: CachedMessageModel,
     initialEmoji: String?,
     emojiCatalog: EmojiCatalogIndex,
+    state: TwilightUiState,
     onDismiss: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -431,12 +435,6 @@ fun ReactionDetailsDialog(
         headerIcon = TwilightIcons.People,
         onDismiss = onDismiss,
         maxWidth = 440.dp,
-        footer = {
-            Spacer(modifier = Modifier.weight(1f))
-            TextButton(onClick = onDismiss, modifier = Modifier.handCursor()) {
-                Text(stringResource(Res.string.action_close))
-            }
-        },
     ) {
         Row(
             modifier = Modifier
@@ -486,6 +484,28 @@ fun ReactionDetailsDialog(
         TwilightSegmentedListGroup {
             visibleEntries.forEachIndexed { idx, (user, emoji) ->
                 val displayName = user.name.ifBlank { user.id }
+                val resolvedAvatarUrl = remember(
+                    user.id,
+                    displayName,
+                    state.onlineMembers,
+                    state.offlineMembers,
+                    state.friends,
+                    state.messages,
+                    state.currentUser,
+                    state.activeAccountRecord,
+                ) {
+                    val isSelf = user.id.isNotBlank() &&
+                        (user.id == state.currentUser?.id || user.id == state.activeSlot.accountKey)
+                    resolvePeerAvatarUrl(
+                        peer = ChatUserProfile(id = user.id, displayName = displayName),
+                        state = state,
+                    ) ?: if (isSelf) {
+                        state.currentUser?.avatarUrl?.takeIf { it.isNotBlank() }
+                            ?: state.activeAccountRecord?.avatarUrl?.takeIf { it.isNotBlank() }
+                    } else {
+                        null
+                    }
+                }
                 TwilightSegmentedListItem(
                     index = idx,
                     count = visibleEntries.size,
@@ -494,7 +514,7 @@ fun ReactionDetailsDialog(
                     leadingContent = {
                         UserAvatar(
                             displayName = displayName,
-                            avatarUrl = null,
+                            avatarUrl = resolvedAvatarUrl,
                             size = 32.dp,
                             containerColor = colorScheme.secondaryContainer,
                             contentColor = colorScheme.onSecondaryContainer,

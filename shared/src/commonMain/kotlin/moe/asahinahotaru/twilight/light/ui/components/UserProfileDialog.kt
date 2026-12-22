@@ -15,8 +15,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -39,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -50,6 +50,7 @@ import moe.asahinahotaru.twilight.light.domain.state.TwilightUiState
 import moe.asahinahotaru.twilight.light.domain.state.WorkspaceSection
 import moe.asahinahotaru.twilight.light.protocol.chatroom.MentionCandidate
 import moe.asahinahotaru.twilight.light.protocol.chatroom.MentionKind
+import moe.asahinahotaru.twilight.light.ui.chat.resolvePeerAvatarUrl
 import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
 import moe.asahinahotaru.twilight.light.ui.kit.TwilightAnimatedVisibility
 import moe.asahinahotaru.twilight.light.ui.kit.TwilightButtonDefaults
@@ -79,11 +80,24 @@ import twilight_light.shared.generated.resources.profile_share_card_desc
 import twilight_light.shared.generated.resources.profile_share_card_title
 import twilight_light.shared.generated.resources.profile_verified_badge
 
+private enum class ProfileActionTone {
+    PRIMARY,
+    TONAL,
+    OUTLINED,
+    DESTRUCTIVE_OUTLINED,
+}
+
+private data class ProfileActionSpec(
+    val label: String,
+    val icon: ImageVector? = null,
+    val tone: ProfileActionTone,
+    val onClick: () -> Unit,
+)
+
 /**
  * Adaptive Material 3 Expressive User Profile modal (Dialog on desktop, ModalBottomSheet on touch)
  * showing identity details, bio, relationship actions, direct message entry, and quick @mention.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun UserProfileDialog(
     card: ProfileCardState,
@@ -94,6 +108,17 @@ fun UserProfileDialog(
     val colorScheme = MaterialTheme.colorScheme
     val extended = LocalTwilightExtendedColors.current
     val profile = card.profile
+    val resolvedAvatarUrl = remember(
+        profile,
+        state.friends,
+        state.socialSearchResults,
+        state.onlineMembers,
+        state.offlineMembers,
+        state.messages,
+        state.currentUser,
+    ) {
+        resolvePeerAvatarUrl(profile, state)
+    }
     val selfId = state.activeSlot.accountKey
     val isSelf = profile.id.isNotBlank() && profile.id == selfId
     val canInteractSocial = state.isAuthenticated && profile.authenticated && profile.id.isNotBlank() && !isSelf
@@ -131,7 +156,7 @@ fun UserProfileDialog(
                 Box(modifier = Modifier.size(62.dp)) {
                     UserAvatar(
                         displayName = profile.displayName.ifBlank { profile.id },
-                        avatarUrl = profile.avatarUrl,
+                        avatarUrl = resolvedAvatarUrl,
                         size = 60.dp,
                         containerColor = colorScheme.primaryContainer,
                         contentColor = colorScheme.onPrimaryContainer,
@@ -202,195 +227,161 @@ fun UserProfileDialog(
             )
         }
 
-        // Action buttons
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
+        // Symmetrical action button grid (full-width primary when odd count, balanced 2-column rows otherwise)
+        val dmSendLabel = stringResource(Res.string.dm_send_message)
+        val removeFriendLabel = stringResource(Res.string.dm_remove_friend)
+        val acceptFriendLabel = stringResource(Res.string.dm_accept)
+        val rejectFriendLabel = stringResource(Res.string.dm_reject)
+        val cancelRequestLabel = stringResource(Res.string.dm_cancel_request)
+        val addFriendLabel = stringResource(Res.string.dm_add_friend)
+        val mentionLabel = stringResource(Res.string.mention_user_action)
+        val followingLabel = stringResource(Res.string.profile_following_presence)
+        val followLabel = stringResource(Res.string.profile_follow_presence)
+        val copyLinkLabel = stringResource(if (copiedLink) Res.string.profile_copied_link else Res.string.profile_copy_link)
+        val shareCardLabel = stringResource(Res.string.profile_share_card)
+        val chatBubbleIcon = TwilightIcons.ChatBubble
+        val personAddIcon = TwilightIcons.PersonAdd
+        val atIcon = TwilightIcons.AlternateEmail
+        val bellIcon = TwilightIcons.Notifications
+        val linkIcon = if (copiedLink) TwilightIcons.Check else TwilightIcons.ContentCopy
+        val shareIcon = TwilightIcons.Share
+
+        val actions = buildList {
             if (canInteractSocial) {
-                Button(
-                    onClick = { store.openDmWithPeer(profile.id) },
-                    shape = CircleShape,
-                    modifier = Modifier.handCursor(),
-                ) {
-                    Icon(
-                        imageVector = TwilightIcons.ChatBubble,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(stringResource(Res.string.dm_send_message))
-                }
-
+                add(
+                    ProfileActionSpec(
+                        label = dmSendLabel,
+                        icon = chatBubbleIcon,
+                        tone = ProfileActionTone.PRIMARY,
+                        onClick = { store.openDmWithPeer(profile.id) },
+                    ),
+                )
                 when (card.relationshipState) {
-                    "friends", "friend" -> {
-                        OutlinedButton(
-                            onClick = {
-                                store.performFriendAction(profile.id, "remove", card.requestId)
-                            },
-                            colors = TwilightButtonDefaults.destructiveOutlinedColors(),
-                            border = TwilightButtonDefaults.destructiveBorder(),
-                            shape = CircleShape,
-                            modifier = Modifier.handCursor(),
-                        ) {
-                            Text(stringResource(Res.string.dm_remove_friend))
-                        }
-                    }
+                    "friends", "friend" -> add(
+                        ProfileActionSpec(
+                            label = removeFriendLabel,
+                            tone = ProfileActionTone.DESTRUCTIVE_OUTLINED,
+                            onClick = { store.performFriendAction(profile.id, "remove", card.requestId) },
+                        ),
+                    )
                     "incoming" -> {
-                        Button(
-                            onClick = {
-                                store.performFriendAction(profile.id, "accept", card.requestId)
-                            },
-                            shape = CircleShape,
-                            modifier = Modifier.handCursor(),
-                        ) {
-                            Text(stringResource(Res.string.dm_accept))
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                store.performFriendAction(profile.id, "decline", card.requestId)
-                            },
-                            colors = TwilightButtonDefaults.destructiveOutlinedColors(),
-                            border = TwilightButtonDefaults.destructiveBorder(),
-                            shape = CircleShape,
-                            modifier = Modifier.handCursor(),
-                        ) {
-                            Text(stringResource(Res.string.dm_reject))
-                        }
-                    }
-                    "outgoing" -> {
-                        OutlinedButton(
-                            onClick = {
-                                store.performFriendAction(profile.id, "cancel", card.requestId)
-                            },
-                            shape = CircleShape,
-                            modifier = Modifier.handCursor(),
-                        ) {
-                            Text(stringResource(Res.string.dm_cancel_request))
-                        }
-                    }
-                    else -> {
-                        FilledTonalButton(
-                            onClick = {
-                                store.performFriendAction(profile.id, "request")
-                            },
-                            shape = CircleShape,
-                            modifier = Modifier.handCursor(),
-                        ) {
-                            Icon(
-                                imageVector = TwilightIcons.PersonAdd,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(stringResource(Res.string.dm_add_friend))
-                        }
-                    }
-                }
-            }
-
-            if (state.workspaceSection != WorkspaceSection.DIRECT_MESSAGES) {
-                OutlinedButton(
-                    onClick = {
-                        store.insertMentionIntoDraft(
-                            MentionCandidate(
-                                kind = MentionKind.USER,
-                                id = profile.id,
-                                displayName = profile.displayName.ifBlank { profile.id },
+                        add(
+                            ProfileActionSpec(
+                                label = acceptFriendLabel,
+                                tone = ProfileActionTone.PRIMARY,
+                                onClick = { store.performFriendAction(profile.id, "accept", card.requestId) },
                             ),
                         )
-                        onDismiss()
-                    },
-                    shape = CircleShape,
-                    modifier = Modifier.handCursor(),
-                ) {
-                    Icon(
-                        imageVector = TwilightIcons.AlternateEmail,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(stringResource(Res.string.mention_user_action))
-                }
-            }
-
-            if (!isSelf && profile.id.isNotBlank()) {
-                val isWatching = state.alertPreferences.followedMembers.containsKey(profile.id)
-                if (isWatching) {
-                    FilledTonalButton(
-                        onClick = {
-                            store.toggleFollowMember(
-                                userId = profile.id,
-                                displayName = profile.displayName.ifBlank { profile.id },
-                            )
-                        },
-                        shape = CircleShape,
-                        modifier = Modifier.handCursor(),
-                    ) {
-                        Icon(
-                            imageVector = TwilightIcons.Notifications,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
+                        add(
+                            ProfileActionSpec(
+                                label = rejectFriendLabel,
+                                tone = ProfileActionTone.DESTRUCTIVE_OUTLINED,
+                                onClick = { store.performFriendAction(profile.id, "decline", card.requestId) },
+                            ),
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(stringResource(Res.string.profile_following_presence))
                     }
-                } else {
-                    OutlinedButton(
-                        onClick = {
-                            store.toggleFollowMember(
-                                userId = profile.id,
-                                displayName = profile.displayName.ifBlank { profile.id },
-                            )
-                        },
-                        shape = CircleShape,
-                        modifier = Modifier.handCursor(),
-                    ) {
-                        Icon(
-                            imageVector = TwilightIcons.Notifications,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(stringResource(Res.string.profile_follow_presence))
-                    }
-                }
-            }
-            if (shareProfileUrl != null) {
-                OutlinedButton(
-                    onClick = {
-                        copyTextToPlatformClipboard(shareProfileUrl)
-                        copiedLink = true
-                    },
-                    shape = CircleShape,
-                    modifier = Modifier.handCursor(),
-                ) {
-                    Icon(
-                        imageVector = if (copiedLink) TwilightIcons.Check else TwilightIcons.ContentCopy,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
+                    "outgoing" -> add(
+                        ProfileActionSpec(
+                            label = cancelRequestLabel,
+                            tone = ProfileActionTone.OUTLINED,
+                            onClick = { store.performFriendAction(profile.id, "cancel", card.requestId) },
+                        ),
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        stringResource(
-                            if (copiedLink) Res.string.profile_copied_link else Res.string.profile_copy_link,
+                    else -> add(
+                        ProfileActionSpec(
+                            label = addFriendLabel,
+                            icon = personAddIcon,
+                            tone = ProfileActionTone.TONAL,
+                            onClick = { store.performFriendAction(profile.id, "request") },
                         ),
                     )
                 }
+            }
+            if (state.workspaceSection != WorkspaceSection.DIRECT_MESSAGES) {
+                add(
+                    ProfileActionSpec(
+                        label = mentionLabel,
+                        icon = atIcon,
+                        tone = ProfileActionTone.OUTLINED,
+                        onClick = {
+                            store.insertMentionIntoDraft(
+                                MentionCandidate(
+                                    kind = MentionKind.USER,
+                                    id = profile.id,
+                                    displayName = profile.displayName.ifBlank { profile.id },
+                                ),
+                            )
+                            onDismiss()
+                        },
+                    ),
+                )
+            }
+            if (!isSelf && profile.id.isNotBlank()) {
+                val isWatching = state.alertPreferences.followedMembers.containsKey(profile.id)
+                add(
+                    ProfileActionSpec(
+                        label = if (isWatching) followingLabel else followLabel,
+                        icon = bellIcon,
+                        tone = if (isWatching) ProfileActionTone.TONAL else ProfileActionTone.OUTLINED,
+                        onClick = {
+                            store.toggleFollowMember(
+                                userId = profile.id,
+                                displayName = profile.displayName.ifBlank { profile.id },
+                            )
+                        },
+                    ),
+                )
+            }
+            if (shareProfileUrl != null) {
+                add(
+                    ProfileActionSpec(
+                        label = copyLinkLabel,
+                        icon = linkIcon,
+                        tone = ProfileActionTone.OUTLINED,
+                        onClick = {
+                            copyTextToPlatformClipboard(shareProfileUrl)
+                            copiedLink = true
+                        },
+                    ),
+                )
+                add(
+                    ProfileActionSpec(
+                        label = shareCardLabel,
+                        icon = shareIcon,
+                        tone = ProfileActionTone.TONAL,
+                        onClick = { showShareCard = !showShareCard },
+                    ),
+                )
+            }
+        }
 
-                FilledTonalButton(
-                    onClick = { showShareCard = !showShareCard },
-                    shape = CircleShape,
-                    modifier = Modifier.handCursor(),
-                ) {
-                    Icon(
-                        imageVector = TwilightIcons.Share,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
+        if (actions.isNotEmpty()) {
+            val leadFullWidth = actions.size % 2 == 1
+            val leadAction = if (leadFullWidth) actions.first() else null
+            val pairedActions = if (leadFullWidth) actions.drop(1) else actions
+
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (leadAction != null) {
+                    ProfileActionButton(
+                        spec = leadAction,
+                        modifier = Modifier.fillMaxWidth(),
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(stringResource(Res.string.profile_share_card))
+                }
+                for (pair in pairedActions.chunked(2)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        for (spec in pair) {
+                            ProfileActionButton(
+                                spec = spec,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -432,7 +423,7 @@ fun UserProfileDialog(
                         ) {
                             UserAvatar(
                                 displayName = profile.displayName.ifBlank { profile.id },
-                                avatarUrl = profile.avatarUrl,
+                                avatarUrl = resolvedAvatarUrl,
                                 size = 40.dp,
                                 containerColor = colorScheme.primaryContainer,
                                 contentColor = colorScheme.onPrimaryContainer,
@@ -487,6 +478,66 @@ fun UserProfileDialog(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ProfileActionButton(
+    spec: ProfileActionSpec,
+    modifier: Modifier = Modifier,
+) {
+    val contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+    val content: @Composable () -> Unit = {
+        if (spec.icon != null) {
+            Icon(
+                imageVector = spec.icon,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+        }
+        Text(
+            text = spec.label,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+
+    when (spec.tone) {
+        ProfileActionTone.PRIMARY -> {
+            Button(
+                onClick = spec.onClick,
+                shape = CircleShape,
+                contentPadding = contentPadding,
+                modifier = modifier.handCursor(),
+            ) { content() }
+        }
+        ProfileActionTone.TONAL -> {
+            FilledTonalButton(
+                onClick = spec.onClick,
+                shape = CircleShape,
+                contentPadding = contentPadding,
+                modifier = modifier.handCursor(),
+            ) { content() }
+        }
+        ProfileActionTone.OUTLINED -> {
+            OutlinedButton(
+                onClick = spec.onClick,
+                shape = CircleShape,
+                contentPadding = contentPadding,
+                modifier = modifier.handCursor(),
+            ) { content() }
+        }
+        ProfileActionTone.DESTRUCTIVE_OUTLINED -> {
+            OutlinedButton(
+                onClick = spec.onClick,
+                colors = TwilightButtonDefaults.destructiveOutlinedColors(),
+                border = TwilightButtonDefaults.destructiveBorder(),
+                shape = CircleShape,
+                contentPadding = contentPadding,
+                modifier = modifier.handCursor(),
+            ) { content() }
         }
     }
 }
