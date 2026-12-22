@@ -10,6 +10,8 @@
 package moe.asahinahotaru.twilight.light.ui.chat
 
 import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,6 +24,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.OutputTransformation
@@ -32,12 +35,16 @@ import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -47,6 +54,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
@@ -68,12 +76,10 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -113,10 +119,21 @@ import org.jetbrains.compose.resources.stringResource
 import twilight_light.shared.generated.resources.Res
 import twilight_light.shared.generated.resources.action_close
 import twilight_light.shared.generated.resources.action_mention
+import twilight_light.shared.generated.resources.chat_preview_code
+import twilight_light.shared.generated.resources.chat_preview_file
+import twilight_light.shared.generated.resources.chat_preview_image
+import twilight_light.shared.generated.resources.chat_preview_spoiler
 import twilight_light.shared.generated.resources.chat_replying_to
 import twilight_light.shared.generated.resources.chat_send
 import twilight_light.shared.generated.resources.chat_stickers
 import twilight_light.shared.generated.resources.chat_upload
+import twilight_light.shared.generated.resources.composer_format_bold
+import twilight_light.shared.generated.resources.composer_format_code
+import twilight_light.shared.generated.resources.composer_format_italic
+import twilight_light.shared.generated.resources.composer_format_quote
+import twilight_light.shared.generated.resources.composer_format_spoiler
+import twilight_light.shared.generated.resources.composer_format_strikethrough
+import twilight_light.shared.generated.resources.composer_format_toolbar
 import twilight_light.shared.generated.resources.composer_placeholder_dm
 import twilight_light.shared.generated.resources.composer_placeholder_room
 import twilight_light.shared.generated.resources.composer_redo
@@ -416,46 +433,77 @@ fun ChatComposerBar(
         ComposerHighlightTransformation(primaryColor)
     }
 
+    fun insertMentionTrigger() {
+        val text = textFieldState.text.toString()
+        val cursor = textFieldState.selection.start.coerceIn(0, text.length)
+        val before = text.substring(0, cursor)
+        val after = text.substring(cursor)
+        val prefix = if (before.isNotEmpty() && !before.last().isWhitespace()) " @" else "@"
+        val updated = "$before$prefix$after"
+        val nextCursor = before.length + prefix.length
+        applyProgrammaticDraft(updated, nextCursor)
+    }
+
     val hasComposerHeader = state.replyTarget != null || showFormatToolbar || state.isInRoleplayRoom
     val composerShape = if (hasComposerHeader) MaterialTheme.shapes.large else MaterialTheme.shapes.extraLarge
     var composerCardHeightPx by remember { mutableIntStateOf(0) }
     val popupGapPx = with(density) { 10.dp.roundToPx() }
     val contentSizeSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntSize>()
+    val horizontalInset = if (isTouchPlatform) 14.dp else 12.dp
 
     Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .imePadding()
-            .padding(
-                start = if (isTouchPlatform) 14.dp else 12.dp,
-                end = if (isTouchPlatform) 14.dp else 12.dp,
-                top = 4.dp,
-                bottom = 10.dp,
-            ),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = modifier.fillMaxWidth(),
     ) {
         if (activeMentionQuery != null && mentionCandidates.isNotEmpty()) {
-            MentionAutocompletePopup(
-                candidates = mentionCandidates,
-                selectedIndex = selectedMentionIndex.coerceIn(0, mentionCandidates.lastIndex),
-                onSelect = ::acceptMentionCandidate,
-            )
+            Box(modifier = Modifier.padding(horizontal = horizontalInset, vertical = 4.dp)) {
+                MentionAutocompletePopup(
+                    candidates = mentionCandidates,
+                    selectedIndex = selectedMentionIndex.coerceIn(0, mentionCandidates.lastIndex),
+                    onSelect = ::acceptMentionCandidate,
+                )
+            }
         } else if (emojiCandidates.isNotEmpty()) {
-            InlineEmojiAutocompletePopup(
-                candidates = emojiCandidates,
-                selectedIndex = selectedEmojiIndex.coerceIn(0, emojiCandidates.lastIndex),
-                onSelect = ::acceptEmojiCandidate,
-            )
+            Box(modifier = Modifier.padding(horizontal = horizontalInset, vertical = 4.dp)) {
+                InlineEmojiAutocompletePopup(
+                    candidates = emojiCandidates,
+                    selectedIndex = selectedEmojiIndex.coerceIn(0, emojiCandidates.lastIndex),
+                    onSelect = ::acceptEmojiCandidate,
+                )
+            }
         } else if (stickerCandidates.isNotEmpty()) {
-            InlineStickerAutocompletePopup(
-                candidates = stickerCandidates,
-                selectedIndex = selectedStickerIndex.coerceIn(0, stickerCandidates.lastIndex),
-                onSelect = ::acceptStickerCandidate,
-            )
+            Box(modifier = Modifier.padding(horizontal = horizontalInset, vertical = 4.dp)) {
+                InlineStickerAutocompletePopup(
+                    candidates = stickerCandidates,
+                    selectedIndex = selectedStickerIndex.coerceIn(0, stickerCandidates.lastIndex),
+                    onSelect = ::acceptStickerCandidate,
+                )
+            }
         }
 
-        Box(modifier = Modifier.fillMaxWidth()) {
+        // Canvas-matched vertical fade scrim behind the floating composer so timeline messages
+        // never peek under/around the rounded pill — even when the soft keyboard (IME) is open.
+        // Applying imePadding() before the gradient keeps the fade anchored to the composer height
+        // rather than stretching across the keyboard inset.
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding()
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to colorScheme.surface.copy(alpha = 0f),
+                        0.20f to colorScheme.surface.copy(alpha = 0.96f),
+                        0.38f to colorScheme.surface,
+                        1.0f to colorScheme.surface,
+                    ),
+                )
+                .navigationBarsPadding()
+                .padding(
+                    start = horizontalInset,
+                    end = horizontalInset,
+                    top = 12.dp,
+                    bottom = 10.dp,
+                ),
+        ) {
             if (state.showStickerPicker) {
                 Popup(
                     alignment = if (isTouchPlatform) Alignment.BottomCenter else Alignment.BottomEnd,
@@ -500,7 +548,14 @@ fun ChatComposerBar(
                     // Integrated Reply header
                     state.replyTarget?.let { target ->
                         val replyPrefix = stringResource(Res.string.chat_replying_to, target.senderName)
-                        val replyExcerpt = MessageAlertClassifier.plainPreview(target.content, maxLen = 48)
+                        val replyExcerpt = MessageAlertClassifier.plainPreview(
+                            rawContent = target.content,
+                            maxLen = 48,
+                            spoilerPlaceholder = stringResource(Res.string.chat_preview_spoiler),
+                            imagePlaceholder = stringResource(Res.string.chat_preview_image),
+                            filePlaceholder = stringResource(Res.string.chat_preview_file),
+                            codePlaceholder = stringResource(Res.string.chat_preview_code),
+                        )
                         val replyAnnotated: AnnotatedString = remember(
                             replyPrefix,
                             replyExcerpt,
@@ -567,38 +622,100 @@ fun ChatComposerBar(
                         }
                     }
 
-                    // Integrated Markdown formatting strip (with mobile-accessible Undo / Redo)
+                    // Integrated Material Symbols Rounded Markdown formatting strip (with scrollable Undo / Redo)
                     TwilightAnimatedVisibility(visible = showFormatToolbar, expandVertically = true, fast = true) {
                         val canUndoNow = remember(undoVersion) { undoHistory.canUndo }
                         val canRedoNow = remember(undoVersion) { undoHistory.canRedo }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 2.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            FormatToolbarChip(label = "B", bold = true) { wrapSelection("**") }
-                            FormatToolbarChip(label = "I", italic = true) { wrapSelection("*") }
-                            FormatToolbarChip(label = "S", strike = true) { wrapSelection("~~") }
-                            FormatToolbarChip(label = "||") { wrapSelection("||") }
-                            FormatToolbarChip(label = "</>", mono = true) { wrapSelection("`") }
-                            FormatToolbarChip(label = "> Quote") { prefixCurrentLine("> ") }
-                            TwilightIconButton(
-                                onClick = { performUndo() },
-                                icon = TwilightIcons.Undo,
-                                contentDescription = stringResource(Res.string.composer_undo),
-                                enabled = canUndoNow,
-                                compact = true,
-                                iconSize = 16.dp,
-                            )
-                            TwilightIconButton(
-                                onClick = { performRedo() },
-                                icon = TwilightIcons.Redo,
-                                contentDescription = stringResource(Res.string.composer_redo),
-                                enabled = canRedoNow,
-                                compact = true,
-                                iconSize = 16.dp,
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            CompositionLocalProvider(
+                                LocalMinimumInteractiveComponentSize provides if (isTouchPlatform) 38.dp else Dp.Unspecified,
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    TwilightIconButton(
+                                        onClick = { wrapSelection("**") },
+                                        icon = TwilightIcons.FormatBold,
+                                        contentDescription = stringResource(Res.string.composer_format_bold),
+                                        compact = true,
+                                        iconSize = 18.dp,
+                                    )
+                                    TwilightIconButton(
+                                        onClick = { wrapSelection("*") },
+                                        icon = TwilightIcons.FormatItalic,
+                                        contentDescription = stringResource(Res.string.composer_format_italic),
+                                        compact = true,
+                                        iconSize = 18.dp,
+                                    )
+                                    TwilightIconButton(
+                                        onClick = { wrapSelection("~~") },
+                                        icon = TwilightIcons.FormatStrikethrough,
+                                        contentDescription = stringResource(Res.string.composer_format_strikethrough),
+                                        compact = true,
+                                        iconSize = 18.dp,
+                                    )
+                                    TwilightIconButton(
+                                        onClick = { wrapSelection("||") },
+                                        icon = TwilightIcons.VisibilityOff,
+                                        contentDescription = stringResource(Res.string.composer_format_spoiler),
+                                        compact = true,
+                                        iconSize = 18.dp,
+                                    )
+                                    TwilightIconButton(
+                                        onClick = { wrapSelection("`") },
+                                        icon = TwilightIcons.Code,
+                                        contentDescription = stringResource(Res.string.composer_format_code),
+                                        compact = true,
+                                        iconSize = 18.dp,
+                                    )
+                                    TwilightIconButton(
+                                        onClick = { prefixCurrentLine("> ") },
+                                        icon = TwilightIcons.FormatQuote,
+                                        contentDescription = stringResource(Res.string.composer_format_quote),
+                                        compact = true,
+                                        iconSize = 18.dp,
+                                    )
+                                    if (isTouchPlatform) {
+                                        TwilightIconButton(
+                                            onClick = ::insertMentionTrigger,
+                                            icon = TwilightIcons.AlternateEmail,
+                                            contentDescription = stringResource(Res.string.action_mention),
+                                            compact = true,
+                                            iconSize = 18.dp,
+                                        )
+                                    }
+                                    VerticalDivider(
+                                        modifier = Modifier
+                                            .padding(horizontal = 4.dp)
+                                            .height(18.dp),
+                                        color = colorScheme.outlineVariant.copy(alpha = 0.6f),
+                                    )
+                                    TwilightIconButton(
+                                        onClick = { performUndo() },
+                                        icon = TwilightIcons.Undo,
+                                        contentDescription = stringResource(Res.string.composer_undo),
+                                        enabled = canUndoNow,
+                                        compact = true,
+                                        iconSize = 18.dp,
+                                    )
+                                    TwilightIconButton(
+                                        onClick = { performRedo() },
+                                        icon = TwilightIcons.Redo,
+                                        contentDescription = stringResource(Res.string.composer_redo),
+                                        enabled = canRedoNow,
+                                        compact = true,
+                                        iconSize = 18.dp,
+                                    )
+                                }
+                            }
+                            HorizontalDivider(
+                                color = colorScheme.outlineVariant.copy(alpha = 0.45f),
+                                modifier = Modifier.padding(horizontal = 12.dp),
                             )
                         }
                     }
@@ -622,16 +739,19 @@ fun ChatComposerBar(
                             .fillMaxWidth()
                             .heightIn(min = if (isTouchPlatform) 54.dp else 48.dp, max = 164.dp),
                     ) {
+                        CompositionLocalProvider(
+                            LocalMinimumInteractiveComponentSize provides if (isTouchPlatform) sendButtonSize else Dp.Unspecified,
+                        ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = if (isTouchPlatform) 54.dp else 48.dp)
                                 .padding(
-                                    horizontal = if (isTouchPlatform) 8.dp else 6.dp,
+                                    horizontal = if (isTouchPlatform) 6.dp else 6.dp,
                                     vertical = if (isTouchPlatform) 6.dp else 4.dp,
                                 ),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(if (isTouchPlatform) 4.dp else 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(if (isTouchPlatform) 2.dp else 2.dp),
                         ) {
                             // Attachment upload button / progress
                             if (uploadProgress != null) {
@@ -853,31 +973,42 @@ fun ChatComposerBar(
                                 checked = showFormatToolbar,
                                 onCheckedChange = { showFormatToolbar = it },
                                 icon = TwilightIcons.TextFormat,
-                                contentDescription = null,
+                                contentDescription = stringResource(Res.string.composer_format_toolbar),
                                 tonal = showFormatToolbar,
                             )
 
-                            // Mention '@' trigger button
-                            TwilightIconToggleButton(
-                                checked = activeMentionQuery != null,
-                                onCheckedChange = {
-                                    val text = textFieldState.text.toString()
-                                    val cursor = textFieldState.selection.start.coerceIn(0, text.length)
-                                    val before = text.substring(0, cursor)
-                                    val after = text.substring(cursor)
-                                    val prefix = if (before.isNotEmpty() && !before.last().isWhitespace()) " @" else "@"
-                                    val updated = "$before$prefix$after"
-                                    val nextCursor = before.length + prefix.length
-                                    textFieldState.edit {
-                                        replace(0, length, updated)
-                                        selection = TextRange(nextCursor.coerceIn(0, updated.length))
-                                    }
-                                    store.updateDraft(updated)
-                                },
-                                icon = TwilightIcons.AlternateEmail,
-                                contentDescription = stringResource(Res.string.action_mention),
-                                tonal = activeMentionQuery != null,
+                            // Mention '@' trigger button: smoothly collapses on mobile while typing to give the text field breathing room
+                            // (still reachable by typing '@' or opening the formatting bar).
+                            val showInlineMention = !isTouchPlatform || state.draftText.isBlank()
+                            val mentionSlotWidth by animateTwilightDpAsState(
+                                targetValue = if (showInlineMention) sendButtonSize else 0.dp,
+                                fast = true,
                             )
+                            val mentionScale by animateTwilightFloatAsState(
+                                targetValue = if (showInlineMention) 1f else 0f,
+                                fast = true,
+                            )
+                            if (mentionSlotWidth > 1.dp) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(mentionSlotWidth)
+                                        .height(sendButtonSize)
+                                        .graphicsLayer {
+                                            scaleX = mentionScale
+                                            scaleY = mentionScale
+                                            alpha = mentionScale.coerceIn(0f, 1f)
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    TwilightIconToggleButton(
+                                        checked = activeMentionQuery != null,
+                                        onCheckedChange = { insertMentionTrigger() },
+                                        icon = TwilightIcons.AlternateEmail,
+                                        contentDescription = stringResource(Res.string.action_mention),
+                                        tonal = activeMentionQuery != null,
+                                    )
+                                }
+                            }
 
                             // Floating Sticker & Emoji popup toggle button
                             TwilightIconToggleButton(
@@ -941,6 +1072,7 @@ fun ChatComposerBar(
                                 }
                             }
                         }
+                        }
 
                         if (showCounter) {
                             Text(
@@ -990,35 +1122,6 @@ private fun findInlineTrigger(text: String, cursorPos: Int, triggerChar: Char): 
     val query = prefix.substring(triggerIdx + 1)
     if (query.any { it.isWhitespace() || it == ':' || it == ']' }) return null
     return triggerIdx to query
-}
-
-@Composable
-private fun FormatToolbarChip(
-    label: String,
-    bold: Boolean = false,
-    italic: Boolean = false,
-    strike: Boolean = false,
-    mono: Boolean = false,
-    onClick: () -> Unit,
-) {
-    val colorScheme = MaterialTheme.colorScheme
-    Surface(
-        onClick = onClick,
-        modifier = Modifier.handCursor(),
-        shape = CircleShape,
-        color = colorScheme.surfaceContainerHigh,
-        contentColor = colorScheme.onSurface,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = if (bold) FontWeight.Bold else FontWeight.Medium,
-            fontStyle = if (italic) FontStyle.Italic else FontStyle.Normal,
-            fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default,
-            textDecoration = if (strike) TextDecoration.LineThrough else TextDecoration.None,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-        )
-    }
 }
 
 @Composable
