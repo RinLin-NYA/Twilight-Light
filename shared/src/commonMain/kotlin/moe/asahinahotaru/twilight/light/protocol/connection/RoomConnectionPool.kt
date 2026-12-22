@@ -233,6 +233,7 @@ class RoomConnectionPool(
         serverProfile: ServerProfile,
         accessTokenProvider: suspend (forceRefresh: Boolean) -> String,
         initialAfterSeqProvider: suspend () -> Long?,
+        initialSyncCursorsProvider: suspend () -> Pair<Long?, Long?> = { null to null },
         forceReconnect: Boolean = false,
     ): Boolean {
         val key = managedKey(roomId)
@@ -257,6 +258,7 @@ class RoomConnectionPool(
                     serverProfile = serverProfile,
                     accessTokenProvider = accessTokenProvider,
                     initialAfterSeqProvider = initialAfterSeqProvider,
+                    initialSyncCursorsProvider = initialSyncCursorsProvider,
                 )
             }
             publishStatesLocked()
@@ -295,6 +297,7 @@ class RoomConnectionPool(
         serverProfile: ServerProfile,
         accessTokenProvider: suspend (forceRefresh: Boolean) -> String,
         initialAfterSeqProvider: suspend (roomId: String) -> Long?,
+        initialSyncCursorsProvider: suspend (roomId: String) -> Pair<Long?, Long?> = { null to null },
     ) {
         val targetRoomIds = lock.withLock {
             val pinnedManaged = policy.pinnedChannels
@@ -328,6 +331,7 @@ class RoomConnectionPool(
                             serverProfile = serverProfile,
                             accessTokenProvider = accessTokenProvider,
                             initialAfterSeqProvider = { initialAfterSeqProvider(roomId) },
+                            initialSyncCursorsProvider = { initialSyncCursorsProvider(roomId) },
                         )
                         publishStatesLocked()
                     }
@@ -494,6 +498,7 @@ class RoomConnectionPool(
         serverProfile: ServerProfile,
         accessTokenProvider: suspend (forceRefresh: Boolean) -> String,
         initialAfterSeqProvider: suspend () -> Long?,
+        initialSyncCursorsProvider: suspend () -> Pair<Long?, Long?> = { null to null },
     ): ManagedEntry {
         val key = managedKey(roomId)
         val client = ManagedRoomSocketClient(scope)
@@ -523,6 +528,7 @@ class RoomConnectionPool(
             roomId = roomId,
             accessTokenProvider = accessTokenProvider,
             initialAfterSeqProvider = initialAfterSeqProvider,
+            initialSyncCursorsProvider = initialSyncCursorsProvider,
         )
         return ManagedEntry(
             roomId = roomId,

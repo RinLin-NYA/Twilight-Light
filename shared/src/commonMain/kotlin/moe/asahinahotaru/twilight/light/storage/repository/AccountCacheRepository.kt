@@ -9,9 +9,12 @@
  */
 package moe.asahinahotaru.twilight.light.storage.repository
 
+import kotlinx.serialization.Serializable
 import moe.asahinahotaru.twilight.light.auth.model.AccountSlotId
 import moe.asahinahotaru.twilight.light.core.logging.TwilightLogBuffer
 import moe.asahinahotaru.twilight.light.core.network.TwilightJson
+import moe.asahinahotaru.twilight.light.protocol.chatroom.MessageReactionGroup
+import moe.asahinahotaru.twilight.light.protocol.chatroom.MessageRevisionPolicy
 import moe.asahinahotaru.twilight.light.protocol.roleplay.RoleValidationResult
 import moe.asahinahotaru.twilight.light.protocol.roleplay.RoleplayProtocol
 import moe.asahinahotaru.twilight.light.storage.DatabaseManager
@@ -53,6 +56,24 @@ data class ReadingAnchorModel(
     val updatedAtMs: Long,
 )
 
+data class ChannelSyncCursorModel(
+    val channelKind: String,
+    val channelId: String,
+    val changeCursor: Long = 0L,
+    val reactionCursor: Long = 0L,
+    val changeFloorTs: Long = 0L,
+    val verifiedAtMs: Long = 0L,
+)
+
+@Serializable
+internal data class CachedMessageMeta(
+    val replyVersion: Int? = null,
+    val replyVersions: Map<Long, Int> = emptyMap(),
+    val questionId: Long? = null,
+    val questionAt: Long? = null,
+    val forwardedAs: String? = null,
+)
+
 data class CachedMessageModel(
     val messageId: String,
     val channelKind: String,
@@ -64,6 +85,16 @@ data class CachedMessageModel(
     val content: String,
     val createdAtMs: Long,
     val deliveryState: DeliveryState = DeliveryState.SENT,
+    val version: Int = 0,
+    val editedAtMs: Long? = null,
+    val recalled: Boolean = false,
+    val unverified: Boolean = false,
+    val replyVersion: Int? = null,
+    val replyVersions: Map<Long, Int> = emptyMap(),
+    val questionId: Long? = null,
+    val questionAt: Long? = null,
+    val forwardedAs: String? = null,
+    val reactions: List<MessageReactionGroup> = emptyList(),
 )
 
 data class ReconcileUpsertResult(
@@ -164,34 +195,7 @@ class AccountCacheRepository(
     fun upsertMessage(slotId: AccountSlotId, message: CachedMessageModel) = lockedOp("upsertMessage") {
         val db = databaseManager.openAccountDatabase(slotId)
         val queries = db.accountCacheQueries
-        val existing = queries.selectMessageById(message.messageId).executeAsOneOrNull()
-        if (existing != null &&
-            existing.channel_kind == message.channelKind &&
-            existing.channel_id == message.channelId &&
-            existing.client_message_id == message.clientMessageId &&
-            existing.sender_id == message.senderId &&
-            existing.sender_name == message.senderName &&
-            existing.sender_avatar_url == message.senderAvatarUrl &&
-            existing.content == message.content &&
-            existing.created_at_ms == message.createdAtMs &&
-            existing.delivery_state == message.deliveryState.name
-        ) {
-            return@lockedOp
-        }
-        queries.upsertMessage(
-            message_id = message.messageId,
-            channel_kind = message.channelKind,
-            channel_id = message.channelId,
-            client_message_id = message.clientMessageId,
-            sender_id = message.senderId,
-            sender_name = message.senderName,
-            sender_avatar_url = message.senderAvatarUrl,
-            content = message.content,
-            attachments_json = null,
-            created_at_ms = message.createdAtMs,
-            delivery_state = message.deliveryState.name,
-            raw_json = null,
-        )
+        upsertSingleMessageInTx(queries, message)
     }
 
     suspend fun upsertMessageAsync(slotId: AccountSlotId, message: CachedMessageModel) =
@@ -337,22 +341,25 @@ class AccountCacheRepository(
     ): Set<String> {
         val insertedIds = linkedSetOf<String>()
         for (message in messages) {
-            val existing = queries.selectMessageById(message.messageId).executeAsOneOrNull()
-            if (existing == null) {
+            if (upsertSingleMessageInTx(queries, message)) {
                 insertedIds += message.messageId
-            } else if (
-                existing.channel_kind == message.channelKind &&
-                existing.channel_id == message.channelId &&
-                existing.client_message_id == message.clientMessageId &&
-                existing.sender_id == message.senderId &&
-                existing.sender_name == message.senderName &&
-                existing.sender_avatar_url == message.senderAvatarUrl &&
-                existing.content == message.content &&
-                existing.created_at_ms == message.createdAtMs &&
-                existing.delivery_state == message.deliveryState.name
-            ) {
-                continue
             }
+        }
+        return insertedIds
+    }
+
+    /**
+     * Upserts a single message row using [MessageRevisionPolicy.isNewer] reconciliation so stale
+     * copies never overwrite newer edits or recalls, and reactions are preserved/merged cleanly.
+     * Returns `true` ONLY when [message.messageId] did not previously exist in SQLite.
+     */
+    private fun upsertSingleMessageInTx(
+        queries: moe.asahinahotaru.twilight.light.storage.account.AccountCacheQueries,
+        message: CachedMessageModel,
+    ): Boolean {
+        val existingRow = queries.selectMessageById(message.messageId).executeAsOneOrNull()
+        if (existingRow == null) {
+            val cleanReactions = if (message.recalled || message.unverified) emptyList() else message.reactions
             queries.upsertMessage(
                 message_id = message.messageId,
                 channel_kind = message.channelKind,
@@ -366,9 +373,267 @@ class AccountCacheRepository(
                 created_at_ms = message.createdAtMs,
                 delivery_state = message.deliveryState.name,
                 raw_json = null,
+                version = message.version.toLong(),
+                edited_at_ms = message.editedAtMs,
+                recalled = if (message.recalled) 1L else 0L,
+                unverified = if (message.unverified) 1L else 0L,
+                meta_json = encodeMeta(message),
+                reactions_json = encodeReactions(cleanReactions),
+            )
+            return true
+        }
+
+        val existing = existingRow.toCachedMessageModel()
+        val useIncomingRevision = MessageRevisionPolicy.isNewer(existing, message)
+        val merged = if (useIncomingRevision) {
+            val nextRecalled = message.recalled
+            val nextUnverified = message.unverified && !nextRecalled
+            val nextReactions = when {
+                nextRecalled || nextUnverified -> emptyList()
+                message.reactions.isNotEmpty() -> message.reactions
+                else -> existing.reactions
+            }
+            existing.copy(
+                clientMessageId = message.clientMessageId ?: existing.clientMessageId,
+                senderId = message.senderId ?: existing.senderId,
+                senderName = message.senderName.ifBlank { existing.senderName },
+                senderAvatarUrl = message.senderAvatarUrl ?: existing.senderAvatarUrl,
+                content = if (nextRecalled) "" else message.content,
+                deliveryState = message.deliveryState,
+                version = maxOf(existing.version, message.version),
+                editedAtMs = if (nextRecalled) null else (message.editedAtMs ?: existing.editedAtMs),
+                recalled = nextRecalled,
+                unverified = nextUnverified,
+                replyVersion = message.replyVersion ?: existing.replyVersion,
+                replyVersions = if (message.replyVersions.isNotEmpty()) message.replyVersions else existing.replyVersions,
+                questionId = message.questionId ?: existing.questionId,
+                questionAt = message.questionAt ?: existing.questionAt,
+                forwardedAs = message.forwardedAs ?: existing.forwardedAs,
+                reactions = nextReactions,
+            )
+        } else {
+            val nextReactions = when {
+                existing.recalled || existing.unverified -> emptyList()
+                message.reactions.isNotEmpty() -> message.reactions
+                else -> existing.reactions
+            }
+            existing.copy(
+                clientMessageId = message.clientMessageId ?: existing.clientMessageId,
+                senderAvatarUrl = message.senderAvatarUrl ?: existing.senderAvatarUrl,
+                deliveryState = if (existing.deliveryState != DeliveryState.SENT) message.deliveryState else existing.deliveryState,
+                replyVersion = existing.replyVersion ?: message.replyVersion,
+                replyVersions = existing.replyVersions.ifEmpty { message.replyVersions },
+                questionId = existing.questionId ?: message.questionId,
+                questionAt = existing.questionAt ?: message.questionAt,
+                forwardedAs = existing.forwardedAs ?: message.forwardedAs,
+                reactions = nextReactions,
             )
         }
-        return insertedIds
+
+        if (merged == existing) return false
+
+        queries.upsertMessage(
+            message_id = merged.messageId,
+            channel_kind = merged.channelKind,
+            channel_id = merged.channelId,
+            client_message_id = merged.clientMessageId,
+            sender_id = merged.senderId,
+            sender_name = merged.senderName,
+            sender_avatar_url = merged.senderAvatarUrl,
+            content = merged.content,
+            attachments_json = null,
+            created_at_ms = merged.createdAtMs,
+            delivery_state = merged.deliveryState.name,
+            raw_json = null,
+            version = merged.version.toLong(),
+            edited_at_ms = merged.editedAtMs,
+            recalled = if (merged.recalled) 1L else 0L,
+            unverified = if (merged.unverified) 1L else 0L,
+            meta_json = encodeMeta(merged),
+            reactions_json = encodeReactions(merged.reactions),
+        )
+        return false
+    }
+
+    /**
+     * Applies revision changes (edit / recall / unverified) to existing cached messages without
+     * inserting phantom messages or inflating unread counts. Returns the updated models.
+     */
+    fun applyMessageRevisions(
+        slotId: AccountSlotId,
+        revisions: List<CachedMessageModel>,
+    ): List<CachedMessageModel> {
+        if (revisions.isEmpty()) return emptyList()
+        return lockedOp("applyMessageRevisions(${revisions.size})") {
+            val db = databaseManager.openAccountDatabase(slotId)
+            val queries = db.accountCacheQueries
+            db.transactionWithResult {
+                val updated = mutableListOf<CachedMessageModel>()
+                for (incoming in revisions) {
+                    val existingRow = queries.selectMessageById(incoming.messageId).executeAsOneOrNull() ?: continue
+                    val existing = existingRow.toCachedMessageModel()
+                    if (!MessageRevisionPolicy.isNewer(existing, incoming)) continue
+                    val nextRecalled = incoming.recalled
+                    val nextUnverified = incoming.unverified && !nextRecalled
+                    val nextReactions = when {
+                        nextRecalled || nextUnverified -> emptyList()
+                        incoming.reactions.isNotEmpty() -> incoming.reactions
+                        else -> existing.reactions
+                    }
+                    val merged = existing.copy(
+                        content = if (nextRecalled) "" else incoming.content.ifEmpty { existing.content },
+                        version = maxOf(existing.version, incoming.version),
+                        editedAtMs = if (nextRecalled) null else (incoming.editedAtMs ?: existing.editedAtMs),
+                        recalled = nextRecalled,
+                        unverified = nextUnverified,
+                        forwardedAs = incoming.forwardedAs ?: existing.forwardedAs,
+                        reactions = nextReactions,
+                    )
+                    queries.updateMessageRevision(
+                        content = merged.content,
+                        version = merged.version.toLong(),
+                        edited_at_ms = merged.editedAtMs,
+                        recalled = if (merged.recalled) 1L else 0L,
+                        unverified = if (merged.unverified) 1L else 0L,
+                        meta_json = encodeMeta(merged),
+                        reactions_json = encodeReactions(merged.reactions),
+                        message_id = merged.messageId,
+                    )
+                    updated += merged
+                }
+                updated
+            }
+        }
+    }
+
+    suspend fun applyMessageRevisionsAsync(
+        slotId: AccountSlotId,
+        revisions: List<CachedMessageModel>,
+    ): List<CachedMessageModel> = runDbOp("applyMessageRevisionsAsync(${revisions.size})") {
+        applyMessageRevisions(slotId, revisions)
+    }
+
+    fun updateMessageReactions(
+        slotId: AccountSlotId,
+        messageId: String,
+        reactions: List<MessageReactionGroup>,
+    ) = lockedOp("updateMessageReactions") {
+        val queries = databaseManager.openAccountDatabase(slotId).accountCacheQueries
+        queries.updateMessageReactions(
+            reactions_json = encodeReactions(reactions),
+            message_id = messageId,
+        )
+    }
+
+    suspend fun updateMessageReactionsAsync(
+        slotId: AccountSlotId,
+        messageId: String,
+        reactions: List<MessageReactionGroup>,
+    ) = runDbOp("updateMessageReactionsAsync") {
+        updateMessageReactions(slotId, messageId, reactions)
+    }
+
+    fun applyPublicReactionsSnapshot(
+        slotId: AccountSlotId,
+        roomId: String,
+        oldestTs: Long,
+        reactionsByTimestamp: Map<Long, List<MessageReactionGroup>>,
+    ) = lockedOp("applyPublicReactionsSnapshot") {
+        val db = databaseManager.openAccountDatabase(slotId)
+        val queries = db.accountCacheQueries
+        db.transaction {
+            if (oldestTs > 0L) {
+                queries.clearReactionsInChannelSince(CHANNEL_ROOM, roomId, oldestTs)
+            }
+            for ((ts, groups) in reactionsByTimestamp) {
+                queries.updateMessageReactions(
+                    reactions_json = encodeReactions(groups),
+                    message_id = roomMessageId(roomId, ts),
+                )
+            }
+        }
+    }
+
+    suspend fun applyPublicReactionsSnapshotAsync(
+        slotId: AccountSlotId,
+        roomId: String,
+        oldestTs: Long,
+        reactionsByTimestamp: Map<Long, List<MessageReactionGroup>>,
+    ) = runDbOp("applyPublicReactionsSnapshotAsync") {
+        applyPublicReactionsSnapshot(slotId, roomId, oldestTs, reactionsByTimestamp)
+    }
+
+    fun markMessagesUnverifiedAtOrBefore(
+        slotId: AccountSlotId,
+        channelKind: String,
+        channelId: String,
+        floorTs: Long,
+    ) = lockedOp("markMessagesUnverifiedAtOrBefore") {
+        if (floorTs <= 0L) return@lockedOp
+        databaseManager.openAccountDatabase(slotId)
+            .accountCacheQueries
+            .markMessagesUnverifiedAtOrBefore(channelKind, channelId, floorTs)
+    }
+
+    suspend fun markMessagesUnverifiedAtOrBeforeAsync(
+        slotId: AccountSlotId,
+        channelKind: String,
+        channelId: String,
+        floorTs: Long,
+    ) = runDbOp("markMessagesUnverifiedAtOrBeforeAsync") {
+        markMessagesUnverifiedAtOrBefore(slotId, channelKind, channelId, floorTs)
+    }
+
+    fun getChannelSyncCursor(
+        slotId: AccountSlotId,
+        channelKind: String,
+        channelId: String,
+    ): ChannelSyncCursorModel? = lockedOp("getChannelSyncCursor") {
+        databaseManager.openAccountDatabase(slotId)
+            .accountCacheQueries
+            .selectChannelSyncCursor(channelKind, channelId)
+            .executeAsOneOrNull()
+            ?.let { row ->
+                ChannelSyncCursorModel(
+                    channelKind = row.channel_kind,
+                    channelId = row.channel_id,
+                    changeCursor = row.change_cursor,
+                    reactionCursor = row.reaction_cursor,
+                    changeFloorTs = row.change_floor_ts,
+                    verifiedAtMs = row.verified_at_ms,
+                )
+            }
+    }
+
+    suspend fun getChannelSyncCursorAsync(
+        slotId: AccountSlotId,
+        channelKind: String,
+        channelId: String,
+    ): ChannelSyncCursorModel? = runDbOp("getChannelSyncCursorAsync") {
+        getChannelSyncCursor(slotId, channelKind, channelId)
+    }
+
+    fun saveChannelSyncCursor(
+        slotId: AccountSlotId,
+        cursor: ChannelSyncCursorModel,
+    ) = lockedOp("saveChannelSyncCursor") {
+        databaseManager.openAccountDatabase(slotId)
+            .accountCacheQueries
+            .upsertChannelSyncCursor(
+                channel_kind = cursor.channelKind,
+                channel_id = cursor.channelId,
+                change_cursor = cursor.changeCursor,
+                reaction_cursor = cursor.reactionCursor,
+                change_floor_ts = cursor.changeFloorTs,
+                verified_at_ms = cursor.verifiedAtMs,
+            )
+    }
+
+    suspend fun saveChannelSyncCursorAsync(
+        slotId: AccountSlotId,
+        cursor: ChannelSyncCursorModel,
+    ) = runDbOp("saveChannelSyncCursorAsync") {
+        saveChannelSyncCursor(slotId, cursor)
     }
 
     fun getMessageById(slotId: AccountSlotId, messageId: String): CachedMessageModel? = lockedOp("getMessageById") {
@@ -394,6 +659,7 @@ class AccountCacheRepository(
             db.transaction {
                 queries.deleteMessagesByChannel(channelKind, channelId)
                 queries.deleteReadingAnchor(channelKind, channelId)
+                queries.deleteChannelSyncCursor(channelKind, channelId)
             }
         }
 
@@ -414,6 +680,7 @@ class AccountCacheRepository(
         db.transaction {
             queries.deleteAllMessages()
             queries.deleteAllReadingAnchors()
+            queries.deleteAllChannelSyncCursors()
         }
     }
 
@@ -549,8 +816,50 @@ class AccountCacheRepository(
     suspend fun getLatestDmSeqAsync(slotId: AccountSlotId, conversationId: String): Long? =
         runDbOp("getLatestDmSeqAsync") { getLatestDmSeq(slotId, conversationId) }
 
-    private fun moe.asahinahotaru.twilight.light.storage.account.Cached_message.toCachedMessageModel(): CachedMessageModel =
-        CachedMessageModel(
+    private fun encodeMeta(message: CachedMessageModel): String? {
+        if (message.replyVersion == null &&
+            message.replyVersions.isEmpty() &&
+            message.questionId == null &&
+            message.questionAt == null &&
+            message.forwardedAs == null
+        ) {
+            return null
+        }
+        return TwilightJson.encodeToString(
+            CachedMessageMeta.serializer(),
+            CachedMessageMeta(
+                replyVersion = message.replyVersion,
+                replyVersions = message.replyVersions,
+                questionId = message.questionId,
+                questionAt = message.questionAt,
+                forwardedAs = message.forwardedAs,
+            ),
+        )
+    }
+
+    private fun decodeMeta(raw: String?): CachedMessageMeta? {
+        if (raw.isNullOrBlank()) return null
+        return runCatching { TwilightJson.decodeFromString(CachedMessageMeta.serializer(), raw) }.getOrNull()
+    }
+
+    private fun encodeReactions(reactions: List<MessageReactionGroup>): String? {
+        val nonEmpty = reactions.filter { it.count > 0 }
+        if (nonEmpty.isEmpty()) return null
+        return TwilightJson.encodeToString(nonEmpty)
+    }
+
+    private fun decodeReactions(raw: String?): List<MessageReactionGroup> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching { TwilightJson.decodeFromString<List<MessageReactionGroup>>(raw) }
+            .getOrDefault(emptyList())
+            .filter { it.count > 0 }
+    }
+
+    private fun moe.asahinahotaru.twilight.light.storage.account.Cached_message.toCachedMessageModel(): CachedMessageModel {
+        val meta = decodeMeta(meta_json)
+        val isRecalled = recalled != 0L
+        val isUnverified = unverified != 0L
+        return CachedMessageModel(
             messageId = message_id,
             channelKind = channel_kind,
             channelId = channel_id,
@@ -562,7 +871,18 @@ class AccountCacheRepository(
             createdAtMs = created_at_ms,
             deliveryState = runCatching { DeliveryState.valueOf(delivery_state) }
                 .getOrDefault(DeliveryState.SENT),
+            version = version.toInt(),
+            editedAtMs = edited_at_ms,
+            recalled = isRecalled,
+            unverified = isUnverified,
+            replyVersion = meta?.replyVersion,
+            replyVersions = meta?.replyVersions.orEmpty(),
+            questionId = meta?.questionId,
+            questionAt = meta?.questionAt,
+            forwardedAs = meta?.forwardedAs,
+            reactions = if (isRecalled || isUnverified) emptyList() else decodeReactions(reactions_json),
         )
+    }
 
     fun getDmConversations(slotId: AccountSlotId): List<CachedDmConversationModel> = lockedOp("getDmConversations") {
         val queries = databaseManager.openAccountDatabase(slotId).accountCacheQueries

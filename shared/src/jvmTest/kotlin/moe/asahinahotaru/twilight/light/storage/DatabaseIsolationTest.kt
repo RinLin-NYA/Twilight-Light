@@ -11,11 +11,14 @@ package moe.asahinahotaru.twilight.light.storage
 
 import moe.asahinahotaru.twilight.light.auth.model.AccountSlotId
 import moe.asahinahotaru.twilight.light.config.OfficialServerPresets
+import moe.asahinahotaru.twilight.light.protocol.chatroom.MessageReactionGroup
+import moe.asahinahotaru.twilight.light.protocol.chatroom.MessageReactionUser
 import moe.asahinahotaru.twilight.light.protocol.roleplay.RoleplayProtocol
 import moe.asahinahotaru.twilight.light.storage.repository.AccountCacheRepository
 import moe.asahinahotaru.twilight.light.storage.repository.AppLanguage
 import moe.asahinahotaru.twilight.light.storage.repository.AppMetaRepository
 import moe.asahinahotaru.twilight.light.storage.repository.CachedMessageModel
+import moe.asahinahotaru.twilight.light.storage.repository.ChannelSyncCursorModel
 import moe.asahinahotaru.twilight.light.storage.repository.DeliveryState
 import moe.asahinahotaru.twilight.light.storage.repository.DesktopWindowBounds
 import java.nio.file.Files
@@ -69,6 +72,12 @@ class DatabaseIsolationTest {
                 created_at_ms = 2000L,
                 delivery_state = "SENT",
                 raw_json = null,
+                version = 0L,
+                edited_at_ms = null,
+                recalled = 0L,
+                unverified = 0L,
+                meta_json = null,
+                reactions_json = null,
             )
 
             val dbB = manager.openAccountDatabase(slotB)
@@ -309,6 +318,92 @@ class DatabaseIsolationTest {
             assertEquals(1, dmRows.size)
             assertEquals(42L, AccountCacheRepository.extractDmSeq(convId, dmRows.single().messageId))
             assertEquals(17L, AccountCacheRepository.extractManagedSeq("r_abc", AccountCacheRepository.managedMessageId("r_abc", 17L)))
+        } finally {
+            manager.closeAll()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun v3RevisionsReactionsCursorsAndUnreadInsertionSafety() {
+        val tempDir = Files.createTempDirectory("twilight-light-v3-db-test").toFile()
+        val manager = DatabaseManager(JvmDatabaseDriverFactory(tempDir))
+        try {
+            val cacheRepo = AccountCacheRepository(manager)
+            val slot = AccountSlotId.sekaiPass(OfficialServerPresets.OFFICIAL_ID, "mafuyu")
+            val roomId = "nightcord-v3"
+            val msgId = AccountCacheRepository.roomMessageId(roomId, 1_700_000_001_000L)
+
+            // Initial insert counts as newlyInsertedIds
+            val original = CachedMessageModel(
+                messageId = msgId,
+                channelKind = AccountCacheRepository.CHANNEL_ROOM,
+                channelId = roomId,
+                clientMessageId = null,
+                senderId = "sekai:mafuyu",
+                senderName = "Mafuyu",
+                senderAvatarUrl = null,
+                content = "Original text",
+                createdAtMs = 1_700_000_001_000L,
+                version = 0,
+                replyVersion = 0,
+            )
+            val firstRes = cacheRepo.reconcileAndUpsertMessagesWithResult(
+                slot, AccountCacheRepository.CHANNEL_ROOM, roomId, listOf(original),
+            )
+            assertEquals(setOf(msgId), firstRes.newlyInsertedIds)
+
+            // Edit on existing message does NOT count as newlyInsertedIds
+            val edited = original.copy(
+                content = "Edited text",
+                version = 1,
+                editedAtMs = 1_700_000_010_000L,
+                reactions = listOf(
+                    MessageReactionGroup("heart", 1, listOf(MessageReactionUser("sekai:ena", "Ena"))),
+                ),
+            )
+            val editRes = cacheRepo.reconcileAndUpsertMessagesWithResult(
+                slot, AccountCacheRepository.CHANNEL_ROOM, roomId, listOf(edited),
+            )
+            assertTrue(editRes.newlyInsertedIds.isEmpty())
+            val afterEdit = cacheRepo.getMessageById(slot, msgId)!!
+            assertEquals("Edited text", afterEdit.content)
+            assertEquals(1, afterEdit.version)
+            assertEquals(1, afterEdit.reactions.size)
+
+            // Stale v0 copy MUST NOT overwrite v1 edit
+            val staleRes = cacheRepo.reconcileAndUpsertMessagesWithResult(
+                slot, AccountCacheRepository.CHANNEL_ROOM, roomId, listOf(original),
+            )
+            assertTrue(staleRes.newlyInsertedIds.isEmpty())
+            val afterStale = cacheRepo.getMessageById(slot, msgId)!!
+            assertEquals("Edited text", afterStale.content)
+            assertEquals(1, afterStale.version)
+            assertEquals(1, afterStale.reactions.size)
+
+            // Recall clears content and reactions irreversibly
+            val recalled = edited.copy(content = "", version = 2, recalled = true)
+            cacheRepo.applyMessageRevisions(slot, listOf(recalled))
+            val afterRecall = cacheRepo.getMessageById(slot, msgId)!!
+            assertTrue(afterRecall.recalled)
+            assertEquals("", afterRecall.content)
+            assertTrue(afterRecall.reactions.isEmpty())
+
+            // Even higher version edit cannot undo recall
+            cacheRepo.upsertMessage(slot, edited.copy(version = 5))
+            assertTrue(cacheRepo.getMessageById(slot, msgId)!!.recalled)
+
+            // Channel sync cursor persistence
+            val cursor = ChannelSyncCursorModel(
+                channelKind = AccountCacheRepository.CHANNEL_MANAGED_ROOM,
+                channelId = "r_sync",
+                changeCursor = 12L,
+                reactionCursor = 34L,
+                changeFloorTs = 1_700_000_000_000L,
+                verifiedAtMs = 1_700_000_050_000L,
+            )
+            cacheRepo.saveChannelSyncCursor(slot, cursor)
+            assertEquals(cursor, cacheRepo.getChannelSyncCursor(slot, AccountCacheRepository.CHANNEL_MANAGED_ROOM, "r_sync"))
         } finally {
             manager.closeAll()
             tempDir.deleteRecursively()

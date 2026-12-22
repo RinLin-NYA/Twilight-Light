@@ -259,9 +259,44 @@ class HistorySyncCoordinator(
     }
 
     /**
+     * Continues paginating Managed Room revision (`changesAfter`) and reaction (`reactionsAfter`)
+     * cursors with a 120ms throttle whenever `moreChanges` or `moreReactions` is true.
+     */
+    fun onManagedRoomCursorSync(
+        scope: CoroutineScope,
+        roomId: String,
+        changeCursor: Long,
+        moreChanges: Boolean,
+        reactionCursor: Long,
+        moreReactions: Boolean,
+        requestNextCursors: suspend (changesAfter: Long?, reactionsAfter: Long?) -> Boolean,
+    ) {
+        if (!moreChanges && !moreReactions) return
+        val key = "${managedKey(roomId)}:cursors"
+        val nextJob = scope.launch {
+            try {
+                if (managedThrottleMs > 0L) delay(managedThrottleMs)
+                val sent = requestNextCursors(
+                    if (moreChanges) changeCursor else null,
+                    if (moreReactions) reactionCursor else null,
+                )
+                if (!sent) {
+                    TwilightLogBuffer.warn("HistorySync", "Managed room '$roomId' failed to send cursor sync request")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                TwilightLogBuffer.warn("HistorySync", "Managed room '$roomId' cursor sync error: ${e.message}")
+            }
+        }
+        lock.withLock {
+            activeJobs.put(key, nextJob)?.cancel()
+        }
+    }
+
+    /**
      * Runs a cancellable forward catch-up loop for a DM conversation until `more == false`
-     * or cursor stops advancing, delivering every page smoothly via [onPageLoaded] and finishing
-     * with [onCompleted] carrying the highest synced sequence number.
+     * (and `moreChanges == false` when syncing revisions) or cursors stop advancing.
      */
     fun syncDmForward(
         scope: CoroutineScope,
@@ -271,50 +306,91 @@ class HistorySyncCoordinator(
         onPageLoaded: suspend (resp: DmMessagesResponse, isForward: Boolean) -> Unit,
         onCompleted: suspend (highestSeq: Long) -> Unit = {},
         onError: suspend (Exception) -> Unit = {},
+    ): Job = syncDmForwardWithChanges(
+        scope = scope,
+        conversationId = conversationId,
+        initialAfterSeq = initialAfterSeq,
+        initialChangesAfter = null,
+        fetchPage = { afterSeq, _ -> fetchPage(afterSeq) },
+        onPageLoaded = onPageLoaded,
+        onCompleted = { highestSeq, _ -> onCompleted(highestSeq) },
+        onError = onError,
+    )
+
+    fun syncDmForwardWithChanges(
+        scope: CoroutineScope,
+        conversationId: String,
+        initialAfterSeq: Long?,
+        initialChangesAfter: Long?,
+        fetchPage: suspend (afterSeq: Long?, changesAfter: Long?) -> DmMessagesResponse,
+        onPageLoaded: suspend (resp: DmMessagesResponse, isForward: Boolean) -> Unit,
+        onCompleted: suspend (highestSeq: Long, finalChangeCursor: Long) -> Unit = { _, _ -> },
+        onError: suspend (Exception) -> Unit = {},
     ): Job {
         val key = dmKey(conversationId)
         val job = scope.launch {
             try {
                 val startSeq = initialAfterSeq ?: 0L
+                var changeCursor: Long = initialChangesAfter ?: 0L
+                var requestChanges = initialChangesAfter != null
+
                 if (startSeq <= 0L) {
                     TwilightLogBuffer.debug("HistorySync", "DM '$conversationId' initial latest-window fetch")
-                    val resp = fetchPage(null)
+                    val resp = fetchPage(null, if (requestChanges) changeCursor else null)
+                    if (resp.changeCursor > changeCursor) changeCursor = resp.changeCursor
                     onPageLoaded(resp, false)
-                    val highestSeq = maxOf(
+                    var highestSeq = maxOf(
                         resp.messages.maxOfOrNull { it.seq } ?: 0L,
                         resp.conversation?.lastSeq ?: 0L,
                     )
-                    onCompleted(highestSeq)
+                    var changePages = 0
+                    var moreChanges = resp.moreChanges
+                    while (moreChanges && changePages < MAX_UNLIMITED_CATCHUP_PAGES) {
+                        if (dmThrottleMs > 0L) delay(dmThrottleMs)
+                        val cResp = fetchPage(highestSeq.coerceAtLeast(1L), changeCursor)
+                        changePages += 1
+                        val prevC = changeCursor
+                        if (cResp.changeCursor > changeCursor) changeCursor = cResp.changeCursor
+                        onPageLoaded(cResp, true)
+                        moreChanges = cResp.moreChanges && changeCursor > prevC
+                    }
+                    onCompleted(highestSeq, changeCursor)
                     return@launch
                 }
 
-                TwilightLogBuffer.info("HistorySync", "DM '$conversationId' forward catch-up started (afterSeq=$startSeq)")
+                TwilightLogBuffer.info("HistorySync", "DM '$conversationId' forward catch-up started (afterSeq=$startSeq, changesAfter=$initialChangesAfter)")
                 var cursor: Long = startSeq
                 var highestSeq: Long = startSeq
                 var pages = 0
                 var totalMessages = 0
                 while (pages < MAX_UNLIMITED_CATCHUP_PAGES) {
-                    val resp = fetchPage(cursor)
+                    val prevChangeCursor = changeCursor
+                    val resp = fetchPage(cursor, if (requestChanges) changeCursor else null)
                     pages += 1
                     totalMessages += resp.messages.size
                     val pageMaxSeq = resp.messages.maxOfOrNull { it.seq } ?: 0L
                     if (pageMaxSeq > highestSeq) highestSeq = pageMaxSeq
                     val convLastSeq = resp.conversation?.lastSeq ?: 0L
                     if (convLastSeq > highestSeq) highestSeq = convLastSeq
+                    if (resp.changeCursor > changeCursor) changeCursor = resp.changeCursor
 
                     onPageLoaded(resp, true)
 
-                    if (!resp.more || pageMaxSeq <= cursor) {
+                    val advancedMessages = resp.more && pageMaxSeq > cursor
+                    val advancedChanges = resp.moreChanges && changeCursor > prevChangeCursor
+                    if (advancedMessages) cursor = pageMaxSeq
+                    requestChanges = advancedChanges
+
+                    if (!advancedMessages && !advancedChanges) {
                         break
                     }
-                    cursor = pageMaxSeq
                     if (dmThrottleMs > 0L) delay(dmThrottleMs)
                 }
                 TwilightLogBuffer.info(
                     "HistorySync",
-                    "DM '$conversationId' forward catch-up complete ($pages pages, $totalMessages msgs, highestSeq=$highestSeq)",
+                    "DM '$conversationId' forward catch-up complete ($pages pages, $totalMessages msgs, highestSeq=$highestSeq, changeCursor=$changeCursor)",
                 )
-                onCompleted(highestSeq)
+                onCompleted(highestSeq, changeCursor)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

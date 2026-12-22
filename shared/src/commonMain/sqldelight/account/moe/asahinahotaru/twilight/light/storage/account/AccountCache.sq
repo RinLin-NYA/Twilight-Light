@@ -21,7 +21,13 @@ CREATE TABLE cached_message (
     attachments_json TEXT,
     created_at_ms INTEGER NOT NULL,
     delivery_state TEXT NOT NULL DEFAULT 'SENT',
-    raw_json TEXT
+    raw_json TEXT,
+    version INTEGER NOT NULL DEFAULT 0,
+    edited_at_ms INTEGER,
+    recalled INTEGER NOT NULL DEFAULT 0,
+    unverified INTEGER NOT NULL DEFAULT 0,
+    meta_json TEXT,
+    reactions_json TEXT
 );
 
 CREATE INDEX idx_cached_message_channel_time
@@ -56,6 +62,16 @@ CREATE TABLE channel_reading_anchor (
     anchor_message_id TEXT NOT NULL,
     anchor_created_at_ms INTEGER NOT NULL,
     updated_at_ms INTEGER NOT NULL,
+    PRIMARY KEY (channel_kind, channel_id)
+);
+
+CREATE TABLE channel_sync_cursor (
+    channel_kind TEXT NOT NULL,
+    channel_id TEXT NOT NULL,
+    change_cursor INTEGER NOT NULL DEFAULT 0,
+    reaction_cursor INTEGER NOT NULL DEFAULT 0,
+    change_floor_ts INTEGER NOT NULL DEFAULT 0,
+    verified_at_ms INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (channel_kind, channel_id)
 );
 
@@ -119,8 +135,36 @@ upsertMessage:
 INSERT OR REPLACE INTO cached_message(
     message_id, channel_kind, channel_id, client_message_id,
     sender_id, sender_name, sender_avatar_url, content,
-    attachments_json, created_at_ms, delivery_state, raw_json
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+    attachments_json, created_at_ms, delivery_state, raw_json,
+    version, edited_at_ms, recalled, unverified, meta_json, reactions_json
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+updateMessageRevision:
+UPDATE cached_message
+SET content = ?,
+    version = ?,
+    edited_at_ms = ?,
+    recalled = ?,
+    unverified = ?,
+    meta_json = ?,
+    reactions_json = ?
+WHERE message_id = ?;
+
+updateMessageReactions:
+UPDATE cached_message
+SET reactions_json = ?
+WHERE message_id = ?;
+
+markMessagesUnverifiedAtOrBefore:
+UPDATE cached_message
+SET unverified = 1,
+    reactions_json = NULL
+WHERE channel_kind = ? AND channel_id = ? AND created_at_ms <= ? AND recalled = 0 AND delivery_state = 'SENT';
+
+clearReactionsInChannelSince:
+UPDATE cached_message
+SET reactions_json = NULL
+WHERE channel_kind = ? AND channel_id = ? AND created_at_ms >= ?;
 
 deleteMessageById:
 DELETE FROM cached_message WHERE message_id = ?;
@@ -166,3 +210,17 @@ DELETE FROM channel_reading_anchor WHERE channel_kind = ? AND channel_id = ?;
 
 deleteAllReadingAnchors:
 DELETE FROM channel_reading_anchor;
+
+selectChannelSyncCursor:
+SELECT * FROM channel_sync_cursor WHERE channel_kind = ? AND channel_id = ?;
+
+upsertChannelSyncCursor:
+INSERT OR REPLACE INTO channel_sync_cursor(
+    channel_kind, channel_id, change_cursor, reaction_cursor, change_floor_ts, verified_at_ms
+) VALUES (?, ?, ?, ?, ?, ?);
+
+deleteChannelSyncCursor:
+DELETE FROM channel_sync_cursor WHERE channel_kind = ? AND channel_id = ?;
+
+deleteAllChannelSyncCursors:
+DELETE FROM channel_sync_cursor;

@@ -377,6 +377,21 @@ class AppMetaRepository(
     fun setAutoWatchManagedRooms(enabled: Boolean) =
         setSetting(KEY_AUTO_WATCH_MANAGED_ROOMS, enabled.toString())
 
+    fun getRecentReactionEmojis(): List<String> {
+        val raw = getSetting(KEY_RECENT_REACTIONS) ?: return emptyList()
+        return runCatching { TwilightJson.decodeFromString<List<String>>(raw) }
+            .getOrDefault(emptyList())
+            .filter { it.isNotBlank() }
+    }
+
+    fun recordRecentReactionEmoji(shortcode: String) {
+        val normalized = shortcode.trim()
+        if (normalized.isEmpty()) return
+        val next = (listOf(normalized) + getRecentReactionEmojis().filterNot { it.equals(normalized, ignoreCase = true) })
+            .take(18)
+        setSetting(KEY_RECENT_REACTIONS, TwilightJson.encodeToString(next))
+    }
+
     fun getOrCreatePushDeviceKey(): String {
         val existing = getSetting(KEY_PUSH_DEVICE_KEY)
         if (existing != null && PUSH_DEVICE_KEY_REGEX.matches(existing)) {
@@ -485,6 +500,7 @@ class AppMetaRepository(
         private const val KEY_MAX_BACKGROUND_PUBLIC_ROOMS = "max_background_public_rooms"
         private const val KEY_AUTO_WATCH_MANAGED_ROOMS = "auto_watch_managed_rooms"
         private const val KEY_PUSH_DEVICE_KEY = "push_device_key"
+        private const val KEY_RECENT_REACTIONS = "recent_reaction_emojis"
         private val PUSH_DEVICE_KEY_REGEX = Regex("^[a-f0-9]{64}$")
         private const val KEY_GUEST_NICKNAME_GLOBAL = "guest_nickname"
         private const val KEY_GUEST_NICKNAME_PREFIX = "guest_nickname:"

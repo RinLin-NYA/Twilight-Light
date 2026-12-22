@@ -33,6 +33,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -42,7 +43,11 @@ import moe.asahinahotaru.twilight.light.core.logging.TwilightLogBuffer
 import moe.asahinahotaru.twilight.light.core.network.TwilightJson
 import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatRoomProtocol
 import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatUserProfile
+import moe.asahinahotaru.twilight.light.protocol.chatroom.MessageReactionGroup
+import moe.asahinahotaru.twilight.light.protocol.chatroom.MessageVersionEntry
 import moe.asahinahotaru.twilight.light.protocol.chatroom.PushAttentionFrame
+import moe.asahinahotaru.twilight.light.protocol.chatroom.ReactionProtocol
+import moe.asahinahotaru.twilight.light.protocol.chatroom.ReactionUpdateItem
 import moe.asahinahotaru.twilight.light.protocol.chatroom.RoomConnectionState
 import moe.asahinahotaru.twilight.light.protocol.connection.TransientTransportErrorClassifier
 import moe.asahinahotaru.twilight.light.storage.createPlatformDbLock
@@ -61,6 +66,12 @@ data class ManagedRoomMessage(
     val replyTo: Long? = null,
     val clientMessageId: String? = null,
     val timestamp: Long = 0L,
+    val version: Int = 0,
+    val editedAt: Long? = null,
+    val recalled: Boolean = false,
+    val replyVersion: Int? = null,
+    val replyVersions: Map<Long, Int> = emptyMap(),
+    val reactions: List<MessageReactionGroup> = emptyList(),
 )
 
 data class VisibilityConsentRequirement(
@@ -85,10 +96,18 @@ sealed interface ManagedRoomEvent {
         val authExpiresAt: Long,
         val onlineIds: Set<String>,
         val members: List<ChatUserProfile>,
+        val hasMembersSnapshot: Boolean = true,
+        val hasHistoryPayload: Boolean = true,
         val messages: List<ManagedRoomMessage>,
         val hasMoreHistory: Boolean,
         val latestSeq: Long,
         val syncedAfterSeq: Long? = null,
+        val changes: List<ManagedRoomMessage> = emptyList(),
+        val changeCursor: Long = 0L,
+        val moreChanges: Boolean = false,
+        val reactionUpdates: List<ReactionUpdateItem> = emptyList(),
+        val reactionCursor: Long = 0L,
+        val moreReactions: Boolean = false,
     ) : ManagedRoomEvent
 
     data class VisibilityRequired(
@@ -97,16 +116,44 @@ sealed interface ManagedRoomEvent {
     ) : ManagedRoomEvent
 
     data class MessageReceived(val message: ManagedRoomMessage) : ManagedRoomEvent
+    data class MessageChanged(val message: ManagedRoomMessage) : ManagedRoomEvent
+    data class RevisionResult(
+        val requestId: String? = null,
+        val current: ManagedRoomMessage? = null,
+        val changed: Boolean = false,
+        val versions: List<MessageVersionEntry>? = null,
+        val code: String? = null,
+    ) : ManagedRoomEvent
+    data class ReactionUpdated(
+        val target: Long,
+        val reactions: List<MessageReactionGroup>,
+        val reactionCursor: Long = 0L,
+    ) : ManagedRoomEvent
+    data class ReactionResult(
+        val requestId: String? = null,
+        val target: Long? = null,
+        val emoji: String? = null,
+        val active: Boolean? = null,
+        val reactions: List<MessageReactionGroup>? = null,
+        val reactionCursor: Long = 0L,
+        val code: String? = null,
+    ) : ManagedRoomEvent
     data class HistoryLoaded(
         val messages: List<ManagedRoomMessage>,
         val hasMore: Boolean,
         val requestId: String? = null,
         val direction: String = "before",
+        val changes: List<ManagedRoomMessage> = emptyList(),
+        val changeCursor: Long = 0L,
+        val moreChanges: Boolean = false,
+        val reactionUpdates: List<ReactionUpdateItem> = emptyList(),
+        val reactionCursor: Long = 0L,
+        val moreReactions: Boolean = false,
     ) : ManagedRoomEvent
     data class PresenceUpdated(val onlineIds: Set<String>, val members: List<ChatUserProfile>?) : ManagedRoomEvent
     data class RoomChanged(val room: ManagedRoomSummary) : ManagedRoomEvent
     data class VisibilityConfirmed(val visibility: String) : ManagedRoomEvent
-    data class Error(val code: String) : ManagedRoomEvent
+    data class Error(val code: String, val requestId: String? = null) : ManagedRoomEvent
 }
 
 @Serializable
@@ -115,6 +162,8 @@ internal data class ManagedAuthFrame(
     val requestId: String,
     val accessToken: String,
     val afterSeq: Long? = null,
+    val changesAfter: Long? = null,
+    val reactionsAfter: Long? = null,
 )
 
 @Serializable
@@ -125,6 +174,27 @@ private data class ManagedSendFrame(
     val text: String,
     val clientMessageId: String,
     val replyTo: Long? = null,
+    val replyVersion: Int? = null,
+    val replyVersions: Map<Long, Int>? = null,
+)
+
+@Serializable
+internal data class ManagedRevisionFrame(
+    val type: String = "revision",
+    val requestId: String,
+    val target: Long,
+    val action: String,
+    val operationId: String? = null,
+    val version: Int? = null,
+    val parts: List<String>? = null,
+)
+
+@Serializable
+internal data class ManagedReactionFrame(
+    val type: String = "reaction",
+    val requestId: String,
+    val target: Long,
+    val emoji: String,
 )
 
 @Serializable
@@ -136,11 +206,13 @@ private data class ManagedVisibilityConfirmFrame(
 )
 
 @Serializable
-private data class ManagedHistoryRequestFrame(
+internal data class ManagedHistoryRequestFrame(
     val type: String = "history",
     val requestId: String,
     val beforeSeq: Long? = null,
     val afterSeq: Long? = null,
+    val changesAfter: Long? = null,
+    val reactionsAfter: Long? = null,
 )
 
 data class ManagedRoomEventEnvelope(
@@ -186,6 +258,7 @@ class ManagedRoomSocketClient(
         roomId: String,
         accessTokenProvider: suspend (forceRefresh: Boolean) -> String,
         initialAfterSeqProvider: suspend () -> Long? = { null },
+        initialSyncCursorsProvider: suspend () -> Pair<Long?, Long?> = { null to null },
     ) {
         disconnect()
         connectionJob = scope.launch {
@@ -217,7 +290,12 @@ class ManagedRoomSocketClient(
 
                 val wsUrl = "${server.wsBaseUrl}/api/rooms/$roomId/websocket"
                 val initialAfterSeq = runCatching { initialAfterSeqProvider() }.getOrNull()?.takeIf { it > 0L }
-                TwilightLogBuffer.info("ManagedWS", "Connecting managed room '$roomId' (attempt=$attempt, afterSeq=$initialAfterSeq)")
+                val (initialChangesAfter, initialReactionsAfter) = runCatching { initialSyncCursorsProvider() }
+                    .getOrDefault(null to null)
+                TwilightLogBuffer.info(
+                    "ManagedWS",
+                    "Connecting managed room '$roomId' (attempt=$attempt, afterSeq=$initialAfterSeq, changesAfter=$initialChangesAfter, reactionsAfter=$initialReactionsAfter)",
+                )
                 try {
                     httpClient.webSocket(urlString = wsUrl) {
                         activeSession = this
@@ -230,6 +308,8 @@ class ManagedRoomSocketClient(
                                         requestId = ChatRoomProtocol.generateClientMessageId(),
                                         accessToken = token,
                                         afterSeq = initialAfterSeq,
+                                        changesAfter = initialChangesAfter,
+                                        reactionsAfter = initialReactionsAfter,
                                     ),
                                 ),
                             ),
@@ -305,6 +385,8 @@ class ManagedRoomSocketClient(
         clientMessageId: String,
         replyToSeq: Long? = null,
         kind: String = "text",
+        replyVersion: Int? = null,
+        replyVersions: Map<Long, Int>? = null,
     ): Boolean {
         val session = activeSession ?: return false
         if (kind == "text" && !ChatRoomProtocol.isValidMessage(text)) return false
@@ -314,11 +396,50 @@ class ManagedRoomSocketClient(
             text = text,
             clientMessageId = clientMessageId,
             replyTo = replyToSeq,
+            replyVersion = replyVersion,
+            replyVersions = replyVersions?.takeIf { it.size > 1 },
         )
         return runCatching {
             session.send(Frame.Text(TwilightJson.encodeToString(ManagedSendFrame.serializer(), frame)))
             true
         }.getOrDefault(false)
+    }
+
+    suspend fun sendRevision(
+        target: Long,
+        action: String,
+        operationId: String? = null,
+        version: Int? = null,
+        parts: List<String>? = null,
+    ): String? {
+        val session = activeSession ?: return null
+        val reqId = ChatRoomProtocol.generateClientMessageId()
+        val frame = ManagedRevisionFrame(
+            requestId = reqId,
+            target = target,
+            action = action,
+            operationId = operationId,
+            version = version,
+            parts = parts,
+        )
+        return runCatching {
+            session.send(Frame.Text(TwilightJson.encodeToString(ManagedRevisionFrame.serializer(), frame)))
+            reqId
+        }.getOrNull()
+    }
+
+    suspend fun sendReaction(target: Long, emoji: String): String? {
+        val session = activeSession ?: return null
+        val reqId = ChatRoomProtocol.generateClientMessageId()
+        val frame = ManagedReactionFrame(
+            requestId = reqId,
+            target = target,
+            emoji = emoji,
+        )
+        return runCatching {
+            session.send(Frame.Text(TwilightJson.encodeToString(ManagedReactionFrame.serializer(), frame)))
+            reqId
+        }.getOrNull()
     }
 
     suspend fun confirmVisibility(visibility: String, confirmPolicy: String?): Boolean {
@@ -355,13 +476,44 @@ class ManagedRoomSocketClient(
         }
     }
 
-    suspend fun requestNewerHistory(afterSeq: Long): Boolean {
+    suspend fun requestNewerHistory(
+        afterSeq: Long,
+        changesAfter: Long? = null,
+        reactionsAfter: Long? = null,
+    ): Boolean {
         val session = activeSession ?: return false
         val reqId = ChatRoomProtocol.generateClientMessageId()
         directionLock.withLock { pendingHistoryDirections[reqId] = "after" }
         val frame = ManagedHistoryRequestFrame(
             requestId = reqId,
             afterSeq = afterSeq,
+            changesAfter = changesAfter,
+            reactionsAfter = reactionsAfter,
+        )
+        return runCatching {
+            session.send(
+                Frame.Text(TwilightJson.encodeToString(ManagedHistoryRequestFrame.serializer(), frame)),
+            )
+            true
+        }.getOrElse {
+            directionLock.withLock { pendingHistoryDirections.remove(reqId) }
+            false
+        }
+    }
+
+    suspend fun requestCursorSync(
+        changesAfter: Long? = null,
+        reactionsAfter: Long? = null,
+    ): Boolean {
+        if (changesAfter == null && reactionsAfter == null) return false
+        val session = activeSession ?: return false
+        val reqId = ChatRoomProtocol.generateClientMessageId()
+        directionLock.withLock { pendingHistoryDirections[reqId] = "sync" }
+        val frame = ManagedHistoryRequestFrame(
+            requestId = reqId,
+            afterSeq = Long.MAX_VALUE / 2,
+            changesAfter = changesAfter,
+            reactionsAfter = reactionsAfter,
         )
         return runCatching {
             session.send(
@@ -456,7 +608,9 @@ class ManagedRoomSocketClient(
                         ?.mapNotNull { it.jsonPrimitive.contentOrNull }
                         ?.toSet()
                         .orEmpty()
-                    val members = parseMembers(obj)
+                    val hasMembersSnapshot = obj.containsKey("members")
+                    val hasHistoryPayload = obj.containsKey("messages") || obj.containsKey("more")
+                    val members = if (hasMembersSnapshot) parseMembers(obj) else emptyList()
                     val messages = parseMessages(obj)
                     ManagedRoomEvent.Ready(
                         room = room,
@@ -468,9 +622,17 @@ class ManagedRoomSocketClient(
                             ?: 0L,
                         onlineIds = onlineIds,
                         members = members,
+                        hasMembersSnapshot = hasMembersSnapshot,
+                        hasHistoryPayload = hasHistoryPayload,
                         messages = messages,
                         hasMoreHistory = obj["more"]?.jsonPrimitive?.booleanOrNull == true,
                         latestSeq = obj["latestSeq"]?.jsonPrimitive?.longOrNull ?: 0L,
+                        changes = parseMessageList(obj["changes"]),
+                        changeCursor = obj["changeCursor"]?.jsonPrimitive?.longOrNull ?: 0L,
+                        moreChanges = obj["moreChanges"]?.jsonPrimitive?.booleanOrNull == true,
+                        reactionUpdates = ReactionProtocol.parseReactionUpdates(obj["reactionUpdates"]),
+                        reactionCursor = obj["reactionCursor"]?.jsonPrimitive?.longOrNull ?: 0L,
+                        moreReactions = obj["moreReactions"]?.jsonPrimitive?.booleanOrNull == true,
                     )
                 }
                 "room:visibility-required" -> {
@@ -493,11 +655,61 @@ class ManagedRoomSocketClient(
                         ?: return null
                     parseSingleMessage(msgObj)?.let { ManagedRoomEvent.MessageReceived(it) }
                 }
+                "message:changed" -> {
+                    val msgObj = obj["current"]?.let { runCatching { it.jsonObject }.getOrNull() }
+                        ?: obj["message"]?.let { runCatching { it.jsonObject }.getOrNull() }
+                        ?: return null
+                    parseSingleMessage(msgObj)?.let { ManagedRoomEvent.MessageChanged(it) }
+                }
+                "revision" -> {
+                    val current = obj["current"]?.let { runCatching { it.jsonObject }.getOrNull() }
+                        ?.let { parseSingleMessage(it) }
+                    val versions = obj["versions"]?.let { runCatching { it.jsonArray }.getOrNull() }?.mapNotNull { elem ->
+                        runCatching { TwilightJson.decodeFromJsonElement<MessageVersionEntry>(elem) }.getOrNull()
+                    }
+                    ManagedRoomEvent.RevisionResult(
+                        requestId = obj["requestId"]?.jsonPrimitive?.contentOrNull,
+                        current = current,
+                        changed = obj["changed"]?.jsonPrimitive?.booleanOrNull == true,
+                        versions = versions,
+                        code = obj["code"]?.jsonPrimitive?.contentOrNull,
+                    )
+                }
+                "message:reaction" -> {
+                    val target = obj["target"]?.jsonPrimitive?.longOrNull ?: return null
+                    ManagedRoomEvent.ReactionUpdated(
+                        target = target,
+                        reactions = ReactionProtocol.parseReactionGroups(obj["reactions"]),
+                        reactionCursor = obj["reactionCursor"]?.jsonPrimitive?.longOrNull ?: 0L,
+                    )
+                }
+                "reaction" -> {
+                    val reactions = if (obj.containsKey("reactions")) {
+                        ReactionProtocol.parseReactionGroups(obj["reactions"])
+                    } else {
+                        null
+                    }
+                    ManagedRoomEvent.ReactionResult(
+                        requestId = obj["requestId"]?.jsonPrimitive?.contentOrNull,
+                        target = obj["target"]?.jsonPrimitive?.longOrNull,
+                        emoji = obj["emoji"]?.jsonPrimitive?.contentOrNull,
+                        active = obj["active"]?.jsonPrimitive?.booleanOrNull,
+                        reactions = reactions,
+                        reactionCursor = obj["reactionCursor"]?.jsonPrimitive?.longOrNull ?: 0L,
+                        code = obj["code"]?.jsonPrimitive?.contentOrNull,
+                    )
+                }
                 "history" -> {
                     ManagedRoomEvent.HistoryLoaded(
                         messages = parseMessages(obj),
                         hasMore = obj["more"]?.jsonPrimitive?.booleanOrNull == true,
                         requestId = obj["requestId"]?.jsonPrimitive?.contentOrNull,
+                        changes = parseMessageList(obj["changes"]),
+                        changeCursor = obj["changeCursor"]?.jsonPrimitive?.longOrNull ?: 0L,
+                        moreChanges = obj["moreChanges"]?.jsonPrimitive?.booleanOrNull == true,
+                        reactionUpdates = ReactionProtocol.parseReactionUpdates(obj["reactionUpdates"]),
+                        reactionCursor = obj["reactionCursor"]?.jsonPrimitive?.longOrNull ?: 0L,
+                        moreReactions = obj["moreReactions"]?.jsonPrimitive?.booleanOrNull == true,
                     )
                 }
                 "presence" -> {
@@ -520,7 +732,8 @@ class ManagedRoomSocketClient(
                 }
                 "error" -> {
                     val code = obj["code"]?.jsonPrimitive?.contentOrNull ?: "unknown_error"
-                    ManagedRoomEvent.Error(code)
+                    val requestId = obj["requestId"]?.jsonPrimitive?.contentOrNull
+                    ManagedRoomEvent.Error(code = code, requestId = requestId)
                 }
                 else -> null
             }
@@ -535,17 +748,21 @@ class ManagedRoomSocketClient(
             }
         }
 
-        private fun parseMessages(obj: JsonObject): List<ManagedRoomMessage> {
-            val arr = obj["messages"]?.jsonArray ?: return emptyList()
-            return arr.mapNotNull { elem ->
-                runCatching { elem.jsonObject }.getOrNull()?.let { parseSingleMessage(it) }
+        private fun parseMessages(obj: JsonObject): List<ManagedRoomMessage> =
+            parseMessageList(obj["messages"])
+
+        private fun parseMessageList(elem: kotlinx.serialization.json.JsonElement?): List<ManagedRoomMessage> {
+            val arr = elem?.let { runCatching { it.jsonArray }.getOrNull() } ?: return emptyList()
+            return arr.mapNotNull { item ->
+                runCatching { item.jsonObject }.getOrNull()?.let { parseSingleMessage(it) }
             }
         }
 
         private fun parseSingleMessage(obj: JsonObject): ManagedRoomMessage? {
+            val recalled = obj["recalled"]?.jsonPrimitive?.booleanOrNull == true
             val text = obj["text"]?.jsonPrimitive?.contentOrNull
                 ?: obj["message"]?.jsonPrimitive?.contentOrNull
-                ?: return null
+                ?: if (recalled) "" else return null
             val senderObj = obj["sender"]?.let { runCatching { it.jsonObject }.getOrNull() }
                 ?: obj["user"]?.let { runCatching { it.jsonObject }.getOrNull() }
             val senderId = obj["senderId"]?.jsonPrimitive?.contentOrNull
@@ -556,11 +773,20 @@ class ManagedRoomSocketClient(
                 ?: senderId.removePrefix("sekai:").ifBlank { "Member" }
             val avatar = senderObj?.get("avatarUrl")?.jsonPrimitive?.contentOrNull
             val kind = obj["kind"]?.jsonPrimitive?.contentOrNull ?: "text"
-            val normalizedText = if (kind == "sticker" && '/' in text) {
+            val normalizedText = if (!recalled && kind == "sticker" && '/' in text) {
                 "[${text.replace('/', '_')}]"
             } else {
                 text
             }
+            val replyVersions = (obj["replyVersions"] as? JsonObject)?.let { mapObj ->
+                buildMap {
+                    for ((k, v) in mapObj) {
+                        val id = k.toLongOrNull() ?: continue
+                        val ver = v.jsonPrimitive.intOrNull ?: continue
+                        put(id, ver)
+                    }
+                }
+            }.orEmpty()
             return ManagedRoomMessage(
                 seq = obj["seq"]?.jsonPrimitive?.longOrNull ?: 0L,
                 senderId = senderId,
@@ -572,6 +798,12 @@ class ManagedRoomSocketClient(
                 clientMessageId = obj["clientMessageId"]?.jsonPrimitive?.contentOrNull,
                 timestamp = obj["timestamp"]?.jsonPrimitive?.longOrNull
                     ?: Clock.System.now().toEpochMilliseconds(),
+                version = obj["version"]?.jsonPrimitive?.intOrNull ?: 0,
+                editedAt = obj["editedAt"]?.jsonPrimitive?.longOrNull,
+                recalled = recalled,
+                replyVersion = obj["replyVersion"]?.jsonPrimitive?.intOrNull,
+                replyVersions = replyVersions,
+                reactions = if (recalled) emptyList() else ReactionProtocol.parseReactionGroups(obj["reactions"]),
             )
         }
     }

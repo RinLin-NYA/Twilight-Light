@@ -394,16 +394,69 @@ class ChatRoomSocketClient(
         }.getOrNull()
     }
 
-    suspend fun sendMessage(content: String, clientMessageId: String): Boolean {
+    suspend fun sendMessage(
+        content: String,
+        clientMessageId: String,
+        replyVersion: Int? = null,
+        replyVersions: Map<Long, Int>? = null,
+        answerTo: Long? = null,
+    ): Boolean {
         val session = activeSession ?: return false
         if (!ChatRoomProtocol.isValidMessage(content)) return false
         val payload = TwilightJson.encodeToString(
-            SendChatMessageFrame(message = content, clientMessageId = clientMessageId),
+            SendChatMessageFrame(
+                message = content,
+                clientMessageId = clientMessageId,
+                replyVersion = replyVersion,
+                replyVersions = replyVersions?.takeIf { it.size > 1 },
+                answerTo = answerTo,
+            ),
         )
         return runCatching {
             session.send(Frame.Text(payload))
             true
         }.getOrDefault(false)
+    }
+
+    suspend fun sendRevision(
+        target: Long,
+        action: String,
+        operationId: String? = null,
+        version: Int? = null,
+        parts: List<String>? = null,
+    ): String? {
+        val session = activeSession ?: return null
+        val requestId = ChatRoomProtocol.generateClientMessageId()
+        val payload = TwilightJson.encodeToString(
+            RoomRevisionRequestFrame(
+                requestId = requestId,
+                target = target,
+                action = action,
+                operationId = operationId,
+                version = version,
+                parts = parts,
+            ),
+        )
+        return runCatching {
+            session.send(Frame.Text(payload))
+            requestId
+        }.getOrNull()
+    }
+
+    suspend fun sendReaction(target: Long, emoji: String): String? {
+        val session = activeSession ?: return null
+        val requestId = ChatRoomProtocol.generateClientMessageId()
+        val payload = TwilightJson.encodeToString(
+            RoomReactionRequestFrame(
+                requestId = requestId,
+                target = target,
+                emoji = emoji,
+            ),
+        )
+        return runCatching {
+            session.send(Frame.Text(payload))
+            requestId
+        }.getOrNull()
     }
 
     suspend fun setVisibility(visibility: String): Boolean {

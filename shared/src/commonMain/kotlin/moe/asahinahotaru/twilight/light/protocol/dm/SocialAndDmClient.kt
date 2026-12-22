@@ -27,6 +27,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import moe.asahinahotaru.twilight.light.config.ServerProfile
 import moe.asahinahotaru.twilight.light.core.network.TwilightJson
 import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatUserProfile
+import moe.asahinahotaru.twilight.light.protocol.chatroom.MessageVersionEntry
 
 @Serializable
 data class SocialPerson(
@@ -94,9 +95,17 @@ data class DmMessage(
     val replyTo: Long? = null,
     val clientMessageId: String? = null,
     val timestamp: Long = 0L,
+    val version: Int = 0,
+    val editedAt: Long? = null,
+    val recalled: Boolean = false,
+    val replyVersion: Int? = null,
 ) {
     val displayContent: String
-        get() = if (kind == "sticker" && '/' in text) "[${text.replace('/', '_')}]" else text
+        get() = when {
+            recalled -> ""
+            kind == "sticker" && '/' in text -> "[${text.replace('/', '_')}]"
+            else -> text
+        }
 }
 
 @Serializable
@@ -104,6 +113,9 @@ data class DmMessagesResponse(
     val conversation: DmConversation? = null,
     val messages: List<DmMessage> = emptyList(),
     val more: Boolean = false,
+    val changes: List<DmMessage> = emptyList(),
+    val changeCursor: Long = 0L,
+    val moreChanges: Boolean = false,
 )
 
 @Serializable
@@ -111,6 +123,14 @@ data class DmSendResponse(
     val message: DmMessage? = null,
     val conversation: DmConversation? = null,
     val revision: Long = 0L,
+)
+
+@Serializable
+data class DmRevisionResponse(
+    val message: DmMessage? = null,
+    val conversation: DmConversation? = null,
+    val revision: Long = 0L,
+    val versions: List<MessageVersionEntry>? = null,
 )
 
 @Serializable
@@ -133,6 +153,16 @@ private data class SendDmBody(
     val text: String,
     val clientMessageId: String,
     val replyTo: Long? = null,
+    val replyVersion: Int? = null,
+)
+
+@Serializable
+private data class DmRevisionBody(
+    val target: Long,
+    val action: String,
+    val operationId: String? = null,
+    val version: Int? = null,
+    val parts: List<String>? = null,
 )
 
 @Serializable
@@ -295,6 +325,7 @@ class SocialAndDmClient {
         conversationId: String,
         beforeSeq: Long? = null,
         afterSeq: Long? = null,
+        changesAfter: Long? = null,
     ): DmMessagesResponse {
         val response = httpClient.get(
             "${server.chatBaseUrl.trimEnd('/')}/api/dm/conversations/$conversationId/messages",
@@ -302,6 +333,7 @@ class SocialAndDmClient {
             header(HttpHeaders.Authorization, "Bearer $accessToken")
             if (beforeSeq != null) parameter("before", beforeSeq)
             if (afterSeq != null) parameter("after", afterSeq)
+            if (changesAfter != null) parameter("changesAfter", changesAfter)
         }
         val text = response.bodyAsText()
         if (!response.status.isSuccess()) throw parseError(response.status.value, text)
@@ -317,6 +349,7 @@ class SocialAndDmClient {
         clientMessageId: String,
         replyToSeq: Long? = null,
         kind: String = "text",
+        replyVersion: Int? = null,
     ): DmSendResponse {
         val response = httpClient.post(
             "${server.chatBaseUrl.trimEnd('/')}/api/dm/conversations/$conversationId/messages",
@@ -326,13 +359,53 @@ class SocialAndDmClient {
             setBody(
                 TwilightJson.encodeToString(
                     SendDmBody.serializer(),
-                    SendDmBody(kind = kind, text = text, clientMessageId = clientMessageId, replyTo = replyToSeq),
+                    SendDmBody(
+                        kind = kind,
+                        text = text,
+                        clientMessageId = clientMessageId,
+                        replyTo = replyToSeq,
+                        replyVersion = replyVersion,
+                    ),
                 ),
             )
         }
         val body = response.bodyAsText()
         if (!response.status.isSuccess()) throw parseError(response.status.value, body)
         return TwilightJson.decodeFromString(DmSendResponse.serializer(), body)
+    }
+
+    suspend fun reviseMessage(
+        server: ServerProfile,
+        httpClient: HttpClient,
+        accessToken: String,
+        conversationId: String,
+        targetSeq: Long,
+        action: String,
+        operationId: String? = null,
+        version: Int? = null,
+        parts: List<String>? = null,
+    ): DmRevisionResponse {
+        val response = httpClient.post(
+            "${server.chatBaseUrl.trimEnd('/')}/api/dm/conversations/$conversationId/revision",
+        ) {
+            header(HttpHeaders.Authorization, "Bearer $accessToken")
+            contentType(ContentType.Application.Json)
+            setBody(
+                TwilightJson.encodeToString(
+                    DmRevisionBody.serializer(),
+                    DmRevisionBody(
+                        target = targetSeq,
+                        action = action,
+                        operationId = operationId,
+                        version = version,
+                        parts = parts,
+                    ),
+                ),
+            )
+        }
+        val body = response.bodyAsText()
+        if (!response.status.isSuccess()) throw parseError(response.status.value, body)
+        return TwilightJson.decodeFromString(DmRevisionResponse.serializer(), body)
     }
 
     suspend fun acceptRequest(
