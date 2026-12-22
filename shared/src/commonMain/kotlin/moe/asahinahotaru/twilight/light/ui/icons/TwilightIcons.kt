@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import org.jetbrains.compose.resources.vectorResource
 import twilight_light.shared.generated.resources.Res
 import twilight_light.shared.generated.resources.ic_ms_add
+import twilight_light.shared.generated.resources.ic_ms_add_reaction
 import twilight_light.shared.generated.resources.ic_ms_alternate_email
 import twilight_light.shared.generated.resources.ic_ms_arrow_back
 import twilight_light.shared.generated.resources.ic_ms_arrow_downward
@@ -34,14 +35,17 @@ import twilight_light.shared.generated.resources.ic_ms_delete
 import twilight_light.shared.generated.resources.ic_ms_description
 import twilight_light.shared.generated.resources.ic_ms_dns
 import twilight_light.shared.generated.resources.ic_ms_download
+import twilight_light.shared.generated.resources.ic_ms_edit
 import twilight_light.shared.generated.resources.ic_ms_error
 import twilight_light.shared.generated.resources.ic_ms_expand_more
 import twilight_light.shared.generated.resources.ic_ms_filter_none
 import twilight_light.shared.generated.resources.ic_ms_fit_screen
 import twilight_light.shared.generated.resources.ic_ms_folder_zip
 import twilight_light.shared.generated.resources.ic_ms_group
+import twilight_light.shared.generated.resources.ic_ms_hd
 import twilight_light.shared.generated.resources.ic_ms_headphones
 import twilight_light.shared.generated.resources.ic_ms_headset_off
+import twilight_light.shared.generated.resources.ic_ms_history
 import twilight_light.shared.generated.resources.ic_ms_image
 import twilight_light.shared.generated.resources.ic_ms_info
 import twilight_light.shared.generated.resources.ic_ms_keep
@@ -58,6 +62,7 @@ import twilight_light.shared.generated.resources.ic_ms_pause
 import twilight_light.shared.generated.resources.ic_ms_person_add
 import twilight_light.shared.generated.resources.ic_ms_play_arrow
 import twilight_light.shared.generated.resources.ic_ms_public
+import twilight_light.shared.generated.resources.ic_ms_redo
 import twilight_light.shared.generated.resources.ic_ms_refresh
 import twilight_light.shared.generated.resources.ic_ms_remove
 import twilight_light.shared.generated.resources.ic_ms_reply
@@ -66,6 +71,7 @@ import twilight_light.shared.generated.resources.ic_ms_search
 import twilight_light.shared.generated.resources.ic_ms_send
 import twilight_light.shared.generated.resources.ic_ms_sentiment_satisfied
 import twilight_light.shared.generated.resources.ic_ms_settings
+import twilight_light.shared.generated.resources.ic_ms_share
 import twilight_light.shared.generated.resources.ic_ms_storage
 import twilight_light.shared.generated.resources.ic_ms_swap_horiz
 import twilight_light.shared.generated.resources.ic_ms_tag
@@ -73,6 +79,7 @@ import twilight_light.shared.generated.resources.ic_ms_terminal
 import twilight_light.shared.generated.resources.ic_ms_text_format
 import twilight_light.shared.generated.resources.ic_ms_theater_comedy
 import twilight_light.shared.generated.resources.ic_ms_translate
+import twilight_light.shared.generated.resources.ic_ms_undo
 import twilight_light.shared.generated.resources.ic_ms_video_file
 import twilight_light.shared.generated.resources.ic_ms_volume_off
 import twilight_light.shared.generated.resources.ic_ms_volume_up
@@ -151,4 +158,11 @@ object TwilightIcons {
     val Dns: ImageVector @Composable get() = vectorResource(Res.drawable.ic_ms_dns)
     val AutoAwesome: ImageVector @Composable get() = vectorResource(Res.drawable.ic_ms_auto_awesome)
     val Keep: ImageVector @Composable get() = vectorResource(Res.drawable.ic_ms_keep)
+    val Edit: ImageVector @Composable get() = vectorResource(Res.drawable.ic_ms_edit)
+    val History: ImageVector @Composable get() = vectorResource(Res.drawable.ic_ms_history)
+    val Undo: ImageVector @Composable get() = vectorResource(Res.drawable.ic_ms_undo)
+    val Redo: ImageVector @Composable get() = vectorResource(Res.drawable.ic_ms_redo)
+    val AddReaction: ImageVector @Composable get() = vectorResource(Res.drawable.ic_ms_add_reaction)
+    val Share: ImageVector @Composable get() = vectorResource(Res.drawable.ic_ms_share)
+    val HighQuality: ImageVector @Composable get() = vectorResource(Res.drawable.ic_ms_hd)
 }

@@ -58,6 +58,10 @@ import moe.asahinahotaru.twilight.light.ui.components.ManagedRoomSettingsDialog
 import moe.asahinahotaru.twilight.light.ui.components.MessageSearchDialog
 import moe.asahinahotaru.twilight.light.ui.components.QuickSwitcherDialog
 import moe.asahinahotaru.twilight.light.ui.components.QuickSwitcherKind
+import moe.asahinahotaru.twilight.light.ui.components.ReactionDetailsDialog
+import moe.asahinahotaru.twilight.light.ui.components.ReactionPickerDialog
+import moe.asahinahotaru.twilight.light.ui.components.RecallConfirmDialog
+import moe.asahinahotaru.twilight.light.ui.components.RevisionHistoryDialog
 import moe.asahinahotaru.twilight.light.ui.components.RoleplaySelectorDialog
 import moe.asahinahotaru.twilight.light.ui.components.ServerProfileDialog
 import moe.asahinahotaru.twilight.light.ui.components.TimelineScrollRegistry
@@ -355,7 +359,45 @@ fun TwilightMainScreen(
                             state.previewImageUrl?.let { url ->
                                 FullscreenImagePreviewDialog(
                                     imageUrl = url,
+                                    saveBusy = state.imageSaveBusy,
+                                    onSaveOriginal = store::saveOriginalImage,
                                     onDismiss = { store.setPreviewImageUrl(null) },
+                                )
+                            }
+                            state.revisionHistoryTarget?.let { target ->
+                                RevisionHistoryDialog(
+                                    target = target,
+                                    versions = state.revisionHistoryVersions,
+                                    loading = state.revisionHistoryLoading,
+                                    error = state.revisionHistoryError,
+                                    onDismiss = store::dismissRevisionHistory,
+                                )
+                            }
+                            state.recallConfirmMessage?.let { target ->
+                                RecallConfirmDialog(
+                                    message = target,
+                                    busy = state.recallBusy,
+                                    onConfirm = store::confirmRecallMessage,
+                                    onDismiss = store::dismissRecallDialog,
+                                )
+                            }
+                            state.reactionPickerTarget?.let { target ->
+                                val selfId = state.currentUser?.id ?: state.activeSlot.accountKey.takeIf { state.isAuthenticated }
+                                ReactionPickerDialog(
+                                    target = target,
+                                    recentEmojis = state.recentReactionEmojis,
+                                    emojiCatalog = state.emojiCatalog,
+                                    currentUserId = selfId,
+                                    onSelectEmoji = { emoji -> store.toggleReaction(target, emoji) },
+                                    onDismiss = store::dismissReactionPicker,
+                                )
+                            }
+                            state.reactionDetailsTarget?.let { target ->
+                                ReactionDetailsDialog(
+                                    target = target,
+                                    initialEmoji = state.reactionDetailsInitialEmoji,
+                                    emojiCatalog = state.emojiCatalog,
+                                    onDismiss = store::dismissReactionDetails,
                                 )
                             }
                             if (state.showManagedRoomSettingsDialog) {

@@ -83,6 +83,7 @@ import coil3.compose.AsyncImage
 import moe.asahinahotaru.twilight.light.domain.state.TwilightAppStore
 import moe.asahinahotaru.twilight.light.domain.state.TwilightUiState
 import moe.asahinahotaru.twilight.light.domain.state.WorkspaceSection
+import moe.asahinahotaru.twilight.light.protocol.alerts.MessageAlertClassifier
 import moe.asahinahotaru.twilight.light.protocol.alerts.SendShortcutMode
 import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatRoomProtocol
 import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatUserProfile
@@ -118,6 +119,8 @@ import twilight_light.shared.generated.resources.chat_stickers
 import twilight_light.shared.generated.resources.chat_upload
 import twilight_light.shared.generated.resources.composer_placeholder_dm
 import twilight_light.shared.generated.resources.composer_placeholder_room
+import twilight_light.shared.generated.resources.composer_redo
+import twilight_light.shared.generated.resources.composer_undo
 import kotlin.math.roundToInt
 
 /**
@@ -152,19 +155,121 @@ fun ChatComposerBar(
         }
     }
 
+    val composerChannelKey = when (state.workspaceSection) {
+        WorkspaceSection.PUBLIC_ROOMS -> "pub:${state.activeRoomId}"
+        WorkspaceSection.MANAGED_ROOMS -> "mgd:${state.activeManagedRoomId}"
+        WorkspaceSection.DIRECT_MESSAGES -> "dm:${state.activeDmId}"
+    }
     val textFieldState = rememberTextFieldState(initialText = state.draftText)
-    LaunchedEffect(state.draftText) {
+    val undoHistory = remember(composerChannelKey) { ComposerUndoHistory(state.draftText) }
+    var undoVersion by remember(composerChannelKey) { mutableIntStateOf(0) }
+    var applyingHistory by remember(composerChannelKey) { mutableStateOf(false) }
+    var prevUploadPlaceholder by remember(composerChannelKey) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(state.draftText, state.activeUploadPlaceholder, composerChannelKey) {
         val authoritativeDraft = store.state.value.draftText
+        val prevPh = prevUploadPlaceholder
+        val nextPh = state.activeUploadPlaceholder
+        prevUploadPlaceholder = nextPh
         if (authoritativeDraft != textFieldState.text.toString()) {
-            textFieldState.setTextAndPlaceCursorAtEnd(authoritativeDraft)
+            applyingHistory = true
+            try {
+                val previousText = textFieldState.text.toString()
+                textFieldState.setTextAndPlaceCursorAtEnd(authoritativeDraft)
+                if (prevPh != null && nextPh == null && prevPh in previousText && prevPh !in authoritativeDraft) {
+                    val phStart = previousText.indexOf(prevPh)
+                    val prefixBefore = previousText.substring(0, phStart)
+                    val suffixAfter = previousText.substring(phStart + prevPh.length)
+                    val replacement = if (authoritativeDraft.startsWith(prefixBefore) &&
+                        authoritativeDraft.endsWith(suffixAfter) &&
+                        authoritativeDraft.length >= prefixBefore.length + suffixAfter.length
+                    ) {
+                        authoritativeDraft.substring(prefixBefore.length, authoritativeDraft.length - suffixAfter.length)
+                    } else {
+                        ""
+                    }
+                    undoHistory.resolvePlaceholder(prevPh, replacement)
+                } else if (authoritativeDraft.isEmpty()) {
+                    undoHistory.reset("")
+                } else {
+                    undoHistory.recordProgrammaticEdit(authoritativeDraft)
+                }
+                undoVersion++
+            } finally {
+                applyingHistory = false
+            }
         }
     }
-    LaunchedEffect(textFieldState) {
-        snapshotFlow { textFieldState.text.toString() }.collect { editorText ->
+    LaunchedEffect(textFieldState, composerChannelKey) {
+        snapshotFlow {
+            Triple(
+                textFieldState.text.toString(),
+                textFieldState.selection.start,
+                textFieldState.selection.end,
+            )
+        }.collect { (editorText, selStart, selEnd) ->
+            if (!applyingHistory) {
+                undoHistory.recordUserEdit(editorText, selStart, selEnd)
+                undoVersion++
+            }
             if (editorText != store.state.value.draftText) {
                 store.updateDraft(editorText)
             }
         }
+    }
+
+    fun applyProgrammaticDraft(updated: String, cursor: Int) {
+        applyingHistory = true
+        try {
+            val clamped = cursor.coerceIn(0, updated.length)
+            textFieldState.edit {
+                replace(0, length, updated)
+                selection = TextRange(clamped)
+            }
+            undoHistory.recordProgrammaticEdit(updated, clamped, clamped)
+            undoVersion++
+        } finally {
+            applyingHistory = false
+        }
+        store.updateDraft(updated)
+    }
+
+    fun performUndo(): Boolean {
+        val snap = undoHistory.undo() ?: return false
+        applyingHistory = true
+        try {
+            textFieldState.edit {
+                replace(0, length, snap.text)
+                selection = TextRange(
+                    snap.selectionStart.coerceIn(0, snap.text.length),
+                    snap.selectionEnd.coerceIn(0, snap.text.length),
+                )
+            }
+            undoVersion++
+        } finally {
+            applyingHistory = false
+        }
+        store.updateDraft(snap.text)
+        return true
+    }
+
+    fun performRedo(): Boolean {
+        val snap = undoHistory.redo() ?: return false
+        applyingHistory = true
+        try {
+            textFieldState.edit {
+                replace(0, length, snap.text)
+                selection = TextRange(
+                    snap.selectionStart.coerceIn(0, snap.text.length),
+                    snap.selectionEnd.coerceIn(0, snap.text.length),
+                )
+            }
+            undoVersion++
+        } finally {
+            applyingHistory = false
+        }
+        store.updateDraft(snap.text)
+        return true
     }
 
     val currentText = textFieldState.text.toString()
@@ -210,11 +315,7 @@ fun ChatComposerBar(
         val cursor = textFieldState.selection.start.coerceIn(0, text.length)
         val query = MentionProtocol.findActiveQuery(text, cursor) ?: activeMentionQuery ?: return
         val (updatedText, nextCursor) = MentionProtocol.applyCandidate(text, query, candidate)
-        textFieldState.edit {
-            replace(0, length, updatedText)
-            selection = TextRange(nextCursor.coerceIn(0, updatedText.length))
-        }
-        store.updateDraft(updatedText)
+        applyProgrammaticDraft(updatedText, nextCursor)
     }
 
     val activeEmojiTrigger = remember(currentText, cursorPos, activeMentionQuery) {
@@ -235,11 +336,7 @@ fun ChatComposerBar(
         val insertion = ":${entry.shortcode}: "
         val updated = text.substring(0, start) + insertion + text.substring(cursor)
         val nextCursor = start + insertion.length
-        textFieldState.edit {
-            replace(0, length, updated)
-            selection = TextRange(nextCursor.coerceIn(0, updated.length))
-        }
-        store.updateDraft(updated)
+        applyProgrammaticDraft(updated, nextCursor)
     }
 
     val activeStickerTrigger = remember(currentText, cursorPos, activeMentionQuery, activeEmojiTrigger) {
@@ -267,11 +364,7 @@ fun ChatComposerBar(
         val insertion = "[${entry.code}] "
         val updated = text.substring(0, start) + insertion + text.substring(cursor)
         val nextCursor = start + insertion.length
-        textFieldState.edit {
-            replace(0, length, updated)
-            selection = TextRange(nextCursor.coerceIn(0, updated.length))
-        }
-        store.updateDraft(updated)
+        applyProgrammaticDraft(updated, nextCursor)
     }
 
     var showFormatToolbar by remember(state.chatDisplayPreferences.expandFormatToolbarByDefault) {
@@ -286,11 +379,7 @@ fun ChatComposerBar(
         val selected = text.substring(start, end)
         val updated = text.substring(0, start) + prefix + selected + suffix + text.substring(end)
         val nextCursor = if (selected.isEmpty()) start + prefix.length else start + prefix.length + selected.length + suffix.length
-        textFieldState.edit {
-            replace(0, length, updated)
-            selection = TextRange(nextCursor.coerceIn(0, updated.length))
-        }
-        store.updateDraft(updated)
+        applyProgrammaticDraft(updated, nextCursor)
     }
 
     fun prefixCurrentLine(prefix: String) {
@@ -299,11 +388,7 @@ fun ChatComposerBar(
         val lineStart = text.lastIndexOf('\n', (cursor - 1).coerceAtLeast(0)).let { if (it < 0) 0 else it + 1 }
         val updated = text.substring(0, lineStart) + prefix + text.substring(lineStart)
         val nextCursor = cursor + prefix.length
-        textFieldState.edit {
-            replace(0, length, updated)
-            selection = TextRange(nextCursor.coerceIn(0, updated.length))
-        }
-        store.updateDraft(updated)
+        applyProgrammaticDraft(updated, nextCursor)
     }
 
     val placeholderText = when (state.workspaceSection) {
@@ -415,7 +500,7 @@ fun ChatComposerBar(
                     // Integrated Reply header
                     state.replyTarget?.let { target ->
                         val replyPrefix = stringResource(Res.string.chat_replying_to, target.senderName)
-                        val replyExcerpt = target.content.take(48)
+                        val replyExcerpt = MessageAlertClassifier.plainPreview(target.content, maxLen = 48)
                         val replyAnnotated: AnnotatedString = remember(
                             replyPrefix,
                             replyExcerpt,
@@ -482,8 +567,10 @@ fun ChatComposerBar(
                         }
                     }
 
-                    // Integrated Markdown formatting strip
+                    // Integrated Markdown formatting strip (with mobile-accessible Undo / Redo)
                     TwilightAnimatedVisibility(visible = showFormatToolbar, expandVertically = true, fast = true) {
+                        val canUndoNow = remember(undoVersion) { undoHistory.canUndo }
+                        val canRedoNow = remember(undoVersion) { undoHistory.canRedo }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -497,6 +584,22 @@ fun ChatComposerBar(
                             FormatToolbarChip(label = "||") { wrapSelection("||") }
                             FormatToolbarChip(label = "</>", mono = true) { wrapSelection("`") }
                             FormatToolbarChip(label = "> Quote") { prefixCurrentLine("> ") }
+                            TwilightIconButton(
+                                onClick = { performUndo() },
+                                icon = TwilightIcons.Undo,
+                                contentDescription = stringResource(Res.string.composer_undo),
+                                enabled = canUndoNow,
+                                compact = true,
+                                iconSize = 16.dp,
+                            )
+                            TwilightIconButton(
+                                onClick = { performRedo() },
+                                icon = TwilightIcons.Redo,
+                                contentDescription = stringResource(Res.string.composer_redo),
+                                enabled = canRedoNow,
+                                compact = true,
+                                iconSize = 16.dp,
+                            )
                         }
                     }
 
@@ -689,6 +792,15 @@ fun ChatComposerBar(
                                             val mod = keyEvent.isCtrlPressed || keyEvent.isMetaPressed
                                             if (mod && !isComposerLocked) {
                                                 when {
+                                                    keyEvent.key == Key.Z && !keyEvent.isShiftPressed -> {
+                                                        performUndo()
+                                                        return@onPreviewKeyEvent true
+                                                    }
+                                                    (keyEvent.key == Key.Y && !keyEvent.isShiftPressed) ||
+                                                        (keyEvent.key == Key.Z && keyEvent.isShiftPressed) -> {
+                                                        performRedo()
+                                                        return@onPreviewKeyEvent true
+                                                    }
                                                     keyEvent.key == Key.B -> {
                                                         wrapSelection("**")
                                                         return@onPreviewKeyEvent true

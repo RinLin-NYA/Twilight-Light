@@ -48,9 +48,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -70,6 +72,7 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -90,14 +93,20 @@ import moe.asahinahotaru.twilight.light.domain.state.TwilightUiState
 import moe.asahinahotaru.twilight.light.domain.state.WorkspaceSection
 import moe.asahinahotaru.twilight.light.protocol.alerts.ChatDisplayPreferences
 import moe.asahinahotaru.twilight.light.protocol.alerts.DoubleTapMessageAction
+import moe.asahinahotaru.twilight.light.protocol.alerts.MessageAlertClassifier
 import moe.asahinahotaru.twilight.light.protocol.alerts.MessageFoldPolicy
 import moe.asahinahotaru.twilight.light.protocol.alerts.TimestampFormatMode
 import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatUserProfile
+import moe.asahinahotaru.twilight.light.protocol.chatroom.LockedToken
 import moe.asahinahotaru.twilight.light.protocol.chatroom.MentionCandidate
 import moe.asahinahotaru.twilight.light.protocol.chatroom.MentionKind
 import moe.asahinahotaru.twilight.light.protocol.chatroom.MentionProtocol
 import moe.asahinahotaru.twilight.light.protocol.chatroom.MessageIdentityBadge
 import moe.asahinahotaru.twilight.light.protocol.chatroom.MessageIdentityResolver
+import moe.asahinahotaru.twilight.light.protocol.chatroom.MessageRevisionPolicy
+import moe.asahinahotaru.twilight.light.protocol.chatroom.ReactionProtocol
+import moe.asahinahotaru.twilight.light.protocol.emoji.EmojiCatalogIndex
+import moe.asahinahotaru.twilight.light.renderer.compose.LocalRevealedSpoilerMessages
 import moe.asahinahotaru.twilight.light.renderer.compose.RichMessageView
 import moe.asahinahotaru.twilight.light.storage.repository.AccountCacheRepository
 import moe.asahinahotaru.twilight.light.storage.repository.CachedMessageModel
@@ -127,13 +136,20 @@ import twilight_light.shared.generated.resources.Res
 import twilight_light.shared.generated.resources.action_close
 import twilight_light.shared.generated.resources.action_copy_text
 import twilight_light.shared.generated.resources.action_mention
+import twilight_light.shared.generated.resources.chat_action_add_reaction
 import twilight_light.shared.generated.resources.chat_action_copy_message_id
+import twilight_light.shared.generated.resources.chat_action_edit
+import twilight_light.shared.generated.resources.chat_action_recall
 import twilight_light.shared.generated.resources.chat_action_view_profile
+import twilight_light.shared.generated.resources.chat_edited_tag
 import twilight_light.shared.generated.resources.chat_empty_timeline
 import twilight_light.shared.generated.resources.chat_load_older
 import twilight_light.shared.generated.resources.chat_loading_older
+import twilight_light.shared.generated.resources.chat_recalled_placeholder
 import twilight_light.shared.generated.resources.chat_reply
 import twilight_light.shared.generated.resources.chat_resume_reading_pill
+import twilight_light.shared.generated.resources.chat_revision_history_title
+import twilight_light.shared.generated.resources.chat_unverified_placeholder
 import twilight_light.shared.generated.resources.dm_select_hint
 import twilight_light.shared.generated.resources.managed_select_hint
 import twilight_light.shared.generated.resources.message_fold_collapse
@@ -395,8 +411,11 @@ fun MessageTimeline(
             }
     }
 
-    Box(modifier = modifier.fillMaxWidth()) {
-        LazyColumn(
+    val revealedSpoilerMessages = remember(channelScopeKey) { mutableStateMapOf<String, Boolean>() }
+
+    CompositionLocalProvider(LocalRevealedSpoilerMessages provides revealedSpoilerMessages) {
+        Box(modifier = modifier.fillMaxWidth()) {
+            LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
@@ -441,16 +460,59 @@ fun MessageTimeline(
                 val grouped = remember(prior?.messageId, message.messageId, state.activeServer.id) {
                     shouldGroupMessages(prior, message, state.activeServer)
                 }
+                val isEditingThis = state.editingMessageId == message.messageId
+                val nowMs = Clock.System.now().toEpochMilliseconds()
+                val roomWritable = when (message.channelKind) {
+                    AccountCacheRepository.CHANNEL_ROOM -> true
+                    AccountCacheRepository.CHANNEL_MANAGED_ROOM -> state.activeManagedRoom?.status != "archived"
+                    AccountCacheRepository.CHANNEL_DM -> state.activeDmConversation?.let {
+                        it.state == "accepted" && !it.refuseIncoming
+                    } == true
+                    else -> false
+                }
+                val isPlainChannel = message.channelKind == AccountCacheRepository.CHANNEL_DM
+                val canEditMsg = MessageRevisionPolicy.canEdit(
+                    message = message,
+                    actorId = currentUserId,
+                    nowMs = nowMs,
+                    plain = isPlainChannel,
+                    roomWritable = roomWritable,
+                )
+                val canRecallMsg = MessageRevisionPolicy.canRecall(
+                    message = message,
+                    actorId = currentUserId,
+                    nowMs = nowMs,
+                    roomWritable = roomWritable,
+                )
+                val canReactMsg = state.isAuthenticated &&
+                    roomWritable &&
+                    (message.channelKind == AccountCacheRepository.CHANNEL_ROOM ||
+                        message.channelKind == AccountCacheRepository.CHANNEL_MANAGED_ROOM) &&
+                    message.deliveryState == DeliveryState.SENT &&
+                    !message.recalled &&
+                    !message.unverified
+
                 DiscordMessageRow(
                     message = message,
                     isGrouped = grouped,
                     density = state.messageDensity,
                     displayPrefs = state.chatDisplayPreferences,
                     serverProfile = state.activeServer,
+                    emojiCatalog = state.emojiCatalog,
+                    recentReactionEmojis = state.recentReactionEmojis,
                     currentUserId = currentUserId,
                     currentDisplayName = currentDisplayName,
                     isTouchPlatform = isTouchPlatform,
                     developerMode = state.developerMode,
+                    canEdit = canEditMsg,
+                    canRecall = canRecallMsg,
+                    canReact = canReactMsg,
+                    isEditing = isEditingThis,
+                    editingPrefix = if (isEditingThis) state.editingPrefix else "",
+                    editingParts = if (isEditingThis) state.editingParts else emptyList(),
+                    editingLocks = if (isEditingThis) state.editingLocks else emptyList(),
+                    editingError = if (isEditingThis) state.editingError else null,
+                    editingBusy = isEditingThis && state.editingBusy,
                     lookupReply = { ts -> messagesByTs[ts] },
                     lookupReplyBySeq = { seq -> messagesBySeq[seq] },
                     isHighlighted = message.messageId == highlightedMessageId,
@@ -481,6 +543,15 @@ fun MessageTimeline(
                     },
                     onRetryFailed = { store.retryFailedMessage(message) },
                     onImageClick = store::setPreviewImageUrl,
+                    onStartEdit = { store.startEditingMessage(message) },
+                    onEditPartChange = store::updateEditingPart,
+                    onSaveEdit = store::submitEditingMessage,
+                    onCancelEdit = store::cancelEditingMessage,
+                    onRecall = { store.requestRecallMessage(message) },
+                    onOpenRevisionHistory = { store.openRevisionHistory(message) },
+                    onToggleReaction = { emoji -> store.toggleReaction(message, emoji) },
+                    onOpenReactionPicker = { store.openReactionPicker(message) },
+                    onOpenReactionDetails = { initialEmoji -> store.openReactionDetails(message, initialEmoji) },
                 )
             }
 
@@ -565,12 +636,14 @@ fun MessageTimeline(
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 10.dp + bottomOverlayPadding),
         )
+        }
     }
 }
 
 private data class MessageSheetAction(
     val icon: ImageVector,
     val label: String,
+    val destructive: Boolean = false,
     val onClick: () -> Unit,
 )
 
@@ -586,10 +659,21 @@ private fun DiscordMessageRow(
     density: MessageDensity,
     displayPrefs: ChatDisplayPreferences,
     serverProfile: ServerProfile,
+    emojiCatalog: EmojiCatalogIndex,
+    recentReactionEmojis: List<String>,
     currentUserId: String?,
     currentDisplayName: String,
     isTouchPlatform: Boolean,
     developerMode: Boolean,
+    canEdit: Boolean,
+    canRecall: Boolean,
+    canReact: Boolean,
+    isEditing: Boolean,
+    editingPrefix: String,
+    editingParts: List<String>,
+    editingLocks: List<LockedToken>,
+    editingError: String?,
+    editingBusy: Boolean,
     lookupReply: (Long) -> CachedMessageModel?,
     lookupReplyBySeq: (Long) -> CachedMessageModel?,
     isHighlighted: Boolean,
@@ -600,6 +684,15 @@ private fun DiscordMessageRow(
     onOpenProfile: (CachedMessageModel) -> Unit,
     onRetryFailed: () -> Unit,
     onImageClick: (String) -> Unit,
+    onStartEdit: () -> Unit,
+    onEditPartChange: (Int, String) -> Unit,
+    onSaveEdit: () -> Unit,
+    onCancelEdit: () -> Unit,
+    onRecall: () -> Unit,
+    onOpenRevisionHistory: () -> Unit,
+    onToggleReaction: (String) -> Unit,
+    onOpenReactionPicker: () -> Unit,
+    onOpenReactionDetails: (String?) -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val extended = LocalTwilightExtendedColors.current
@@ -869,58 +962,134 @@ private fun DiscordMessageRow(
                 }
 
                 val shouldFold = remember(message.messageId, identity.displayContent, displayPrefs.foldLongMessages) {
-                    displayPrefs.foldLongMessages && MessageFoldPolicy.shouldFold(identity.displayContent)
+                    !message.recalled && !message.unverified &&
+                        displayPrefs.foldLongMessages && MessageFoldPolicy.shouldFold(identity.displayContent)
                 }
                 var expandedLong by remember(message.messageId) { mutableStateOf(false) }
                 val effectiveContent = if (shouldFold && !expandedLong) {
-                    identity.displayContent.lineSequence().take(5).joinToString("\n").take(260) + "…"
+                    MessageAlertClassifier.plainPreview(identity.displayContent, maxLen = 260)
                 } else {
                     identity.displayContent
                 }
 
-                RichMessageView(
-                    rawContent = effectiveContent,
-                    serverProfile = serverProfile,
-                    collapseCodeBlocksByDefault = displayPrefs.collapseCodeBlocksByDefault,
-                    maskSpoilersByDefault = displayPrefs.maskSpoilersByDefault,
-                    lookupReplyMessage = lookupReply,
-                    lookupReplyBySeq = lookupReplyBySeq,
-                    onJumpToReply = onJumpToReply,
-                    currentUserId = currentUserId,
-                    currentDisplayName = currentDisplayName,
-                    onMentionClick = { mention ->
-                        if (mention.mentionType != "all") {
-                            onMentionUser(mention.payload, mention.display ?: mention.payload)
-                        }
-                    },
-                    onImageClick = onImageClick,
-                )
-
-                if (shouldFold) {
-                    Surface(
-                        onClick = { expandedLong = !expandedLong },
-                        modifier = Modifier.handCursor(),
-                        shape = MaterialTheme.shapes.extraSmall,
-                        color = Color.Transparent,
-                        contentColor = colorScheme.primary,
-                    ) {
+                when {
+                    message.recalled -> {
                         Text(
-                            text = if (expandedLong) {
-                                stringResource(Res.string.message_fold_collapse)
-                            } else {
-                                stringResource(Res.string.message_fold_expand)
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                            text = stringResource(Res.string.chat_recalled_placeholder),
+                            color = colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontStyle = FontStyle.Italic,
                         )
+                    }
+                    message.unverified -> {
+                        Text(
+                            text = stringResource(Res.string.chat_unverified_placeholder),
+                            color = colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontStyle = FontStyle.Italic,
+                        )
+                    }
+                    isEditing -> {
+                        InlineMessageEditor(
+                            prefix = editingPrefix,
+                            parts = editingParts,
+                            locks = editingLocks,
+                            error = editingError,
+                            busy = editingBusy,
+                            isTouchPlatform = isTouchPlatform,
+                            onPartChange = onEditPartChange,
+                            onSave = onSaveEdit,
+                            onCancel = onCancelEdit,
+                        )
+                    }
+                    else -> {
+                        RichMessageView(
+                            rawContent = effectiveContent,
+                            serverProfile = serverProfile,
+                            collapseCodeBlocksByDefault = displayPrefs.collapseCodeBlocksByDefault,
+                            maskSpoilersByDefault = displayPrefs.maskSpoilersByDefault,
+                            lookupReplyMessage = lookupReply,
+                            lookupReplyBySeq = lookupReplyBySeq,
+                            onJumpToReply = onJumpToReply,
+                            currentUserId = currentUserId,
+                            currentDisplayName = currentDisplayName,
+                            onMentionClick = { mention ->
+                                if (mention.mentionType != "all") {
+                                    onMentionUser(mention.payload, mention.display ?: mention.payload)
+                                }
+                            },
+                            onImageClick = onImageClick,
+                            messageId = message.messageId,
+                        )
+
+                        if (message.version > 0) {
+                            Surface(
+                                onClick = onOpenRevisionHistory,
+                                shape = MaterialTheme.shapes.extraSmall,
+                                color = Color.Transparent,
+                                contentColor = colorScheme.onSurfaceVariant,
+                                modifier = Modifier.handCursor(),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 2.dp, vertical = 1.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = TwilightIcons.History,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(12.dp),
+                                    )
+                                    Text(
+                                        text = stringResource(Res.string.chat_edited_tag),
+                                        style = MaterialTheme.typography.labelSmall,
+                                    )
+                                }
+                            }
+                        }
+
+                        if (shouldFold) {
+                            Surface(
+                                onClick = { expandedLong = !expandedLong },
+                                modifier = Modifier.handCursor(),
+                                shape = MaterialTheme.shapes.extraSmall,
+                                color = Color.Transparent,
+                                contentColor = colorScheme.primary,
+                            ) {
+                                Text(
+                                    text = if (expandedLong) {
+                                        stringResource(Res.string.message_fold_collapse)
+                                    } else {
+                                        stringResource(Res.string.message_fold_expand)
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+
+                        if (message.reactions.isNotEmpty() &&
+                            (message.channelKind == AccountCacheRepository.CHANNEL_ROOM ||
+                                message.channelKind == AccountCacheRepository.CHANNEL_MANAGED_ROOM)
+                        ) {
+                            MessageReactionBar(
+                                reactions = message.reactions,
+                                emojiCatalog = emojiCatalog,
+                                currentUserId = currentUserId,
+                                canReact = canReact,
+                                onToggleReaction = onToggleReaction,
+                                onOpenPicker = onOpenReactionPicker,
+                                onOpenDetails = onOpenReactionDetails,
+                            )
+                        }
                     }
                 }
             }
         }
 
         // Desktop native MD3E HorizontalFloatingToolbar quick-action bar on hover
-        if (!isTouchPlatform && isHovered && !showContextMenu) {
+        if (!isTouchPlatform && isHovered && !showContextMenu && !isEditing && !message.recalled && !message.unverified) {
             HorizontalFloatingToolbar(
                 expanded = true,
                 modifier = Modifier
@@ -928,6 +1097,15 @@ private fun DiscordMessageRow(
                     .padding(end = 16.dp)
                     .offset(y = (-14).dp),
             ) {
+                if (canReact) {
+                    TwilightIconButton(
+                        onClick = onOpenReactionPicker,
+                        icon = TwilightIcons.AddReaction,
+                        contentDescription = stringResource(Res.string.chat_action_add_reaction),
+                        compact = true,
+                        iconSize = 16.dp,
+                    )
+                }
                 TwilightIconButton(
                     onClick = onReply,
                     icon = TwilightIcons.Reply,
@@ -935,6 +1113,25 @@ private fun DiscordMessageRow(
                     compact = true,
                     iconSize = 16.dp,
                 )
+                if (canEdit) {
+                    TwilightIconButton(
+                        onClick = onStartEdit,
+                        icon = TwilightIcons.Edit,
+                        contentDescription = stringResource(Res.string.chat_action_edit),
+                        compact = true,
+                        iconSize = 16.dp,
+                    )
+                }
+                if (canRecall) {
+                    TwilightIconButton(
+                        onClick = onRecall,
+                        icon = TwilightIcons.Delete,
+                        contentDescription = stringResource(Res.string.chat_action_recall),
+                        tint = colorScheme.error,
+                        compact = true,
+                        iconSize = 16.dp,
+                    )
+                }
                 TwilightIconButton(
                     onClick = onCopyText,
                     icon = TwilightIcons.ContentCopy,
@@ -961,34 +1158,86 @@ private fun DiscordMessageRow(
                     containerColor = colorScheme.surfaceContainerHigh,
                     shape = MaterialTheme.shapes.medium,
                 ) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(Res.string.chat_reply), color = colorScheme.onSurface) },
-                        leadingIcon = {
-                            Icon(TwilightIcons.Reply, null, tint = colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                        },
-                        modifier = Modifier
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                            .clip(MaterialTheme.shapes.small)
-                            .handCursor(),
-                        onClick = {
-                            showContextMenu = false
-                            onReply()
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(Res.string.action_copy_text), color = colorScheme.onSurface) },
-                        leadingIcon = {
-                            Icon(TwilightIcons.ContentCopy, null, tint = colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                        },
-                        modifier = Modifier
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                            .clip(MaterialTheme.shapes.small)
-                            .handCursor(),
-                        onClick = {
-                            showContextMenu = false
-                            onCopyText()
-                        },
-                    )
+                    if (canReact) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(Res.string.chat_action_add_reaction), color = colorScheme.onSurface) },
+                            leadingIcon = {
+                                Icon(TwilightIcons.AddReaction, null, tint = colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                            },
+                            modifier = Modifier
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                .clip(MaterialTheme.shapes.small)
+                                .handCursor(),
+                            onClick = {
+                                showContextMenu = false
+                                onOpenReactionPicker()
+                            },
+                        )
+                    }
+                    if (!message.recalled && !message.unverified) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(Res.string.chat_reply), color = colorScheme.onSurface) },
+                            leadingIcon = {
+                                Icon(TwilightIcons.Reply, null, tint = colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                            },
+                            modifier = Modifier
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                .clip(MaterialTheme.shapes.small)
+                                .handCursor(),
+                            onClick = {
+                                showContextMenu = false
+                                onReply()
+                            },
+                        )
+                    }
+                    if (canEdit) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(Res.string.chat_action_edit), color = colorScheme.onSurface) },
+                            leadingIcon = {
+                                Icon(TwilightIcons.Edit, null, tint = colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                            },
+                            modifier = Modifier
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                .clip(MaterialTheme.shapes.small)
+                                .handCursor(),
+                            onClick = {
+                                showContextMenu = false
+                                onStartEdit()
+                            },
+                        )
+                    }
+                    if (message.version > 0 && !message.recalled) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(Res.string.chat_revision_history_title), color = colorScheme.onSurface) },
+                            leadingIcon = {
+                                Icon(TwilightIcons.History, null, tint = colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                            },
+                            modifier = Modifier
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                .clip(MaterialTheme.shapes.small)
+                                .handCursor(),
+                            onClick = {
+                                showContextMenu = false
+                                onOpenRevisionHistory()
+                            },
+                        )
+                    }
+                    if (!message.recalled && !message.unverified) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(Res.string.action_copy_text), color = colorScheme.onSurface) },
+                            leadingIcon = {
+                                Icon(TwilightIcons.ContentCopy, null, tint = colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                            },
+                            modifier = Modifier
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                .clip(MaterialTheme.shapes.small)
+                                .handCursor(),
+                            onClick = {
+                                showContextMenu = false
+                                onCopyText()
+                            },
+                        )
+                    }
                     DropdownMenuItem(
                         text = { Text(stringResource(Res.string.action_mention), color = colorScheme.onSurface) },
                         leadingIcon = {
@@ -1003,6 +1252,22 @@ private fun DiscordMessageRow(
                             onMentionUser(message.senderId.orEmpty(), message.senderName)
                         },
                     )
+                    if (canRecall) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(Res.string.chat_action_recall), color = colorScheme.error) },
+                            leadingIcon = {
+                                Icon(TwilightIcons.Delete, null, tint = colorScheme.error, modifier = Modifier.size(18.dp))
+                            },
+                            modifier = Modifier
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                .clip(MaterialTheme.shapes.small)
+                                .handCursor(),
+                            onClick = {
+                                showContextMenu = false
+                                onRecall()
+                            },
+                        )
+                    }
                     if (developerMode) {
                         DropdownMenuItem(
                             text = { Text(stringResource(Res.string.chat_action_copy_message_id), color = colorScheme.primary) },
@@ -1031,23 +1296,45 @@ private fun DiscordMessageRow(
                 shape = MaterialTheme.shapes.extraLarge,
             ) {
                 val replyLabel = stringResource(Res.string.chat_reply)
+                val editLabel = stringResource(Res.string.chat_action_edit)
+                val historyLabel = stringResource(Res.string.chat_revision_history_title)
+                val recallLabel = stringResource(Res.string.chat_action_recall)
                 val copyLabel = stringResource(Res.string.action_copy_text)
                 val mentionLabel = stringResource(Res.string.action_mention)
                 val profileLabel = stringResource(Res.string.chat_action_view_profile)
                 val copyIdLabel = stringResource(Res.string.chat_action_copy_message_id)
                 val replyIcon = TwilightIcons.Reply
+                val editIcon = TwilightIcons.Edit
+                val historyIcon = TwilightIcons.History
+                val deleteIcon = TwilightIcons.Delete
                 val copyIcon = TwilightIcons.ContentCopy
                 val mentionIcon = TwilightIcons.AlternateEmail
                 val peopleIcon = TwilightIcons.People
 
                 val actions = buildList {
-                    add(MessageSheetAction(replyIcon, replyLabel) { showContextMenu = false; onReply() })
-                    add(MessageSheetAction(copyIcon, copyLabel) { showContextMenu = false; onCopyText() })
+                    if (!message.recalled && !message.unverified) {
+                        add(MessageSheetAction(replyIcon, replyLabel) { showContextMenu = false; onReply() })
+                    }
+                    if (canEdit) {
+                        add(MessageSheetAction(editIcon, editLabel) { showContextMenu = false; onStartEdit() })
+                    }
+                    if (message.version > 0 && !message.recalled) {
+                        add(MessageSheetAction(historyIcon, historyLabel) { showContextMenu = false; onOpenRevisionHistory() })
+                    }
+                    if (!message.recalled && !message.unverified) {
+                        add(MessageSheetAction(copyIcon, copyLabel) { showContextMenu = false; onCopyText() })
+                    }
                     add(MessageSheetAction(mentionIcon, mentionLabel) {
                         showContextMenu = false
                         onMentionUser(message.senderId.orEmpty(), message.senderName)
                     })
                     add(MessageSheetAction(peopleIcon, profileLabel) { showContextMenu = false; onOpenProfile(message) })
+                    if (canRecall) {
+                        add(MessageSheetAction(deleteIcon, recallLabel, destructive = true) {
+                            showContextMenu = false
+                            onRecall()
+                        })
+                    }
                     if (developerMode) {
                         add(MessageSheetAction(copyIcon, copyIdLabel) {
                             showContextMenu = false
@@ -1063,6 +1350,22 @@ private fun DiscordMessageRow(
                         .padding(start = 18.dp, end = 18.dp, bottom = 20.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    if (canReact) {
+                        QuickReactionStrip(
+                            recentEmojis = recentReactionEmojis,
+                            emojiCatalog = emojiCatalog,
+                            activeEmoji = ReactionProtocol.currentReactionOf(message.reactions, currentUserId),
+                            onSelectEmoji = { emoji ->
+                                showContextMenu = false
+                                onToggleReaction(emoji)
+                            },
+                            onOpenFullPicker = {
+                                showContextMenu = false
+                                onOpenReactionPicker()
+                            },
+                        )
+                    }
+
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = MaterialTheme.shapes.large,
@@ -1091,7 +1394,14 @@ private fun DiscordMessageRow(
                                 )
                             }
                             Text(
-                                text = identity.displayContent.ifBlank { message.content },
+                                text = when {
+                                    message.recalled -> stringResource(Res.string.chat_recalled_placeholder)
+                                    message.unverified -> stringResource(Res.string.chat_unverified_placeholder)
+                                    else -> MessageAlertClassifier.plainPreview(
+                                        identity.displayContent.ifBlank { message.content },
+                                        maxLen = 120,
+                                    )
+                                },
                                 color = colorScheme.onSurfaceVariant,
                                 style = MaterialTheme.typography.bodySmall,
                                 maxLines = 2,
@@ -1111,13 +1421,14 @@ private fun DiscordMessageRow(
                                     Icon(
                                         imageVector = action.icon,
                                         contentDescription = null,
-                                        tint = colorScheme.primary,
+                                        tint = if (action.destructive) colorScheme.error else colorScheme.primary,
                                         modifier = Modifier.size(20.dp),
                                     )
                                 },
                                 headlineContent = {
                                     Text(
                                         text = action.label,
+                                        color = if (action.destructive) colorScheme.error else colorScheme.onSurface,
                                         style = MaterialTheme.typography.bodyLarge,
                                         fontWeight = FontWeight.Medium,
                                     )

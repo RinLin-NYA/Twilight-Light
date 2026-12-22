@@ -53,6 +53,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
+import moe.asahinahotaru.twilight.light.protocol.alerts.MessageAlertClassifier
 import moe.asahinahotaru.twilight.light.storage.repository.CachedMessageModel
 import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
 import moe.asahinahotaru.twilight.light.ui.kit.LocalUiDensity
@@ -83,7 +84,8 @@ object MessageSearchEngine {
             .asReversed()
             .asSequence()
             .filter { msg ->
-                val matchesQuery = q.isEmpty() || msg.content.lowercase().contains(q)
+                if (msg.recalled || msg.unverified) return@filter false
+                val matchesQuery = q.isEmpty() || MessageAlertClassifier.plainPreview(msg.content, maxLen = 512).lowercase().contains(q)
                 val matchesSender = s.isEmpty() ||
                     msg.senderName.lowercase().contains(s) ||
                     (msg.senderId?.lowercase()?.contains(s) == true)
@@ -279,7 +281,7 @@ fun MessageSearchDialog(
                             },
                             supportingContent = {
                                 Text(
-                                    text = msg.content.replace(Regex("<\\\$SEKAI:Reply:[^>]*>\\s*"), ""),
+                                    text = MessageAlertClassifier.plainPreview(msg.content, maxLen = 140),
                                     color = colorScheme.onSurface,
                                     style = MaterialTheme.typography.bodySmall,
                                     maxLines = 2,

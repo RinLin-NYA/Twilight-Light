@@ -102,6 +102,7 @@ import twilight_light.shared.generated.resources.nav_join_room
 import twilight_light.shared.generated.resources.nav_lobby_managed_rooms
 import twilight_light.shared.generated.resources.nav_my_managed_rooms
 import twilight_light.shared.generated.resources.nav_official_rooms
+import twilight_light.shared.generated.resources.profile_share_card
 import twilight_light.shared.generated.resources.profile_view_action
 import twilight_light.shared.generated.resources.quick_switcher_button
 import twilight_light.shared.generated.resources.server_menu_add
@@ -882,6 +883,23 @@ private fun DirectMessagesSidebarContent(
                 title = "${stringResource(Res.string.nav_friends_section)} (${state.friends.size})",
                 expanded = friendsExpanded,
                 onToggle = { friendsExpanded = !friendsExpanded },
+                actionIcon = if (state.isAuthenticated) TwilightIcons.Share else null,
+                actionDescription = if (state.isAuthenticated) stringResource(Res.string.profile_share_card) else null,
+                onAction = if (state.isAuthenticated) {
+                    {
+                        val selfProfile = state.currentUser?.takeIf { it.id.isNotBlank() }
+                            ?: moe.asahinahotaru.twilight.light.protocol.chatroom.ChatUserProfile(
+                                id = state.activeSlot.accountKey,
+                                displayName = state.activeDisplayName,
+                                authenticated = true,
+                                avatarUrl = state.activeAccountRecord?.avatarUrl,
+                                online = true,
+                            )
+                        store.openProfileCard(selfProfile)
+                    }
+                } else {
+                    null
+                },
             )
             TwilightAnimatedVisibility(visible = friendsExpanded, expandVertically = true, fast = true) {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {

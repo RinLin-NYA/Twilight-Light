@@ -53,6 +53,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
+import coil3.size.Size
 import moe.asahinahotaru.twilight.light.auth.model.AccountSlotId
 import moe.asahinahotaru.twilight.light.auth.model.AccountType
 import moe.asahinahotaru.twilight.light.config.ServerProfile
@@ -62,14 +65,17 @@ import moe.asahinahotaru.twilight.light.protocol.alerts.RoomInputKind
 import moe.asahinahotaru.twilight.light.protocol.alerts.RoomLinkParser
 import moe.asahinahotaru.twilight.light.protocol.rooms.ServerConnectivityResult
 import moe.asahinahotaru.twilight.light.protocol.rooms.VisibilityConsentRequirement
+import moe.asahinahotaru.twilight.light.renderer.parser.SekaiResourceResolver
 import moe.asahinahotaru.twilight.light.storage.repository.AccountSlotRecord
 import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
 import moe.asahinahotaru.twilight.light.ui.kit.TwilightAnimatedVisibility
 import moe.asahinahotaru.twilight.light.ui.kit.TwilightBannerTone
 import moe.asahinahotaru.twilight.light.ui.kit.TwilightButtonDefaults
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightCompactActionChip
 import moe.asahinahotaru.twilight.light.ui.kit.TwilightIconButton
 import moe.asahinahotaru.twilight.light.ui.kit.TwilightIconButtonStyle
 import moe.asahinahotaru.twilight.light.ui.kit.TwilightInlineBanner
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightLoadingIndicator
 import moe.asahinahotaru.twilight.light.ui.kit.TwilightSegmentedListGroup
 import moe.asahinahotaru.twilight.light.ui.kit.TwilightSegmentedListItem
 import moe.asahinahotaru.twilight.light.ui.kit.TwilightSelectableSegmentedListItem
@@ -93,6 +99,9 @@ import twilight_light.shared.generated.resources.auth_signing_in
 import twilight_light.shared.generated.resources.image_download
 import twilight_light.shared.generated.resources.image_reset_view
 import twilight_light.shared.generated.resources.image_rotate
+import twilight_light.shared.generated.resources.image_save_original
+import twilight_light.shared.generated.resources.image_view_original
+import twilight_light.shared.generated.resources.image_viewing_original
 import twilight_light.shared.generated.resources.image_zoom_in
 import twilight_light.shared.generated.resources.image_zoom_out
 import twilight_light.shared.generated.resources.managed_create_room
@@ -980,18 +989,39 @@ fun VisibilityConsentDialog(
 @Composable
 fun FullscreenImagePreviewDialog(
     imageUrl: String,
+    saveBusy: Boolean = false,
+    onSaveOriginal: ((String) -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val uriHandler = LocalUriHandler.current
+    val platformContext = LocalPlatformContext.current
     var scale by remember(imageUrl) { mutableStateOf(1f) }
     var rotation by remember(imageUrl) { mutableStateOf(0f) }
     var offset by remember(imageUrl) { mutableStateOf(Offset.Zero) }
-    val viewerUrl = remember(imageUrl) {
-        if ("/images/" in imageUrl && "?" !in imageUrl) "$imageUrl?preview=1&w=1600" else imageUrl
+    var showingOriginal by remember(imageUrl) { mutableStateOf(false) }
+    var originalLoading by remember(imageUrl) { mutableStateOf(false) }
+    var originalReady by remember(imageUrl) { mutableStateOf(false) }
+
+    val originalUrl = remember(imageUrl) {
+        SekaiResourceResolver.resolveOriginalImageUrl(imageUrl)
     }
-    val downloadUrl = remember(imageUrl) {
-        if ("/images/" in imageUrl && "?" !in imageUrl) "$imageUrl?download=1" else imageUrl
+    val previewUrl = remember(imageUrl) {
+        SekaiResourceResolver.resolvePreviewImageUrl(imageUrl, width = 1600)
+    }
+    val hasDistinctOriginal = previewUrl != originalUrl
+    val downloadUrl = originalUrl
+
+    val previewRequest = remember(platformContext, previewUrl) {
+        ImageRequest.Builder(platformContext)
+            .data(previewUrl)
+            .build()
+    }
+    val originalRequest = remember(platformContext, originalUrl) {
+        ImageRequest.Builder(platformContext)
+            .data(originalUrl)
+            .size(Size.ORIGINAL)
+            .build()
     }
 
     Dialog(
@@ -1024,20 +1054,54 @@ fun FullscreenImagePreviewDialog(
                 .padding(24.dp),
             contentAlignment = Alignment.Center,
         ) {
-            AsyncImage(
-                model = viewerUrl,
-                contentDescription = imageUrl,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        scaleX = scale
-                        scaleY = scale
-                        rotationZ = rotation
-                        translationX = offset.x
-                        translationY = offset.y
+            val transformModifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                    rotationZ = rotation
+                    translationX = offset.x
+                    translationY = offset.y
+                }
+
+            // Keep preview visible until the full-resolution original finishes decoding
+            if (!showingOriginal || !hasDistinctOriginal || !originalReady) {
+                AsyncImage(
+                    model = if (hasDistinctOriginal) previewRequest else originalRequest,
+                    contentDescription = imageUrl,
+                    contentScale = ContentScale.Fit,
+                    modifier = transformModifier,
+                )
+            }
+            if (showingOriginal && hasDistinctOriginal) {
+                AsyncImage(
+                    model = originalRequest,
+                    contentDescription = imageUrl,
+                    contentScale = ContentScale.Fit,
+                    onLoading = {
+                        originalLoading = true
                     },
-            )
+                    onSuccess = {
+                        originalLoading = false
+                        originalReady = true
+                    },
+                    onError = {
+                        originalLoading = false
+                        originalReady = false
+                    },
+                    modifier = transformModifier,
+                )
+            }
+
+            if (originalLoading) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 12.dp),
+                ) {
+                    TwilightLoadingIndicator(size = 24.dp)
+                }
+            }
 
             HorizontalFloatingToolbar(
                 expanded = true,
@@ -1078,18 +1142,49 @@ fun FullscreenImagePreviewDialog(
                     contentDescription = stringResource(Res.string.image_reset_view),
                     compact = true,
                 )
-                TwilightIconButton(
-                    onClick = {
-                        try {
-                            uriHandler.openUri(downloadUrl)
-                        } catch (_: Exception) {
-                            // Ignore unhandled system URI schemes
-                        }
-                    },
-                    icon = TwilightIcons.Download,
-                    contentDescription = stringResource(Res.string.image_download),
-                    compact = true,
-                )
+                if (hasDistinctOriginal) {
+                    TwilightCompactActionChip(
+                        label = stringResource(
+                            if (showingOriginal) Res.string.image_viewing_original else Res.string.image_view_original,
+                        ),
+                        icon = TwilightIcons.HighQuality,
+                        selected = showingOriginal,
+                        onClick = {
+                            val next = !showingOriginal
+                            showingOriginal = next
+                            if (!next) {
+                                originalLoading = false
+                            } else if (!originalReady) {
+                                originalLoading = true
+                            }
+                        },
+                    )
+                }
+                if (saveBusy) {
+                    Box(
+                        modifier = Modifier.size(34.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        TwilightLoadingIndicator(size = 18.dp)
+                    }
+                } else {
+                    TwilightIconButton(
+                        onClick = {
+                            if (onSaveOriginal != null) {
+                                onSaveOriginal(originalUrl)
+                            } else {
+                                try {
+                                    uriHandler.openUri(downloadUrl)
+                                } catch (_: Exception) {
+                                    // Ignore unhandled system URI schemes
+                                }
+                            }
+                        },
+                        icon = TwilightIcons.Download,
+                        contentDescription = stringResource(Res.string.image_save_original),
+                        compact = true,
+                    )
+                }
                 TwilightIconButton(
                     onClick = onDismiss,
                     icon = TwilightIcons.Close,
