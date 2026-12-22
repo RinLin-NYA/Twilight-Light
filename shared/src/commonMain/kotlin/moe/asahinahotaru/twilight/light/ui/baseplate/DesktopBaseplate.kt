@@ -131,7 +131,7 @@ fun DesktopBaseplate(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(colorScheme.surfaceContainerLowest)
+            .background(colorScheme.surfaceContainer)
             .safeDrawingPadding()
             .padding(top = 8.dp, bottom = 8.dp, end = 12.dp),
     ) {
@@ -400,6 +400,7 @@ internal fun ChatCardSurface(
                     scrollRegistry = scrollRegistry,
                     isTouchPlatform = isTouchPlatform,
                     bottomOverlayPadding = composerOverlayDp,
+                    onOpenNavDrawer = onOpenNavDrawer,
                     modifier = Modifier.fillMaxSize(),
                 )
 

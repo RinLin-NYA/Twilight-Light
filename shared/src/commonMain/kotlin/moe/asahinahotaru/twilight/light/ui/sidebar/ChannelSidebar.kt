@@ -9,9 +9,11 @@
  */
 package moe.asahinahotaru.twilight.light.ui.sidebar
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,8 +26,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
@@ -35,10 +37,13 @@ import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.Badge
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -56,6 +61,9 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -67,8 +75,10 @@ import moe.asahinahotaru.twilight.light.domain.state.WorkspaceSection
 import moe.asahinahotaru.twilight.light.protocol.chatroom.RoomConnectionState
 import moe.asahinahotaru.twilight.light.protocol.connection.RoomConnectionPool
 import moe.asahinahotaru.twilight.light.protocol.voice.VoiceMemberSnapshot
+import moe.asahinahotaru.twilight.light.ui.chat.resolvePeerAvatarUrl
 import moe.asahinahotaru.twilight.light.ui.components.UserAvatar
 import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
+import moe.asahinahotaru.twilight.light.ui.kit.LocalUiDensity
 import moe.asahinahotaru.twilight.light.ui.kit.TwilightAnimatedVisibility
 import moe.asahinahotaru.twilight.light.ui.kit.TwilightCompactActionChip
 import moe.asahinahotaru.twilight.light.ui.kit.TwilightIconButton
@@ -76,6 +86,7 @@ import moe.asahinahotaru.twilight.light.ui.kit.TwilightStatusBadge
 import moe.asahinahotaru.twilight.light.ui.kit.animateTwilightColorAsState
 import moe.asahinahotaru.twilight.light.ui.kit.animateTwilightFloatAsState
 import moe.asahinahotaru.twilight.light.ui.kit.handCursor
+import moe.asahinahotaru.twilight.light.ui.kit.twilightMorphingShape
 import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightExtendedColors
 import org.jetbrains.compose.resources.stringResource
 import twilight_light.shared.generated.resources.Res
@@ -90,6 +101,7 @@ import twilight_light.shared.generated.resources.dm_open_chat
 import twilight_light.shared.generated.resources.dm_reject
 import twilight_light.shared.generated.resources.dm_search_action
 import twilight_light.shared.generated.resources.dm_search_people_hint
+import twilight_light.shared.generated.resources.dm_search_people_short_hint
 import twilight_light.shared.generated.resources.dm_unhide_conversation
 import twilight_light.shared.generated.resources.managed_create_room
 import twilight_light.shared.generated.resources.managed_room_invite_join_title
@@ -105,6 +117,7 @@ import twilight_light.shared.generated.resources.nav_official_rooms
 import twilight_light.shared.generated.resources.profile_share_card
 import twilight_light.shared.generated.resources.profile_view_action
 import twilight_light.shared.generated.resources.quick_switcher_button
+import twilight_light.shared.generated.resources.quick_switcher_button_touch
 import twilight_light.shared.generated.resources.server_menu_add
 import twilight_light.shared.generated.resources.server_menu_edit
 import twilight_light.shared.generated.resources.server_menu_refresh
@@ -121,9 +134,11 @@ fun ChannelSidebar(
     store: TwilightAppStore,
     bottomDockPadding: Dp,
     onCloseMobileDrawer: (() -> Unit)?,
+    isEdgeToEdgeDrawer: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val isTouch = LocalUiDensity.current.isTouch || onCloseMobileDrawer != null
     val isDmMode = state.workspaceSection == WorkspaceSection.DIRECT_MESSAGES
 
     Surface(
@@ -292,7 +307,9 @@ fun ChannelSidebar(
                         modifier = Modifier.size(16.dp),
                     )
                     Text(
-                        text = stringResource(Res.string.quick_switcher_button),
+                        text = stringResource(
+                            if (isTouch) Res.string.quick_switcher_button_touch else Res.string.quick_switcher_button,
+                        ),
                         style = MaterialTheme.typography.labelMedium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -363,7 +380,8 @@ private fun ServerRoomsSidebarContent(
                         val joinedThisVoice = state.voice.joined && state.voice.roomId == room.id
                         val unreadCount = state.roomUnreadCounts[channelKey] ?: 0
                         val isPinnedWatch = channelKey in state.pinnedWatchChannels
-                        val isConnectedWatch = state.roomConnectionStates[channelKey] == RoomConnectionState.CONNECTED
+                        val isConnectedWatch = state.roomConnectionStates[channelKey] == RoomConnectionState.CONNECTED ||
+                            (selected && state.connectionState == RoomConnectionState.CONNECTED)
                         ChannelEntryRow(
                             icon = TwilightIcons.Hash,
                             label = room.name,
@@ -426,7 +444,8 @@ private fun ServerRoomsSidebarContent(
                         val joinedThisVoice = state.voice.joined && state.voice.roomId == room.id
                         val unreadCount = state.roomUnreadCounts[channelKey] ?: 0
                         val isPinnedWatch = channelKey in state.pinnedWatchChannels
-                        val isConnectedWatch = state.roomConnectionStates[channelKey] == RoomConnectionState.CONNECTED
+                        val isConnectedWatch = state.roomConnectionStates[channelKey] == RoomConnectionState.CONNECTED ||
+                            (selected && state.connectionState == RoomConnectionState.CONNECTED)
                         ChannelEntryRow(
                             icon = TwilightIcons.Hash,
                             label = room.name,
@@ -474,16 +493,16 @@ private fun ServerRoomsSidebarContent(
                                 room.id == state.activeManagedRoomId
                             val isPrivate = room.joinPolicy != "open"
                             val unreadCount = state.roomUnreadCounts[channelKey] ?: 0
-                            val isPinnedWatch = channelKey in state.pinnedWatchChannels
-                            val isConnectedWatch = state.roomConnectionStates[channelKey] == RoomConnectionState.CONNECTED
+                            val isConnectedWatch = state.roomConnectionStates[channelKey] == RoomConnectionState.CONNECTED ||
+                                (selected && state.connectionState == RoomConnectionState.CONNECTED)
                             ChannelEntryRow(
                                 icon = if (isPrivate) TwilightIcons.Lock else TwilightIcons.Hash,
                                 label = room.name,
                                 selected = selected,
                                 unreadCount = unreadCount,
-                                isPinnedWatch = isPinnedWatch,
+                                isPinnedWatch = false,
                                 isConnectedWatch = isConnectedWatch,
-                                onTogglePinWatch = { store.togglePinWatchChannel(channelKey) },
+                                onTogglePinWatch = null,
                                 onClick = {
                                     if (state.workspaceSection != WorkspaceSection.MANAGED_ROOMS) {
                                         store.selectWorkspaceSection(WorkspaceSection.MANAGED_ROOMS)
@@ -524,20 +543,20 @@ private fun ServerRoomsSidebarContent(
             }
         }
 
-        // Public Lobby Managed Rooms category
-        if (state.lobbyManagedRooms.isNotEmpty()) {
+        // Public Lobby Managed Rooms category (count only unjoined discoverable rooms)
+        val joinedManagedIds = state.myManagedRooms.mapTo(HashSet()) { it.id }
+        val discoverableLobbyRooms = state.lobbyManagedRooms.filterNot { it.id in joinedManagedIds }
+        if (discoverableLobbyRooms.isNotEmpty()) {
             item(key = "cat-lobby") {
                 Spacer(modifier = Modifier.height(6.dp))
                 CategoryHeaderRow(
-                    title = "${stringResource(Res.string.nav_lobby_managed_rooms)} (${state.lobbyManagedRooms.size})",
+                    title = "${stringResource(Res.string.nav_lobby_managed_rooms)} (${discoverableLobbyRooms.size})",
                     expanded = lobbyExpanded,
                     onToggle = { lobbyExpanded = !lobbyExpanded },
                 )
                 TwilightAnimatedVisibility(visible = lobbyExpanded, expandVertically = true, fast = true) {
-                    val joinedIds = state.myManagedRooms.map { it.id }.toSet()
-                    val lobbyEntries = state.lobbyManagedRooms.filterNot { it.id in joinedIds }
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        for (room in lobbyEntries) {
+                        for (room in discoverableLobbyRooms) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -586,6 +605,7 @@ private fun ServerRoomsSidebarContent(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DirectMessagesSidebarContent(
     state: TwilightUiState,
@@ -596,6 +616,7 @@ private fun DirectMessagesSidebarContent(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val extended = LocalTwilightExtendedColors.current
+    val isCompactDrawer = LocalUiDensity.current.isTouch || onCloseMobileDrawer != null
     var friendsExpanded by rememberSaveable { mutableStateOf(true) }
     var dmsExpanded by rememberSaveable { mutableStateOf(true) }
 
@@ -651,9 +672,9 @@ private fun DirectMessagesSidebarContent(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 12.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                        .padding(start = 10.dp, end = 5.dp, top = 5.dp, bottom = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Icon(
                         imageVector = TwilightIcons.PersonAdd,
@@ -676,7 +697,13 @@ private fun DirectMessagesSidebarContent(
                     Box(modifier = Modifier.weight(1f)) {
                         if (searchState.text.isEmpty()) {
                             Text(
-                                text = stringResource(Res.string.dm_search_people_hint),
+                                text = stringResource(
+                                    if (isCompactDrawer) {
+                                        Res.string.dm_search_people_short_hint
+                                    } else {
+                                        Res.string.dm_search_people_hint
+                                    },
+                                ),
                                 color = colorScheme.onSurfaceVariant,
                                 style = MaterialTheme.typography.bodySmall,
                                 maxLines = 1,
@@ -769,26 +796,33 @@ private fun DirectMessagesSidebarContent(
             }
         }
 
-        // Native M3 FilterChip DM tabs (Chats / Requests / Hidden)
+        // Unified M3E SingleChoiceSegmentedButtonRow DM tabs (Chats / Requests / Hidden)
         item(key = "dm-filter-tabs") {
             val filterOptions = listOf(
                 Triple("chats", stringResource(Res.string.dm_filter_chats), activeDms.size),
                 Triple("requests", stringResource(Res.string.dm_filter_requests), requestDms.size),
                 Triple("hidden", stringResource(Res.string.dm_filter_hidden), hiddenDms.size),
             )
-            LazyRow(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            SingleChoiceSegmentedButtonRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 2.dp, vertical = 2.dp),
             ) {
-                items(filterOptions, key = { it.first }) { (key, label, count) ->
-                    FilterChip(
-                        selected = dmFilter == key,
+                filterOptions.forEachIndexed { idx, (key, label, count) ->
+                    val selected = dmFilter == key
+                    SegmentedButton(
+                        selected = selected,
                         onClick = { dmFilter = key },
-                        shape = CircleShape,
+                        shape = SegmentedButtonDefaults.itemShape(index = idx, count = filterOptions.size),
+                        icon = {},
+                        modifier = Modifier.handCursor(),
                         label = {
                             Text(
-                                text = if (count > 0) "$label ($count)" else label,
+                                text = if (count > 0) "$label $count" else label,
                                 style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         },
                     )
@@ -831,9 +865,19 @@ private fun DirectMessagesSidebarContent(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
+                                val resolvedAvatar = remember(
+                                    conv.peer,
+                                    state.friends,
+                                    state.socialSearchResults,
+                                    state.onlineMembers,
+                                    state.offlineMembers,
+                                    state.messages,
+                                ) {
+                                    resolvePeerAvatarUrl(conv.peer, state)
+                                }
                                 UserAvatar(
                                     displayName = conv.peer.displayName.ifBlank { conv.peer.id },
-                                    avatarUrl = conv.peer.avatarUrl,
+                                    avatarUrl = resolvedAvatar,
                                     size = 30.dp,
                                     containerColor = if (selected) colorScheme.primary else colorScheme.surfaceContainerHigh,
                                     contentColor = if (selected) colorScheme.onPrimary else colorScheme.onSurface,
@@ -1041,6 +1085,7 @@ private fun CategoryHeaderRow(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChannelEntryRow(
     icon: ImageVector,
@@ -1056,6 +1101,7 @@ private fun ChannelEntryRow(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val extended = LocalTwilightExtendedColors.current
+    var showContextMenu by remember { mutableStateOf(false) }
     val bgColor by animateTwilightColorAsState(
         targetValue = if (selected) colorScheme.secondaryContainer else Color.Transparent,
         fast = true,
@@ -1069,75 +1115,133 @@ private fun ChannelEntryRow(
         fast = true,
     )
 
-    Surface(
-        onClick = onClick,
-        modifier = Modifier
-            .fillMaxWidth()
-            .handCursor(),
-        shape = CircleShape,
-        color = bgColor,
-        contentColor = contentTint,
-    ) {
-        Row(
+    Box(modifier = Modifier.fillMaxWidth()) {
+        Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                modifier = Modifier.size(17.dp),
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = if (selected || unreadCount > 0) FontWeight.SemiBold else FontWeight.Normal,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            if (isConnectedWatch && !selected) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(extended.online),
+                .clip(CircleShape)
+                .handCursor()
+                .then(
+                    if (onTogglePinWatch != null) {
+                        Modifier.pointerInput(onTogglePinWatch) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
+                                        showContextMenu = true
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Modifier
+                    },
                 )
-            }
-            if (unreadCount > 0) {
-                Badge(
-                    containerColor = colorScheme.error,
-                    contentColor = colorScheme.onError,
-                ) {
-                    Text(if (unreadCount > 99) "99+" else unreadCount.toString())
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = if (onTogglePinWatch != null) {
+                        { showContextMenu = true }
+                    } else {
+                        null
+                    },
+                ),
+            shape = CircleShape,
+            color = bgColor,
+            contentColor = contentTint,
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    modifier = Modifier.size(17.dp),
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = if (selected || unreadCount > 0) FontWeight.SemiBold else FontWeight.Normal,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (isConnectedWatch) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(extended.online),
+                    )
+                }
+                if (unreadCount > 0) {
+                    Badge(
+                        containerColor = colorScheme.error,
+                        contentColor = colorScheme.onError,
+                    ) {
+                        Text(if (unreadCount > 99) "99+" else unreadCount.toString())
+                    }
+                }
+                if (trailingBadge != null) {
+                    TwilightStatusBadge(
+                        text = trailingBadge,
+                        icon = TwilightIcons.VolumeUp,
+                        containerColor = trailingBadgeColor.copy(alpha = 0.2f),
+                        contentColor = trailingBadgeColor,
+                        shape = CircleShape,
+                    )
+                }
+                if (onTogglePinWatch != null && isPinnedWatch) {
+                    TwilightIconButton(
+                        onClick = onTogglePinWatch,
+                        icon = TwilightIcons.Keep,
+                        contentDescription = stringResource(Res.string.sidebar_unpin_room_watch),
+                        compact = true,
+                        iconSize = 14.dp,
+                        tint = colorScheme.primary,
+                    )
                 }
             }
-            if (trailingBadge != null) {
-                TwilightStatusBadge(
-                    text = trailingBadge,
-                    icon = TwilightIcons.VolumeUp,
-                    containerColor = trailingBadgeColor.copy(alpha = 0.2f),
-                    contentColor = trailingBadgeColor,
-                    shape = CircleShape,
-                )
-            }
-            if (onTogglePinWatch != null) {
-                TwilightIconButton(
-                    onClick = onTogglePinWatch,
-                    icon = TwilightIcons.Keep,
-                    contentDescription = if (isPinnedWatch) {
-                        stringResource(Res.string.sidebar_unpin_room_watch)
-                    } else {
-                        stringResource(Res.string.sidebar_pin_room_watch)
+        }
+
+        if (onTogglePinWatch != null) {
+            DropdownMenu(
+                expanded = showContextMenu,
+                onDismissRequest = { showContextMenu = false },
+                shape = MaterialTheme.shapes.medium,
+                containerColor = colorScheme.surfaceContainerHigh,
+            ) {
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = stringResource(
+                                if (isPinnedWatch) {
+                                    Res.string.sidebar_unpin_room_watch
+                                } else {
+                                    Res.string.sidebar_pin_room_watch
+                                },
+                            ),
+                            color = colorScheme.onSurface,
+                        )
                     },
-                    compact = true,
-                    iconSize = 14.dp,
-                    tint = if (isPinnedWatch) {
-                        colorScheme.primary
-                    } else {
-                        colorScheme.onSurfaceVariant.copy(alpha = 0.42f)
+                    leadingIcon = {
+                        Icon(
+                            imageVector = TwilightIcons.Keep,
+                            contentDescription = null,
+                            tint = if (isPinnedWatch) colorScheme.primary else colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                    modifier = Modifier
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                        .clip(MaterialTheme.shapes.small)
+                        .handCursor(),
+                    onClick = {
+                        showContextMenu = false
+                        onTogglePinWatch()
                     },
                 )
             }

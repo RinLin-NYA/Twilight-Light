@@ -21,8 +21,10 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -37,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -55,6 +58,7 @@ import twilight_light.shared.generated.resources.Res
 import twilight_light.shared.generated.resources.action_close
 import twilight_light.shared.generated.resources.member_guest_badge
 import twilight_light.shared.generated.resources.member_mobile_badge
+import twilight_light.shared.generated.resources.members_header_online_total
 import twilight_light.shared.generated.resources.members_offline_header
 import twilight_light.shared.generated.resources.members_online_header
 import twilight_light.shared.generated.resources.nav_members
@@ -71,19 +75,31 @@ fun MemberSidebar(
     onMentionMember: (ChatUserProfile) -> Unit,
     memberListStyle: MemberListStyle = MemberListStyle.EXPRESSIVE_CARDS,
     onCloseOverlay: (() -> Unit)? = null,
+    isEdgeToEdgeDrawer: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val useCards = memberListStyle == MemberListStyle.EXPRESSIVE_CARDS
+    val totalMembersCount = onlineMembers.size + offlineMembers.size
 
     Surface(
         modifier = modifier.fillMaxHeight(),
-        shape = MaterialTheme.shapes.large,
+        shape = if (isEdgeToEdgeDrawer) RectangleShape else MaterialTheme.shapes.large,
         color = colorScheme.surfaceContainerLow,
         contentColor = colorScheme.onSurface,
         tonalElevation = 0.dp,
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(
+                    if (isEdgeToEdgeDrawer) {
+                        Modifier.statusBarsPadding().navigationBarsPadding()
+                    } else {
+                        Modifier
+                    },
+                ),
+        ) {
             if (onCloseOverlay != null) {
                 Row(
                     modifier = Modifier
@@ -94,10 +110,17 @@ fun MemberSidebar(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = "${stringResource(Res.string.nav_members)} (${onlineMembers.size})",
+                        text = if (offlineMembers.isNotEmpty()) {
+                            stringResource(Res.string.members_header_online_total, onlineMembers.size, totalMembersCount)
+                        } else {
+                            "${stringResource(Res.string.nav_members)} (${onlineMembers.size})"
+                        },
                         color = colorScheme.onSurface,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
                     TwilightIconButton(
                         onClick = onCloseOverlay,

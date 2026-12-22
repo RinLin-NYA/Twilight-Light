@@ -29,6 +29,7 @@ import twilight_light.shared.generated.resources.ic_ms_chevron_left
 import twilight_light.shared.generated.resources.ic_ms_chevron_right
 import twilight_light.shared.generated.resources.ic_ms_cleaning_services
 import twilight_light.shared.generated.resources.ic_ms_close
+import twilight_light.shared.generated.resources.ic_ms_code
 import twilight_light.shared.generated.resources.ic_ms_content_copy
 import twilight_light.shared.generated.resources.ic_ms_crop_square
 import twilight_light.shared.generated.resources.ic_ms_delete
@@ -41,6 +42,10 @@ import twilight_light.shared.generated.resources.ic_ms_expand_more
 import twilight_light.shared.generated.resources.ic_ms_filter_none
 import twilight_light.shared.generated.resources.ic_ms_fit_screen
 import twilight_light.shared.generated.resources.ic_ms_folder_zip
+import twilight_light.shared.generated.resources.ic_ms_format_bold
+import twilight_light.shared.generated.resources.ic_ms_format_italic
+import twilight_light.shared.generated.resources.ic_ms_format_quote
+import twilight_light.shared.generated.resources.ic_ms_format_strikethrough
 import twilight_light.shared.generated.resources.ic_ms_group
 import twilight_light.shared.generated.resources.ic_ms_hd
 import twilight_light.shared.generated.resources.ic_ms_headphones
@@ -81,6 +86,7 @@ import twilight_light.shared.generated.resources.ic_ms_theater_comedy
 import twilight_light.shared.generated.resources.ic_ms_translate
 import twilight_light.shared.generated.resources.ic_ms_undo
 import twilight_light.shared.generated.resources.ic_ms_video_file
+import twilight_light.shared.generated.resources.ic_ms_visibility_off
 import twilight_light.shared.generated.resources.ic_ms_volume_off
 import twilight_light.shared.generated.resources.ic_ms_volume_up
 import twilight_light.shared.generated.resources.ic_ms_zoom_in
@@ -165,4 +171,10 @@ object TwilightIcons {
     val AddReaction: ImageVector @Composable get() = vectorResource(Res.drawable.ic_ms_add_reaction)
     val Share: ImageVector @Composable get() = vectorResource(Res.drawable.ic_ms_share)
     val HighQuality: ImageVector @Composable get() = vectorResource(Res.drawable.ic_ms_hd)
+    val FormatBold: ImageVector @Composable get() = vectorResource(Res.drawable.ic_ms_format_bold)
+    val FormatItalic: ImageVector @Composable get() = vectorResource(Res.drawable.ic_ms_format_italic)
+    val FormatStrikethrough: ImageVector @Composable get() = vectorResource(Res.drawable.ic_ms_format_strikethrough)
+    val VisibilityOff: ImageVector @Composable get() = vectorResource(Res.drawable.ic_ms_visibility_off)
+    val Code: ImageVector @Composable get() = vectorResource(Res.drawable.ic_ms_code)
+    val FormatQuote: ImageVector @Composable get() = vectorResource(Res.drawable.ic_ms_format_quote)
 }

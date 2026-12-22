@@ -15,14 +15,18 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilledTonalIconToggleButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -30,6 +34,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,6 +48,9 @@ import androidx.compose.ui.unit.dp
 import moe.asahinahotaru.twilight.light.domain.state.SettingsTab
 import moe.asahinahotaru.twilight.light.domain.state.TwilightAppStore
 import moe.asahinahotaru.twilight.light.domain.state.TwilightUiState
+import moe.asahinahotaru.twilight.light.domain.state.WorkspaceSection
+import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatUserProfile
+import moe.asahinahotaru.twilight.light.protocol.chatroom.RoomConnectionState
 import moe.asahinahotaru.twilight.light.ui.components.UserAvatar
 import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
 import moe.asahinahotaru.twilight.light.ui.kit.LocalUiDensity
@@ -55,8 +65,13 @@ import moe.asahinahotaru.twilight.light.ui.kit.twilightMorphingShape
 import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightExtendedColors
 import org.jetbrains.compose.resources.stringResource
 import twilight_light.shared.generated.resources.Res
+import twilight_light.shared.generated.resources.auth_switch_account
 import twilight_light.shared.generated.resources.nav_settings
+import twilight_light.shared.generated.resources.profile_view_action
 import twilight_light.shared.generated.resources.status_guest_mode
+import twilight_light.shared.generated.resources.visibility_hidden
+import twilight_light.shared.generated.resources.visibility_offline
+import twilight_light.shared.generated.resources.visibility_online
 import twilight_light.shared.generated.resources.voice_audio_settings
 import twilight_light.shared.generated.resources.voice_connected_title
 import twilight_light.shared.generated.resources.voice_daily_remaining
@@ -207,7 +222,7 @@ fun AccountAndVoiceDock(
                 bottomStart = 20.dp,
                 bottomEnd = 20.dp,
             ),
-            color = colorScheme.surfaceContainerHigh,
+            color = colorScheme.surfaceContainerLow,
             contentColor = colorScheme.onSurface,
             shadowElevation = 0.dp,
         ) {
@@ -218,60 +233,204 @@ fun AccountAndVoiceDock(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                // Clickable profile pill -> Account Switcher
-                Surface(
-                    onClick = { store.setShowAccountSwitcherDialog(true) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .handCursor(),
-                    shape = CircleShape,
-                    color = Color.Transparent,
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                // Clickable profile pill -> Presence visibility & Account menu (or Account Switcher for guests)
+                var showAccountMenu by remember { mutableStateOf(false) }
+                val canChangeVisibility = state.isAuthenticated &&
+                    state.workspaceSection != WorkspaceSection.DIRECT_MESSAGES &&
+                    state.connectionState == RoomConnectionState.CONNECTED
+                val visibilityLabel = when (state.roomVisibility) {
+                    "offline" -> stringResource(Res.string.visibility_offline)
+                    "hidden" -> stringResource(Res.string.visibility_hidden)
+                    else -> stringResource(Res.string.visibility_online)
+                }
+                val statusDotColor = when {
+                    !state.isAuthenticated -> extended.idle
+                    state.roomVisibility == "offline" -> colorScheme.outline
+                    state.roomVisibility == "hidden" -> colorScheme.surfaceContainerLow
+                    else -> extended.online
+                }
+
+                Box(modifier = Modifier.weight(1f)) {
+                    Surface(
+                        onClick = {
+                            if (state.isAuthenticated) {
+                                showAccountMenu = true
+                            } else {
+                                store.setShowAccountSwitcherDialog(true)
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .handCursor(),
+                        shape = CircleShape,
+                        color = Color.Transparent,
                     ) {
-                        Box(modifier = Modifier.size(34.dp)) {
-                            UserAvatar(
-                                displayName = state.activeDisplayName,
-                                avatarUrl = state.currentUser?.avatarUrl ?: state.activeAccountRecord?.avatarUrl,
-                                size = 34.dp,
-                                containerColor = if (state.isAuthenticated) {
-                                    colorScheme.primary
-                                } else {
-                                    colorScheme.surfaceContainerHighest
-                                },
-                                contentColor = if (state.isAuthenticated) {
-                                    colorScheme.onPrimary
-                                } else {
-                                    colorScheme.onSurface
-                                },
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .size(11.dp)
-                                    .clip(CircleShape)
-                                    .background(if (state.isAuthenticated) extended.online else extended.idle)
-                                    .border(2.dp, colorScheme.surfaceContainerHigh, CircleShape),
-                            )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box(modifier = Modifier.size(34.dp)) {
+                                UserAvatar(
+                                    displayName = state.activeDisplayName,
+                                    avatarUrl = state.currentUser?.avatarUrl ?: state.activeAccountRecord?.avatarUrl,
+                                    size = 34.dp,
+                                    containerColor = if (state.isAuthenticated) {
+                                        colorScheme.primary
+                                    } else {
+                                        colorScheme.surfaceContainerHighest
+                                    },
+                                    contentColor = if (state.isAuthenticated) {
+                                        colorScheme.onPrimary
+                                    } else {
+                                        colorScheme.onSurface
+                                    },
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .size(11.dp)
+                                        .clip(CircleShape)
+                                        .background(statusDotColor)
+                                        .border(
+                                            width = 2.dp,
+                                            color = if (state.isAuthenticated && state.roomVisibility == "hidden") {
+                                                colorScheme.outline
+                                            } else {
+                                                colorScheme.surfaceContainerLow
+                                            },
+                                            shape = CircleShape,
+                                        ),
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = state.activeDisplayName,
+                                    color = colorScheme.onSurface,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = if (state.isAuthenticated) {
+                                        visibilityLabel
+                                    } else {
+                                        stringResource(Res.string.status_guest_mode)
+                                    },
+                                    color = colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = state.activeDisplayName,
-                                color = colorScheme.onSurface,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                    }
+
+                    if (state.isAuthenticated) {
+                        DropdownMenu(
+                            expanded = showAccountMenu,
+                            onDismissRequest = { showAccountMenu = false },
+                            shape = MaterialTheme.shapes.medium,
+                            containerColor = colorScheme.surfaceContainerHigh,
+                        ) {
+                            listOf(
+                                "online" to stringResource(Res.string.visibility_online),
+                                "offline" to stringResource(Res.string.visibility_offline),
+                                "hidden" to stringResource(Res.string.visibility_hidden),
+                            ).forEach { (vis, label) ->
+                                val selected = state.roomVisibility == vis
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = label,
+                                            color = if (selected) colorScheme.onSecondaryContainer else colorScheme.onSurface,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        if (selected) {
+                                            Icon(
+                                                imageVector = TwilightIcons.Check,
+                                                contentDescription = null,
+                                                tint = colorScheme.onSecondaryContainer,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        } else {
+                                            Spacer(modifier = Modifier.size(18.dp))
+                                        }
+                                    },
+                                    enabled = canChangeVisibility,
+                                    modifier = Modifier
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        .clip(MaterialTheme.shapes.small)
+                                        .background(if (selected) colorScheme.secondaryContainer else Color.Transparent)
+                                        .then(if (canChangeVisibility) Modifier.handCursor() else Modifier),
+                                    onClick = {
+                                        showAccountMenu = false
+                                        store.setRoomVisibility(vis)
+                                    },
+                                )
+                            }
+
+                            HorizontalDivider(color = colorScheme.outlineVariant)
+
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = stringResource(Res.string.profile_view_action),
+                                        color = colorScheme.onSurface,
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = TwilightIcons.People,
+                                        contentDescription = null,
+                                        tint = colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
+                                modifier = Modifier
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    .clip(MaterialTheme.shapes.small)
+                                    .handCursor(),
+                                onClick = {
+                                    showAccountMenu = false
+                                    val selfProfile = state.currentUser?.takeIf { it.id.isNotBlank() }
+                                        ?: ChatUserProfile(
+                                            id = state.activeSlot.accountKey,
+                                            displayName = state.activeDisplayName,
+                                            authenticated = true,
+                                            avatarUrl = state.activeAccountRecord?.avatarUrl,
+                                            online = state.roomVisibility == "online",
+                                        )
+                                    store.openProfileCard(selfProfile)
+                                },
                             )
-                            Text(
-                                text = if (state.isAuthenticated) "SEKAI Pass" else stringResource(Res.string.status_guest_mode),
-                                color = colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = stringResource(Res.string.auth_switch_account),
+                                        color = colorScheme.onSurface,
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = TwilightIcons.SwapHoriz,
+                                        contentDescription = null,
+                                        tint = colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
+                                modifier = Modifier
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    .clip(MaterialTheme.shapes.small)
+                                    .handCursor(),
+                                onClick = {
+                                    showAccountMenu = false
+                                    store.setShowAccountSwitcherDialog(true)
+                                },
                             )
                         }
                     }

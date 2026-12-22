@@ -78,7 +78,7 @@ fun MobileBaseplate(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(colorScheme.surfaceContainerLowest),
+            .background(colorScheme.surfaceContainer),
     ) {
         val leftWidthDp = (maxWidth * 0.84f).coerceIn(280.dp, 360.dp)
         val rightWidthDp = (maxWidth * 0.78f).coerceIn(240.dp, 320.dp)
@@ -142,16 +142,15 @@ fun MobileBaseplate(
                     )
                 },
         ) {
-            // Left Drawer Pane: ServerRail + ChannelSidebar above floating AccountAndVoiceDock
+            // Left Drawer Pane: Unified MD3E surfaceContainer rail + status bar backdrop,
+            // with inverted lighter surfaceContainerLow rounded card for ChannelSidebar below status bar
             if (currentOffset > 1f) {
                 Column(
                     modifier = Modifier
                         .align(Alignment.CenterStart)
                         .width(leftWidthDp)
                         .fillMaxHeight()
-                        .statusBarsPadding()
-                        .navigationBarsPadding()
-                        .padding(top = 4.dp, bottom = 8.dp),
+                        .background(colorScheme.surfaceContainer),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Row(
@@ -175,42 +174,55 @@ fun MobileBaseplate(
                                 closeToCenter()
                                 store.openAddServerDialog()
                             },
+                            isEdgeToEdgeDrawer = true,
                         )
                         ChannelSidebar(
                             state = state,
                             store = store,
                             bottomDockPadding = 12.dp,
                             onCloseMobileDrawer = ::closeToCenter,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .statusBarsPadding()
+                                .padding(top = 6.dp, end = 8.dp),
                         )
                     }
                     AccountAndVoiceDock(
                         state = state,
                         store = store,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(bottom = 8.dp),
                     )
                 }
             }
 
-            // Right Members Pane
+            // Right Members Pane: Unified surfaceContainer backdrop with rounded surfaceContainerLow card below status bar
             if (canOpenMembers && currentOffset < -1f) {
-                MemberSidebar(
-                    onlineMembers = state.onlineMembers,
-                    offlineMembers = state.offlineMembers,
-                    memberListStyle = state.memberListStyle,
-                    onMentionMember = { member ->
-                        store.openProfileCard(member)
-                        closeToCenter()
-                    },
-                    onCloseOverlay = ::closeToCenter,
+                Box(
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
                         .width(rightWidthDp)
                         .fillMaxHeight()
-                        .statusBarsPadding()
-                        .navigationBarsPadding()
-                        .padding(vertical = 4.dp, horizontal = 4.dp),
-                )
+                        .background(colorScheme.surfaceContainer),
+                ) {
+                    MemberSidebar(
+                        onlineMembers = state.onlineMembers,
+                        offlineMembers = state.offlineMembers,
+                        memberListStyle = state.memberListStyle,
+                        onMentionMember = { member ->
+                            store.openProfileCard(member)
+                            closeToCenter()
+                        },
+                        onCloseOverlay = ::closeToCenter,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .statusBarsPadding()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                    )
+                }
             }
 
             // Center Chat Panel (slides horizontally with gesture)

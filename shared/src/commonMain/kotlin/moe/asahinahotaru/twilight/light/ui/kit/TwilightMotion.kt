@@ -41,13 +41,14 @@ import moe.asahinahotaru.twilight.light.ui.theme.LocalReduceMotion
 fun animateTwilightColorAsState(
     targetValue: Color,
     fast: Boolean = true,
+    slow: Boolean = false,
     label: String = "twilightColor",
 ): State<Color> = animateColorAsState(
     targetValue = targetValue,
-    animationSpec = if (fast) {
-        MaterialTheme.motionScheme.fastEffectsSpec()
-    } else {
-        MaterialTheme.motionScheme.defaultEffectsSpec()
+    animationSpec = when {
+        slow -> MaterialTheme.motionScheme.slowEffectsSpec()
+        fast -> MaterialTheme.motionScheme.fastEffectsSpec()
+        else -> MaterialTheme.motionScheme.defaultEffectsSpec()
     },
     label = label,
 )

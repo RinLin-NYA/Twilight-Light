@@ -162,7 +162,7 @@ fun TwilightMainScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(colorScheme.surfaceContainerLowest)
+                            .background(colorScheme.surfaceContainer)
                             .onPreviewKeyEvent { keyEvent ->
                                 if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                                 when {
@@ -397,6 +397,7 @@ fun TwilightMainScreen(
                                     target = target,
                                     initialEmoji = state.reactionDetailsInitialEmoji,
                                     emojiCatalog = state.emojiCatalog,
+                                    state = state,
                                     onDismiss = store::dismissReactionDetails,
                                 )
                             }

@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -87,16 +88,23 @@ fun ServerRail(
     onSelectServer: (String) -> Unit,
     onEditServer: (ServerProfile) -> Unit = {},
     onAddServer: () -> Unit,
+    isEdgeToEdgeDrawer: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val extended = LocalTwilightExtendedColors.current
+    val idleRailContainer = if (extended.isDark) {
+        colorScheme.surfaceContainerHigh
+    } else {
+        colorScheme.surfaceContainerLowest
+    }
 
     Column(
         modifier = modifier
             .width(72.dp)
             .fillMaxHeight()
-            .background(colorScheme.surfaceContainerLowest)
+            .background(colorScheme.surfaceContainer)
+            .then(if (isEdgeToEdgeDrawer) Modifier.statusBarsPadding() else Modifier)
             .padding(top = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -105,7 +113,7 @@ fun ServerRail(
         RailIconSlot(
             selected = isDmSelected,
             selectedContainer = colorScheme.primary,
-            idleContainer = colorScheme.surfaceContainerHigh,
+            idleContainer = idleRailContainer,
             tooltip = dmsTooltip,
             badgeCount = dmUnreadCount,
             onClick = onSelectDms,
@@ -159,7 +167,7 @@ fun ServerRail(
                     RailIconSlot(
                         selected = selected,
                         selectedContainer = colorScheme.primary,
-                        idleContainer = colorScheme.surfaceContainerHigh,
+                        idleContainer = idleRailContainer,
                         tooltip = server.name,
                         onClick = { onSelectServer(server.id) },
                         onLongClick = { showContextMenu = true },
@@ -225,7 +233,7 @@ fun ServerRail(
                 RailIconSlot(
                     selected = false,
                     selectedContainer = extended.online,
-                    idleContainer = colorScheme.surfaceContainerHigh,
+                    idleContainer = idleRailContainer,
                     tooltip = addTooltip,
                     showIndicatorOnHover = false,
                     onClick = onAddServer,
