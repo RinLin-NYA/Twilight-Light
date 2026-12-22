@@ -22,6 +22,7 @@ import twilight_light.shared.generated.resources.ic_ms_arrow_forward
 import twilight_light.shared.generated.resources.ic_ms_attach_file
 import twilight_light.shared.generated.resources.ic_ms_audio_file
 import twilight_light.shared.generated.resources.ic_ms_auto_awesome
+import twilight_light.shared.generated.resources.ic_ms_calendar_month
 import twilight_light.shared.generated.resources.ic_ms_call_end
 import twilight_light.shared.generated.resources.ic_ms_chat_bubble
 import twilight_light.shared.generated.resources.ic_ms_check
@@ -177,4 +178,5 @@ object TwilightIcons {
     val VisibilityOff: ImageVector @Composable get() = vectorResource(Res.drawable.ic_ms_visibility_off)
     val Code: ImageVector @Composable get() = vectorResource(Res.drawable.ic_ms_code)
     val FormatQuote: ImageVector @Composable get() = vectorResource(Res.drawable.ic_ms_format_quote)
+    val CalendarMonth: ImageVector @Composable get() = vectorResource(Res.drawable.ic_ms_calendar_month)
 }

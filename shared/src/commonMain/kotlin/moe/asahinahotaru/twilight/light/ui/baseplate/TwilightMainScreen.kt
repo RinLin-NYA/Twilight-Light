@@ -422,6 +422,8 @@ fun TwilightMainScreen(
                             if (state.showMessageSearchDialog) {
                                 MessageSearchDialog(
                                     messages = state.messages,
+                                    onlineMembers = state.onlineMembers,
+                                    offlineMembers = state.offlineMembers,
                                     onJumpToMessage = store::requestJumpToMessage,
                                     onDismiss = { store.setShowMessageSearchDialog(false) },
                                 )

@@ -50,7 +50,13 @@ import moe.asahinahotaru.twilight.light.protocol.rooms.ManagedRoomsClient
 import moe.asahinahotaru.twilight.light.renderer.ast.MessageSegment
 import moe.asahinahotaru.twilight.light.renderer.parser.SekaiMessageParser
 import moe.asahinahotaru.twilight.light.storage.repository.CachedMessageModel
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.atStartOfDayIn
+import moe.asahinahotaru.twilight.light.protocol.chatroom.ChatUserProfile
 import moe.asahinahotaru.twilight.light.ui.components.MessageSearchEngine
+import moe.asahinahotaru.twilight.light.ui.components.SearchDateFilter
+import moe.asahinahotaru.twilight.light.ui.components.SearchDatePreset
 import moe.asahinahotaru.twilight.light.domain.state.SettingsTab
 import moe.asahinahotaru.twilight.light.storage.repository.VoiceAudioPreferences
 import moe.asahinahotaru.twilight.light.ui.settings.ExpressivePosition
@@ -227,6 +233,61 @@ class ProtocolParityTest {
 
         val kanadeOnly = MessageSearchEngine.search(list, query = "melody", senderFilter = "kanade")
         assertEquals(listOf("m3", "m1"), kanadeOnly.map { it.messageId })
+    }
+
+    @Test
+    fun messageSearchSupportsMemberOptionsAndDateFilters() {
+        val tz = TimeZone.of("UTC+8")
+        val day1 = LocalDate(2026, 12, 10)
+        val day2 = LocalDate(2026, 12, 21)
+        val day3 = LocalDate(2026, 12, 22)
+        val ts1 = day1.atStartOfDayIn(tz).toEpochMilliseconds() + 3_600_000L
+        val ts2 = day2.atStartOfDayIn(tz).toEpochMilliseconds() + 7_200_000L
+        val ts3 = day3.atStartOfDayIn(tz).toEpochMilliseconds() + 10_800_000L
+
+        val messages = listOf(
+            CachedMessageModel("m1", "ROOM", "r", null, "u1", "Kanade", null, "old draft", ts1),
+            CachedMessageModel("m2", "ROOM", "r", null, "u2", "Mafuyu", null, "yesterday lyrics", ts2),
+            CachedMessageModel("m3", "ROOM", "r", null, "u1", "Kanade", null, "today mix", ts3),
+            CachedMessageModel("m4", "ROOM", "r", null, null, "GuestMizuki", null, "today guest note", ts3 + 60_000L),
+        )
+
+        val online = listOf(
+            ChatUserProfile(id = "u1", displayName = "Kanade", username = "kanade_y", authenticated = true),
+        )
+        val offline = listOf(
+            ChatUserProfile(id = "u2", displayName = "Mafuyu", username = "mafuyu_a", authenticated = true),
+            ChatUserProfile(id = "u3", displayName = "Ena", username = "ena_s", authenticated = true),
+        )
+
+        val options = MessageSearchEngine.buildSenderOptions(online, offline, messages)
+        assertEquals(listOf("Kanade", "Mafuyu", "Ena", "GuestMizuki"), options.map { it.displayName })
+        assertEquals(2, options.first { it.id == "u1" }.messageCount)
+        assertEquals(false, options.first { it.displayName == "GuestMizuki" }.isRoomMember)
+
+        val filteredByUsername = MessageSearchEngine.filterSenderOptions(options, "@mafuyu_a")
+        assertEquals(listOf("Mafuyu"), filteredByUsername.map { it.displayName })
+
+        // Date-only search (Today)
+        val todayFilter = MessageSearchEngine.dateFilterForPreset(SearchDatePreset.TODAY, today = day3)
+        val todayHits = MessageSearchEngine.search(messages, query = "", dateFilter = todayFilter, timeZone = tz)
+        assertEquals(listOf("m4", "m3"), todayHits.map { it.messageId })
+
+        // Yesterday preset
+        val yesterdayFilter = MessageSearchEngine.dateFilterForPreset(SearchDatePreset.YESTERDAY, today = day3)
+        val yesterdayHits = MessageSearchEngine.search(messages, query = "", dateFilter = yesterdayFilter, timeZone = tz)
+        assertEquals(listOf("m2"), yesterdayHits.map { it.messageId })
+
+        // Combined exact senderId + custom date range
+        val rangeFilter = SearchDateFilter(startDate = day1, endDate = day2)
+        val kanadeRange = MessageSearchEngine.search(
+            messages = messages,
+            query = "",
+            senderId = "u1",
+            dateFilter = rangeFilter,
+            timeZone = tz,
+        )
+        assertEquals(listOf("m1"), kanadeRange.map { it.messageId })
     }
 
     @Test

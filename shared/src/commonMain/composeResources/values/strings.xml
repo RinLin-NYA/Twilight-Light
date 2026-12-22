@@ -611,7 +611,7 @@
     <string name="composer_format_code">Inline Code</string>
     <string name="composer_format_quote">Quote</string>
     <string name="image_preview_default_title">Image</string>
-    <string name="search_messages_guide_desc">Type keywords to search messages in this channel</string>
+    <string name="search_messages_guide_desc">Search by keyword, room member, or date in this channel</string>
     <string name="search_messages_filter_sender">Filter by sender</string>
     <string name="status_offline">Offline</string>
     <string name="inbox_empty_title">All caught up</string>
@@ -637,4 +637,17 @@
     <string name="voice_audio_output_deafened">Deafened</string>
     <string name="voice_volume_default_marker">100% Default</string>
     <string name="about_version_label">Version</string>
+    <string name="search_messages_filter_date">Filter by date</string>
+    <string name="search_messages_sender_search_hint">Search room members or type a name…</string>
+    <string name="search_messages_sender_no_member_match">No matching member — filtering by typed text.</string>
+    <string name="search_messages_sender_empty_members">No channel members available yet.</string>
+    <string name="search_messages_sender_history_badge">Past speaker</string>
+    <string name="search_messages_sender_msg_count">%1$d msgs</string>
+    <string name="search_messages_date_today">Today</string>
+    <string name="search_messages_date_yesterday">Yesterday</string>
+    <string name="search_messages_date_last_7_days">Last 7 days</string>
+    <string name="search_messages_date_last_30_days">Last 30 days</string>
+    <string name="search_messages_date_pick_day">Pick a date</string>
+    <string name="search_messages_date_pick_range">Pick date range</string>
+    <string name="search_messages_clear_filters">Clear filters</string>
 </resources>
