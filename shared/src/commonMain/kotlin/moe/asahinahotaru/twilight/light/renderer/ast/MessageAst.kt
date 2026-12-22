@@ -22,6 +22,7 @@ sealed interface MessageSegment {
         val colorHex: String? = null,
         val spoiler: Boolean = false,
         val preserveColor: Boolean = false,
+        val children: List<MessageSegment> = emptyList(),
     ) : MessageSegment
 
     data class Stamp(
@@ -101,4 +102,7 @@ data class ParsedMessage(
 ) {
     val isSingleStandaloneStamp: Boolean
         get() = segments.size == 1 && (segments.first() as? MessageSegment.Stamp)?.standalone == true
+
+    val isStandaloneStampsOnly: Boolean
+        get() = segments.isNotEmpty() && segments.all { (it as? MessageSegment.Stamp)?.standalone == true }
 }

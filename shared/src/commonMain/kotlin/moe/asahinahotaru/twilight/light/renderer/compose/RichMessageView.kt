@@ -44,6 +44,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateMap
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -60,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import moe.asahinahotaru.twilight.light.config.ServerProfile
 import moe.asahinahotaru.twilight.light.core.media.PlatformAudioPlayer
+import moe.asahinahotaru.twilight.light.protocol.alerts.MessageAlertClassifier
 import moe.asahinahotaru.twilight.light.renderer.ast.MessageSegment
 import moe.asahinahotaru.twilight.light.renderer.parser.SekaiMessageParser
 import moe.asahinahotaru.twilight.light.renderer.parser.SekaiResourceResolver
@@ -85,6 +88,12 @@ import twilight_light.shared.generated.resources.image_download
 import twilight_light.shared.generated.resources.message_fold_collapse
 import twilight_light.shared.generated.resources.message_fold_expand
 
+/**
+ * Timeline-scoped map tracking which message IDs currently have spoilers revealed,
+ * keeping inline spoilers and reply quote chips referencing the same message in sync.
+ */
+val LocalRevealedSpoilerMessages = staticCompositionLocalOf<SnapshotStateMap<String, Boolean>?> { null }
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RichMessageView(
@@ -99,11 +108,13 @@ fun RichMessageView(
     onImageClick: (String) -> Unit = {},
     collapseCodeBlocksByDefault: Boolean = false,
     maskSpoilersByDefault: Boolean = true,
+    messageId: String? = null,
     modifier: Modifier = Modifier,
 ) {
     val parsed = remember(rawContent) { SekaiMessageParser.parse(rawContent) }
     val colorScheme = MaterialTheme.colorScheme
     val uriHandler = LocalUriHandler.current
+    val sharedSpoilerReveals = LocalRevealedSpoilerMessages.current
     val openExternalUrl: (String) -> Unit = { url ->
         if (url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true)) {
             try {
@@ -114,19 +125,42 @@ fun RichMessageView(
         }
     }
 
-    if (parsed.isSingleStandaloneStamp) {
-        val stamp = parsed.segments.first() as MessageSegment.Stamp
-        val url = remember(serverProfile, stamp) {
-            SekaiResourceResolver.resolveStampUrl(serverProfile, stamp.code, stamp.custom)
+    if (parsed.isStandaloneStampsOnly) {
+        val stamps = parsed.segments.filterIsInstance<MessageSegment.Stamp>()
+        if (stamps.size == 1) {
+            val stamp = stamps.first()
+            val url = remember(serverProfile, stamp) {
+                SekaiResourceResolver.resolveStampUrl(serverProfile, stamp.code, stamp.custom)
+            }
+            AsyncImage(
+                model = url,
+                contentDescription = stamp.code,
+                contentScale = ContentScale.Fit,
+                modifier = modifier
+                    .size(128.dp)
+                    .clip(MaterialTheme.shapes.small),
+            )
+        } else {
+            FlowRow(
+                modifier = modifier,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                for (stamp in stamps) {
+                    val url = remember(serverProfile, stamp) {
+                        SekaiResourceResolver.resolveStampUrl(serverProfile, stamp.code, stamp.custom)
+                    }
+                    AsyncImage(
+                        model = url,
+                        contentDescription = stamp.code,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .size(116.dp)
+                            .clip(MaterialTheme.shapes.small),
+                    )
+                }
+            }
         }
-        AsyncImage(
-            model = url,
-            contentDescription = stamp.code,
-            contentScale = ContentScale.Fit,
-            modifier = modifier
-                .size(128.dp)
-                .clip(MaterialTheme.shapes.small),
-        )
         return
     }
 
@@ -143,6 +177,13 @@ fun RichMessageView(
             } else {
                 lookupReplyMessage(reply.timestampMs)
             }
+            val referencedHasSpoiler = remember(referenced?.messageId, referenced?.content, referenced?.recalled) {
+                referenced != null &&
+                    !referenced.recalled &&
+                    SekaiMessageParser.maskSpoilers(referenced.content) != referenced.content
+            }
+            val referencedRevealed = !maskSpoilersByDefault ||
+                (referenced != null && sharedSpoilerReveals?.get(referenced.messageId) == true)
             val replyContent: @Composable () -> Unit = {
                 Row(
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -155,17 +196,63 @@ fun RichMessageView(
                             .clip(CircleShape)
                             .background(colorScheme.primary),
                     )
-                    Text(
-                        text = if (referenced != null) {
-                            "${referenced.senderName}: ${referenced.content.take(50)}"
-                        } else {
-                            stringResource(Res.string.chat_reply_unknown)
-                        },
-                        color = colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.labelSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    when {
+                        referenced == null -> {
+                            Text(
+                                text = stringResource(Res.string.chat_reply_unknown),
+                                color = colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        referenced.recalled -> {
+                            Text(
+                                text = "${referenced.senderName}: [Recalled]",
+                                color = colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        referencedHasSpoiler && !referencedRevealed -> {
+                            Text(
+                                text = "${referenced.senderName}:",
+                                color = colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                            )
+                            Text(
+                                text = stringResource(Res.string.chat_spoiler_tap),
+                                color = colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                modifier = Modifier
+                                    .clip(MaterialTheme.shapes.extraSmall)
+                                    .background(colorScheme.surfaceContainerHighest)
+                                    .handCursor()
+                                    .clickable {
+                                        sharedSpoilerReveals?.put(referenced.messageId, true)
+                                    }
+                                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                            )
+                        }
+                        else -> {
+                            Text(
+                                text = "${referenced.senderName}: ${
+                                    MessageAlertClassifier.plainPreview(
+                                        rawContent = referenced.content,
+                                        maxLen = 50,
+                                        maskSpoilers = !referencedRevealed,
+                                    )
+                                }",
+                                color = colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
             }
             if (referenced != null && onJumpToReply != null) {
@@ -206,6 +293,7 @@ fun RichMessageView(
                         onMentionClick = onMentionClick,
                         onOpenUrl = openExternalUrl,
                         maskSpoilersByDefault = maskSpoilersByDefault,
+                        messageId = messageId,
                     )
                 }
             }
@@ -227,6 +315,7 @@ fun RichMessageView(
                         onOpenUrl = openExternalUrl,
                         collapseCodeBlocksByDefault = collapseCodeBlocksByDefault,
                         maskSpoilersByDefault = maskSpoilersByDefault,
+                        messageId = messageId,
                     )
                 }
                 else -> inlineBuffer.add(seg)
@@ -245,9 +334,11 @@ private fun RenderInlineSegment(
     onMentionClick: ((MessageSegment.Mention) -> Unit)?,
     onOpenUrl: (String) -> Unit,
     maskSpoilersByDefault: Boolean,
+    messageId: String? = null,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val extended = LocalTwilightExtendedColors.current
+    val sharedSpoilerReveals = LocalRevealedSpoilerMessages.current
     when (segment) {
         is MessageSegment.PlainText -> {
             Text(
@@ -304,24 +395,79 @@ private fun RenderInlineSegment(
             )
         }
         is MessageSegment.FormattedText -> {
-            var revealed by remember(segment, maskSpoilersByDefault) {
+            var localRevealed by remember(segment, maskSpoilersByDefault) {
                 mutableStateOf(!segment.spoiler || !maskSpoilersByDefault)
+            }
+            val revealed = if (!segment.spoiler) {
+                true
+            } else if (messageId != null && sharedSpoilerReveals != null) {
+                sharedSpoilerReveals[messageId] ?: !maskSpoilersByDefault
+            } else {
+                localRevealed
+            }
+            val setRevealed: (Boolean) -> Unit = { next ->
+                localRevealed = next
+                if (segment.spoiler && messageId != null && sharedSpoilerReveals != null) {
+                    sharedSpoilerReveals[messageId] = next
+                }
             }
             val textColor = parseHexColor(segment.colorHex) ?: colorScheme.onSurface
             if (revealed) {
-                Text(
-                    text = segment.text,
-                    color = textColor,
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = if (segment.spoiler) {
-                        Modifier
-                            .clip(MaterialTheme.shapes.extraSmall)
-                            .background(colorScheme.surfaceContainerHigh)
-                            .padding(horizontal = 5.dp, vertical = 1.dp)
-                    } else {
-                        Modifier
-                    },
-                )
+                if (segment.children.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = if (segment.spoiler) {
+                            Modifier
+                                .clip(MaterialTheme.shapes.extraSmall)
+                                .background(colorScheme.surfaceContainerHigh)
+                                .handCursor()
+                                .clickable { setRevealed(false) }
+                                .padding(horizontal = 5.dp, vertical = 1.dp)
+                        } else {
+                            Modifier
+                        },
+                    ) {
+                        for (child in segment.children) {
+                            if (segment.colorHex != null && child is MessageSegment.PlainText) {
+                                Text(
+                                    text = child.text,
+                                    color = textColor,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (segment.preserveColor) FontWeight.SemiBold else FontWeight.Normal,
+                                )
+                            } else {
+                                RenderInlineSegment(
+                                    segment = child,
+                                    serverProfile = serverProfile,
+                                    currentUserId = currentUserId,
+                                    currentDisplayName = currentDisplayName,
+                                    onMentionClick = onMentionClick,
+                                    onOpenUrl = onOpenUrl,
+                                    maskSpoilersByDefault = false,
+                                    messageId = messageId,
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Text(
+                        text = segment.text,
+                        color = textColor,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = if (segment.preserveColor && segment.colorHex != null) FontWeight.SemiBold else FontWeight.Normal,
+                        modifier = if (segment.spoiler) {
+                            Modifier
+                                .clip(MaterialTheme.shapes.extraSmall)
+                                .background(colorScheme.surfaceContainerHigh)
+                                .handCursor()
+                                .clickable { setRevealed(false) }
+                                .padding(horizontal = 5.dp, vertical = 1.dp)
+                        } else {
+                            Modifier
+                        },
+                    )
+                }
             } else {
                 Text(
                     text = stringResource(Res.string.chat_spoiler_tap),
@@ -331,7 +477,7 @@ private fun RenderInlineSegment(
                         .clip(MaterialTheme.shapes.extraSmall)
                         .background(colorScheme.surfaceContainerHighest)
                         .handCursor()
-                        .clickable { revealed = true }
+                        .clickable { setRevealed(true) }
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                 )
             }
@@ -408,12 +554,27 @@ private fun RenderBlockSegment(
     onOpenUrl: (String) -> Unit,
     collapseCodeBlocksByDefault: Boolean,
     maskSpoilersByDefault: Boolean,
+    messageId: String? = null,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val sharedSpoilerReveals = LocalRevealedSpoilerMessages.current
     when (segment) {
         is MessageSegment.ImageItem -> {
-            var revealed by remember(segment, maskSpoilersByDefault) {
+            var localRevealed by remember(segment, maskSpoilersByDefault) {
                 mutableStateOf(!segment.spoiler || !maskSpoilersByDefault)
+            }
+            val revealed = if (!segment.spoiler) {
+                true
+            } else if (messageId != null && sharedSpoilerReveals != null) {
+                sharedSpoilerReveals[messageId] ?: !maskSpoilersByDefault
+            } else {
+                localRevealed
+            }
+            val setRevealed: (Boolean) -> Unit = { next ->
+                localRevealed = next
+                if (segment.spoiler && messageId != null && sharedSpoilerReveals != null) {
+                    sharedSpoilerReveals[messageId] = next
+                }
             }
             val thumbUrl = remember(serverProfile, segment) {
                 segment.directUrl ?: SekaiResourceResolver.resolveImageUrl(serverProfile, segment.uuid, previewWidth = 960)
@@ -428,7 +589,7 @@ private fun RenderBlockSegment(
             }
             if (!revealed) {
                 Surface(
-                    onClick = { revealed = true },
+                    onClick = { setRevealed(true) },
                     modifier = Modifier
                         .widthIn(max = 320.dp)
                         .fillMaxWidth()

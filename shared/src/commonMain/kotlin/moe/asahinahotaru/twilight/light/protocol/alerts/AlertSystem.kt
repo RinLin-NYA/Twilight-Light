@@ -308,17 +308,43 @@ object MessageAlertClassifier {
         }
     }
 
-    fun plainPreview(rawContent: String, maxLen: Int = 96): String {
-        val cleaned = rawContent
+    fun plainPreview(
+        rawContent: String,
+        maxLen: Int = 96,
+        spoilerPlaceholder: String = SekaiMessageParser.SPOILER_PLACEHOLDER,
+        maskSpoilers: Boolean = true,
+    ): String {
+        val prepared = if (maskSpoilers) {
+            SekaiMessageParser.maskSpoilers(rawContent, spoilerPlaceholder)
+        } else {
+            unwrapSpoilersForPreview(rawContent)
+        }
+        val cleaned = prepared
             .replace(Regex("<\\\$SEKAI:Reply:[^>]*>\\s*"), "")
             .replace(Regex("<\\\$SEKAI:Mention:[^:>]*display=([^;>]+)[^>]*:[^>]*>"), "@$1")
+            .replace(Regex("<\\\$SEKAI:Mention:[^:>]*:([^>]+)>"), "@$1")
             .replace(Regex("<\\\$SEKAI:Image:[^>]*>"), "[Image]")
             .replace(Regex("<\\\$SEKAI:Files:[^>]*>"), "[File]")
             .replace(Regex("<\\\$SEKAI:Stamp:[^>]*:([^>]+)>"), "[$1]")
+            .replace(Regex("<\\\$SEKAI:Format:([^:>]*):([^>]*)>")) { m ->
+                val desc = m.groupValues[1]
+                val payload = m.groupValues[2]
+                if (desc.contains("enc=base64", ignoreCase = true)) {
+                    EncodingUtils.decodeBase64ToString(payload) ?: payload
+                } else {
+                    payload
+                }
+            }
+            .replace(Regex("<\\\$SEKAI:Code:[^>]*>\\r?\\n[\\s\\S]*?^<&SEKAI>\\s*$", RegexOption.MULTILINE), "[Code]")
+            .replace(Regex("<\\\$SEKAI:Code:[^>]*>"), "[Code]")
+            .replace(Regex("<\\\$SEKAI:Embed:[^>]*:([^>]+)>"), "$1")
             .replace(Regex("\\s+"), " ")
             .trim()
         return if (cleaned.length > maxLen) cleaned.take(maxLen - 1) + "…" else cleaned
     }
+
+    private fun unwrapSpoilersForPreview(raw: String): String =
+        raw.replace(Regex("\\|\\|([^|\\n]+)\\|\\|"), "$1")
 }
 
 object MessageFoldPolicy {
