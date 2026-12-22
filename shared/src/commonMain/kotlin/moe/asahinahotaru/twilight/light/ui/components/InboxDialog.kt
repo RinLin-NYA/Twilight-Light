@@ -41,6 +41,7 @@ import kotlinx.datetime.toLocalDateTime
 import moe.asahinahotaru.twilight.light.protocol.alerts.AlertKind
 import moe.asahinahotaru.twilight.light.protocol.alerts.InboxAlertItem
 import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
+import moe.asahinahotaru.twilight.light.ui.kit.LocalUseExpandedLayout
 import moe.asahinahotaru.twilight.light.ui.kit.TwilightButtonDefaults
 import moe.asahinahotaru.twilight.light.ui.kit.TwilightSegmentedListItem
 import moe.asahinahotaru.twilight.light.ui.kit.TwilightStatusBadge
@@ -70,6 +71,7 @@ fun InboxDialog(
     onDismiss: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val useSideSheet = LocalUseExpandedLayout.current
 
     TwilightAdaptiveModal(
         title = stringResource(Res.string.inbox_title),
@@ -134,7 +136,7 @@ fun InboxDialog(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 390.dp),
+                    .then(if (useSideSheet) Modifier.weight(1f) else Modifier.heightIn(max = 390.dp)),
                 verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
             ) {
                 itemsIndexed(items, key = { _, it -> it.id }) { index, alert ->
@@ -207,6 +209,7 @@ fun InboxDialog(
 @Composable
 internal fun AlertKindPill(kind: AlertKind) {
     val colorScheme = MaterialTheme.colorScheme
+    val useSideSheet = LocalUseExpandedLayout.current
     val extended = LocalTwilightExtendedColors.current
     val (label, bg, fg) = when (kind) {
         AlertKind.MENTION -> Triple(

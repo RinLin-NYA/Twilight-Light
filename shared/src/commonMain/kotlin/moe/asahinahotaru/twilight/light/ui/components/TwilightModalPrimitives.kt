@@ -9,10 +9,13 @@
  */
 package moe.asahinahotaru.twilight.light.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -20,6 +23,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -27,6 +31,8 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.rememberScrollState
@@ -52,9 +58,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -70,15 +80,24 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
 import moe.asahinahotaru.twilight.light.ui.kit.LocalUiDensity
+import moe.asahinahotaru.twilight.light.ui.kit.LocalUseExpandedLayout
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightIconButton
 import moe.asahinahotaru.twilight.light.ui.kit.TwilightSelectableSegmentedListItem
 import moe.asahinahotaru.twilight.light.ui.kit.TwilightStatusBadge
 import moe.asahinahotaru.twilight.light.ui.kit.animateTwilightFloatAsState
 import moe.asahinahotaru.twilight.light.ui.kit.handCursor
+import moe.asahinahotaru.twilight.light.ui.kit.twilightSideSheetShape
+import moe.asahinahotaru.twilight.light.ui.kit.twilightSlideInFromEnd
+import moe.asahinahotaru.twilight.light.ui.kit.twilightSlideOutToEnd
 import moe.asahinahotaru.twilight.light.ui.theme.LocalReduceMotion
 import moe.asahinahotaru.twilight.light.ui.theme.settingsCanvasColor
 import org.jetbrains.compose.resources.stringResource
@@ -150,9 +169,101 @@ fun TwilightModalDialog(
 }
 
 /**
- * Adaptive Material 3 Expressive modal:
- * - On touch platforms: renders a native [ModalBottomSheet] with drag handle and bottom safe insets.
- * - On desktop: renders [TwilightModalDialog].
+ * Material Design 3 Expressive Modal Side Sheet for large screens (tablets/foldables) and desktop:
+ * - Slides in smoothly from the trailing (right) edge with `28.dp` rounded start corners.
+ * - Clicking outside the sheet, pressing `Esc` / Back, or invoking `requestDismiss` animates
+ *   the drawer out smoothly before notifying [onDismiss].
+ */
+@Composable
+fun TwilightModalSideSheet(
+    onDismiss: () -> Unit,
+    sheetWidth: Dp = 440.dp,
+    containerColor: Color = AlertDialogDefaults.containerColor,
+    content: @Composable ColumnScope.(requestDismiss: () -> Unit) -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val reduceMotion = LocalReduceMotion.current
+    val scope = rememberCoroutineScope()
+    var visible by remember { mutableStateOf(reduceMotion) }
+    var dismissing by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        visible = true
+    }
+
+    fun requestDismiss() {
+        if (dismissing) return
+        dismissing = true
+        if (reduceMotion) {
+            onDismiss()
+        } else {
+            visible = false
+            scope.launch {
+                delay(150L)
+                onDismiss()
+            }
+        }
+    }
+
+    Dialog(
+        onDismissRequest = ::requestDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = true,
+            dismissOnClickOutside = false,
+        ),
+    ) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = ::requestDismiss,
+                ),
+        ) {
+            val resolvedWidth = minOf(sheetWidth, maxWidth * 0.92f)
+            AnimatedVisibility(
+                visible = visible,
+                modifier = Modifier.align(Alignment.CenterEnd),
+                enter = twilightSlideInFromEnd(),
+                exit = twilightSlideOutToEnd(),
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .width(resolvedWidth)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {},
+                        ),
+                    shape = twilightSideSheetShape(),
+                    color = containerColor,
+                    contentColor = colorScheme.onSurface,
+                    tonalElevation = AlertDialogDefaults.TonalElevation,
+                    shadowElevation = 8.dp,
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .statusBarsPadding()
+                            .navigationBarsPadding()
+                            .imePadding(),
+                    ) {
+                        content(::requestDismiss)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Adaptive Material 3 Expressive drawer/sheet:
+ * - On expanded screens (tablets/foldables `>= 840.dp` and desktop `>= 600.dp`): renders a
+ *   right-edge [TwilightModalSideSheet] with full-height body and docked footer.
+ * - On compact mobile viewports: renders a native [ModalBottomSheet] with drag handle and bottom safe insets.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -169,25 +280,101 @@ fun TwilightAdaptiveModal(
     footer: (@Composable RowScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val isTouch = LocalUiDensity.current.isTouch
-    if (!isTouch) {
-        TwilightModalDialog(
-            title = title,
-            subtitle = subtitle,
-            headerIcon = headerIcon,
+    val useSideSheet = LocalUseExpandedLayout.current
+    val colorScheme = MaterialTheme.colorScheme
+
+    if (useSideSheet) {
+        val sideWidth = maxWidth.coerceIn(400.dp, 580.dp)
+        TwilightModalSideSheet(
             onDismiss = onDismiss,
-            minWidth = minWidth,
-            maxWidth = maxWidth,
-            maxBodyHeight = maxBodyHeight,
-            scrollableBody = scrollableBody,
-            headerActions = headerActions,
-            footer = footer,
-            content = content,
-        )
+            sheetWidth = sideWidth,
+            containerColor = AlertDialogDefaults.containerColor,
+        ) { requestDismiss ->
+            // Material 3 Side Sheet Header
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 60.dp)
+                    .padding(start = 24.dp, end = 12.dp, top = 16.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (headerIcon != null) {
+                    Icon(
+                        imageVector = headerIcon,
+                        contentDescription = null,
+                        tint = AlertDialogDefaults.iconContentColor,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = title,
+                        color = AlertDialogDefaults.titleContentColor,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (!subtitle.isNullOrBlank()) {
+                        Text(
+                            text = subtitle,
+                            color = AlertDialogDefaults.textContentColor,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                if (headerActions != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        content = headerActions,
+                    )
+                }
+                TwilightIconButton(
+                    onClick = requestDismiss,
+                    icon = TwilightIcons.Close,
+                    contentDescription = stringResource(Res.string.action_close),
+                    compact = true,
+                )
+            }
+
+            HorizontalDivider(color = colorScheme.outlineVariant.copy(alpha = 0.6f))
+
+            // Full-height scrollable or lazy body
+            val bodyModifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .then(if (scrollableBody) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+                .padding(horizontal = 24.dp, vertical = 16.dp)
+
+            Column(
+                modifier = bodyModifier,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                content = content,
+            )
+
+            // Docked bottom action footer when provided
+            if (footer != null) {
+                HorizontalDivider(color = colorScheme.outlineVariant.copy(alpha = 0.6f))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    content = footer,
+                )
+            }
+        }
         return
     }
 
-    val colorScheme = MaterialTheme.colorScheme
     val sheetState = rememberBottomSheetState(
         initialValue = SheetValue.Hidden,
         enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
@@ -443,14 +630,14 @@ fun ModalOptionCard(
 }
 
 /**
- * Official Material Design 3 Expressive adaptive sheet/dialog for complex multi-section
+ * Official Material Design 3 Expressive adaptive sheet for complex multi-section
  * or multi-tab management forms:
- * - On touch / compact viewports: renders a full-width M3E [ModalBottomSheet] drawer with drag
+ * - On compact mobile viewports: renders a full-width M3E [ModalBottomSheet] drawer with drag
  *   handle, compact header + trailing primary action, optional sticky M3 tab bar, scrollable
- *   `settingsCanvasColor()` content, and safe navigation/IME insets (swipe down to dismiss,
- *   matching UserProfileDialog & InboxDialog).
- * - On desktop / wide viewports: renders a spacious `shapes.extraLarge` centered M3E dialog with
- *   optional sticky header and standard bottom action row.
+ *   `settingsCanvasColor()` content, and safe navigation/IME insets.
+ * - On expanded large screens & desktop: renders a spacious right-edge [TwilightModalSideSheet]
+ *   with matching `settingsCanvasColor()` surface, optional sticky M3 tab bar, full-height body,
+ *   and docked bottom action footer.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -459,7 +646,7 @@ fun TwilightFullScreenDialog(
     subtitle: String? = null,
     headerIcon: ImageVector? = null,
     onDismiss: () -> Unit,
-    desktopMaxWidth: Dp = 640.dp,
+    desktopMaxWidth: Dp = 520.dp,
     desktopMaxBodyHeight: Dp = 540.dp,
     scrollableBody: Boolean = true,
     topBarActions: (@Composable RowScope.() -> Unit)? = null,
@@ -467,11 +654,11 @@ fun TwilightFullScreenDialog(
     stickyHeader: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val isTouch = LocalUiDensity.current.isTouch
+    val useSideSheet = LocalUseExpandedLayout.current
     val colorScheme = MaterialTheme.colorScheme
+    val canvasColor = settingsCanvasColor()
 
-    if (isTouch) {
-        val canvasColor = settingsCanvasColor()
+    if (!useSideSheet) {
         val sheetState = rememberBottomSheetState(
             initialValue = SheetValue.Hidden,
             enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
@@ -559,105 +746,93 @@ fun TwilightFullScreenDialog(
             }
         }
     } else {
-        BasicAlertDialog(
-            onDismissRequest = onDismiss,
-            properties = DialogProperties(usePlatformDefaultWidth = false),
-        ) {
-            Surface(
+        TwilightModalSideSheet(
+            onDismiss = onDismiss,
+            sheetWidth = desktopMaxWidth.coerceIn(440.dp, 560.dp),
+            containerColor = canvasColor,
+        ) { requestDismiss ->
+            Row(
                 modifier = Modifier
-                    .padding(horizontal = 24.dp, vertical = 24.dp)
-                    .widthIn(min = 420.dp, max = desktopMaxWidth)
-                    .fillMaxWidth(),
-                shape = MaterialTheme.shapes.extraLarge,
-                color = AlertDialogDefaults.containerColor,
-                contentColor = colorScheme.onSurface,
-                tonalElevation = AlertDialogDefaults.TonalElevation,
-                shadowElevation = 6.dp,
+                    .fillMaxWidth()
+                    .heightIn(min = 60.dp)
+                    .padding(start = 24.dp, end = 12.dp, top = 16.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                if (headerIcon != null) {
+                    Icon(
+                        imageVector = headerIcon,
+                        contentDescription = null,
+                        tint = colorScheme.primary,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 20.dp, bottom = 18.dp),
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 24.dp)
-                            .padding(bottom = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        if (headerIcon != null) {
-                            Icon(
-                                imageVector = headerIcon,
-                                contentDescription = null,
-                                tint = AlertDialogDefaults.iconContentColor,
-                                modifier = Modifier.size(22.dp),
-                            )
-                        }
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            Text(
-                                text = title,
-                                color = AlertDialogDefaults.titleContentColor,
-                                style = MaterialTheme.typography.headlineSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            if (!subtitle.isNullOrBlank()) {
-                                Text(
-                                    text = subtitle,
-                                    color = AlertDialogDefaults.textContentColor,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                        topBarActions?.invoke(this)
-                    }
-
-                    if (stickyHeader != null) {
-                        stickyHeader()
-                    } else {
-                        HorizontalDivider(color = colorScheme.outlineVariant.copy(alpha = 0.6f))
-                    }
-
-                    if (scrollableBody) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f, fill = false)
-                                .heightIn(max = desktopMaxBodyHeight)
-                                .verticalScroll(rememberScrollState())
-                                .padding(horizontal = 24.dp, vertical = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp),
-                            content = content,
-                        )
-                    } else {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f, fill = false)
-                                .heightIn(max = desktopMaxBodyHeight),
-                            content = content,
-                        )
-                    }
-
-                    if (desktopFooter != null) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 24.dp)
-                                .padding(top = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            content = desktopFooter,
+                    Text(
+                        text = title,
+                        color = colorScheme.onSurface,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (!subtitle.isNullOrBlank()) {
+                        Text(
+                            text = subtitle,
+                            color = colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
+                topBarActions?.invoke(this)
+                TwilightIconButton(
+                    onClick = requestDismiss,
+                    icon = TwilightIcons.Close,
+                    contentDescription = stringResource(Res.string.action_close),
+                    compact = true,
+                )
+            }
+
+            if (stickyHeader != null) {
+                stickyHeader()
+            } else {
+                HorizontalDivider(color = colorScheme.outlineVariant.copy(alpha = 0.6f))
+            }
+
+            if (scrollableBody) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 24.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    content = content,
+                )
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    content = content,
+                )
+            }
+
+            if (desktopFooter != null) {
+                HorizontalDivider(color = colorScheme.outlineVariant.copy(alpha = 0.6f))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    content = desktopFooter,
+                )
             }
         }
     }

@@ -20,6 +20,8 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
@@ -29,7 +31,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import moe.asahinahotaru.twilight.light.ui.theme.LocalReduceMotion
 
 /**
@@ -186,3 +190,36 @@ fun twilightMorphingShape(
     bottomEnd = bottomEnd,
     bottomStart = bottomStart,
 )
+
+/**
+ * Material 3 Expressive Modal Side Sheet container shape:
+ * rounded `28.dp` start corners flush against the trailing viewport edge.
+ */
+fun twilightSideSheetShape(): Shape = RoundedCornerShape(
+    topStart = 28.dp,
+    bottomStart = 28.dp,
+    topEnd = 0.dp,
+    bottomEnd = 0.dp,
+)
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun twilightSlideInFromEnd(): EnterTransition =
+    if (LocalReduceMotion.current) {
+        EnterTransition.None
+    } else {
+        val spatialSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
+        slideInHorizontally(animationSpec = spatialSpec) { fullWidth -> fullWidth } +
+            twilightFadeEnter(fast = true)
+    }
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun twilightSlideOutToEnd(): ExitTransition =
+    if (LocalReduceMotion.current) {
+        ExitTransition.None
+    } else {
+        val spatialSpec = MaterialTheme.motionScheme.fastSpatialSpec<IntOffset>()
+        slideOutHorizontally(animationSpec = spatialSpec) { fullWidth -> fullWidth } +
+            twilightFadeExit(fast = true)
+    }

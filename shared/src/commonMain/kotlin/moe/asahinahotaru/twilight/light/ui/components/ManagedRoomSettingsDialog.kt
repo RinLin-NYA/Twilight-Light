@@ -59,7 +59,7 @@ import moe.asahinahotaru.twilight.light.domain.state.TwilightUiState
 import moe.asahinahotaru.twilight.light.protocol.rooms.ManagedRoomMemberRecord
 import moe.asahinahotaru.twilight.light.protocol.rooms.ManagedRoomSummary
 import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
-import moe.asahinahotaru.twilight.light.ui.kit.LocalUiDensity
+import moe.asahinahotaru.twilight.light.ui.kit.LocalUseExpandedLayout
 import moe.asahinahotaru.twilight.light.ui.kit.TwilightBannerTone
 import moe.asahinahotaru.twilight.light.ui.kit.TwilightButtonDefaults
 import moe.asahinahotaru.twilight.light.ui.kit.TwilightIconButton
@@ -144,9 +144,9 @@ fun ManagedRoomSettingsDialog(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val extended = LocalTwilightExtendedColors.current
-    val isTouch = LocalUiDensity.current.isTouch
-    val cardColor = if (isTouch) settingsCardColor() else colorScheme.surfaceContainerLow
-    val tabContainerColor = if (isTouch) settingsCanvasColor() else colorScheme.surfaceContainerHigh
+    val useSideSheet = LocalUseExpandedLayout.current
+    val cardColor = settingsCardColor()
+    val tabContainerColor = settingsCanvasColor()
 
     val selfId = state.activeSlot.accountKey
     val isOwner = state.activeManagedRoomRole == "owner" || room.ownerId == selfId
@@ -233,7 +233,7 @@ fun ManagedRoomSettingsDialog(
         subtitle = room.name,
         headerIcon = TwilightIcons.Settings,
         onDismiss = onDismiss,
-        desktopMaxWidth = 640.dp,
+        desktopMaxWidth = 520.dp,
         desktopMaxBodyHeight = 520.dp,
         scrollableBody = false,
         topBarActions = {
@@ -244,7 +244,7 @@ fun ManagedRoomSettingsDialog(
                     contentColor = colorScheme.onErrorContainer,
                 )
             }
-            if (isTouch && activeTab == ManagedRoomTab.OVERVIEW && canEdit) {
+            if (!useSideSheet && activeTab == ManagedRoomTab.OVERVIEW && canEdit) {
                 FilledTonalButton(
                     enabled = saveEnabled,
                     onClick = ::performSave,
@@ -301,8 +301,8 @@ fun ManagedRoomSettingsDialog(
             }
         },
     ) {
-        val pageHorizontalPad = if (isTouch) 16.dp else 24.dp
-        val pageVerticalPad = if (isTouch) 14.dp else 16.dp
+        val pageHorizontalPad = if (useSideSheet) 20.dp else 16.dp
+        val pageVerticalPad = if (useSideSheet) 16.dp else 14.dp
         HorizontalPager(
             state = pagerState,
             flingBehavior = pagerFlingBehavior,
@@ -443,7 +443,7 @@ fun ManagedRoomSettingsDialog(
 
                 // Section 3: Room Actions segmented group
                 ManagedSettingsSectionHeader(stringResource(Res.string.managed_room_actions_section))
-                val actionCount = if (!isOwner && isTouch) 2 else 1
+                val actionCount = if (!isOwner && !useSideSheet) 2 else 1
                 TwilightSegmentedListGroup {
                     TwilightSegmentedListItem(
                         index = 0,
@@ -469,7 +469,7 @@ fun ManagedRoomSettingsDialog(
                             )
                         },
                     )
-                    if (!isOwner && isTouch) {
+                    if (!isOwner && !useSideSheet) {
                         TwilightSegmentedListItem(
                             index = 1,
                             count = actionCount,

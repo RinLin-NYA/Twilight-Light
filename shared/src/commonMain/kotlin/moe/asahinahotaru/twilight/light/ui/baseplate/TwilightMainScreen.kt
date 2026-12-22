@@ -67,6 +67,7 @@ import moe.asahinahotaru.twilight.light.ui.components.ServerProfileDialog
 import moe.asahinahotaru.twilight.light.ui.components.TimelineScrollRegistry
 import moe.asahinahotaru.twilight.light.ui.components.UserProfileDialog
 import moe.asahinahotaru.twilight.light.ui.components.VisibilityConsentDialog
+import moe.asahinahotaru.twilight.light.ui.kit.LocalUseExpandedLayout
 import moe.asahinahotaru.twilight.light.ui.kit.ProvideUiDensity
 import moe.asahinahotaru.twilight.light.ui.kit.TwilightAnimatedVisibility
 import moe.asahinahotaru.twilight.light.ui.kit.TwilightSnackbarHost
@@ -189,14 +190,14 @@ fun TwilightMainScreen(
                         if (topWindowBar != null) {
                             topWindowBar()
                         }
-                        Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                                val useDesktopLayout = if (platformInfo.isMobile) {
-                                    maxWidth >= 840.dp
-                                } else {
-                                    maxWidth >= 600.dp
-                                }
+                        BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxSize()) {
+                            val useDesktopLayout = if (platformInfo.isMobile) {
+                                maxWidth >= 840.dp
+                            } else {
+                                maxWidth >= 600.dp
+                            }
 
+                            CompositionLocalProvider(LocalUseExpandedLayout provides useDesktopLayout) {
                                 if (useDesktopLayout) {
                                     DesktopBaseplate(
                                         state = state,
@@ -212,7 +213,6 @@ fun TwilightMainScreen(
                                         isTouchPlatform = platformInfo.isMobile,
                                     )
                                 }
-                            }
 
                             // Full-screen MD3E Settings overlay
                             TwilightAnimatedVisibility(
@@ -444,6 +444,7 @@ fun TwilightMainScreen(
                                     .navigationBarsPadding()
                                     .padding(horizontal = 16.dp, vertical = 12.dp),
                             )
+                            }
                         }
                     }
                 }

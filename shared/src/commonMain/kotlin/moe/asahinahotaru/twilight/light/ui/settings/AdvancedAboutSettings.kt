@@ -48,7 +48,7 @@ import moe.asahinahotaru.twilight.light.core.logging.TwilightLogBuffer
 import moe.asahinahotaru.twilight.light.core.platform.PlatformInfo
 import moe.asahinahotaru.twilight.light.domain.state.TwilightAppStore
 import moe.asahinahotaru.twilight.light.domain.state.TwilightUiState
-import moe.asahinahotaru.twilight.light.ui.components.TwilightModalDialog
+import moe.asahinahotaru.twilight.light.ui.components.TwilightAdaptiveModal
 import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
 import moe.asahinahotaru.twilight.light.ui.kit.TwilightButtonDefaults
 import moe.asahinahotaru.twilight.light.ui.kit.TwilightIconButton
@@ -249,10 +249,10 @@ private fun RuntimeLogsDialog(
         LogLevel.FATAL to "FATAL",
     )
 
-    TwilightModalDialog(
+    TwilightAdaptiveModal(
         title = stringResource(Res.string.logs_dialog_title),
         headerIcon = TwilightIcons.Terminal,
-        maxWidth = 720.dp,
+        maxWidth = 560.dp,
         maxBodyHeight = 500.dp,
         onDismiss = onDismiss,
         footer = {

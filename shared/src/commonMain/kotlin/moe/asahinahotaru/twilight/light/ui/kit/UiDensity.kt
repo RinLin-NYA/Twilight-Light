@@ -44,6 +44,16 @@ enum class UiDensity {
 
 val LocalUiDensity = staticCompositionLocalOf { UiDensity.COMPACT_DESKTOP }
 
+/**
+ * Whether the current viewport uses the expanded wide-screen / desktop layout
+ * (Desktop `>= 600.dp` or Tablet/Foldable `>= 840.dp`).
+ *
+ * Adaptive overlays use this signal to choose between Material 3 Expressive
+ * Modal Side Sheets (right-edge drawer on expanded screens) and Modal Bottom Sheets
+ * (bottom drawer on compact mobile screens).
+ */
+val LocalUseExpandedLayout = staticCompositionLocalOf { false }
+
 @Composable
 fun ProvideUiDensity(
     isTouchPlatform: Boolean,

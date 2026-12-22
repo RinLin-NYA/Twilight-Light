@@ -479,7 +479,7 @@ fun JoinRoomDialog(
 
     val parsedPublicRoomId = remember(roomInput) { RoomLinkParser.parsePublicRoomInput(roomInput) }
 
-    TwilightModalDialog(
+    TwilightAdaptiveModal(
         title = stringResource(Res.string.room_dialog_title),
         subtitle = stringResource(Res.string.room_join_subtitle),
         headerIcon = TwilightIcons.Hash,
@@ -668,12 +668,12 @@ fun CreateManagedRoomDialog(
     var roomMode by remember { mutableStateOf("listed") }
     var visibilityPolicy by remember { mutableStateOf("hidden") }
 
-    TwilightModalDialog(
+    TwilightAdaptiveModal(
         title = stringResource(Res.string.managed_create_room),
         subtitle = stringResource(Res.string.room_create_subtitle),
         headerIcon = TwilightIcons.Add,
         onDismiss = onDismiss,
-        maxWidth = 540.dp,
+        maxWidth = 500.dp,
         footer = {
             Spacer(modifier = Modifier.weight(1f))
             TextButton(
