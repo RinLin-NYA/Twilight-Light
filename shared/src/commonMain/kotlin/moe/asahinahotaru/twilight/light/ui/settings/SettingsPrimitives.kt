@@ -18,8 +18,10 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.DropdownMenuItem
@@ -753,6 +755,7 @@ fun ExpressiveSliderItem(
     onValueChange: (Float) -> Unit,
     position: ExpressivePosition = ExpressivePosition.SINGLE,
     description: String? = null,
+    scaleLabels: Triple<String, String, String>? = null,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     ExpressiveSettingsItem(position = position) {
@@ -790,5 +793,44 @@ fun ExpressiveSliderItem(
             valueRange = valueRange,
             onValueChange = onValueChange,
         )
+        if (scaleLabels != null) {
+            val midVal = (valueRange.start + valueRange.endInclusive) / 2f
+            val atDefaultMid = kotlin.math.abs(value - midVal) <= (valueRange.endInclusive - valueRange.start) * 0.03f
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top,
+            ) {
+                Text(
+                    text = scaleLabels.first,
+                    color = colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(1.5.dp)
+                            .height(4.dp)
+                            .background(if (atDefaultMid) colorScheme.primary else colorScheme.outlineVariant),
+                    )
+                    Text(
+                        text = scaleLabels.second,
+                        color = if (atDefaultMid) colorScheme.primary else colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (atDefaultMid) FontWeight.SemiBold else FontWeight.Medium,
+                    )
+                }
+                Text(
+                    text = scaleLabels.third,
+                    color = colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
+        }
     }
 }

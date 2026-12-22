@@ -15,7 +15,7 @@ import moe.asahinahotaru.twilight.light.domain.state.TwilightUiState
 import moe.asahinahotaru.twilight.light.protocol.alerts.DoubleTapMessageAction
 import moe.asahinahotaru.twilight.light.protocol.alerts.SendShortcutMode
 import moe.asahinahotaru.twilight.light.protocol.alerts.TimestampFormatMode
-import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
+import moe.asahinahotaru.twilight.light.ui.kit.LocalUiDensity
 import org.jetbrains.compose.resources.stringResource
 import twilight_light.shared.generated.resources.Res
 import twilight_light.shared.generated.resources.double_tap_copy
@@ -25,7 +25,9 @@ import twilight_light.shared.generated.resources.settings_auto_load_history
 import twilight_light.shared.generated.resources.settings_auto_load_history_desc
 import twilight_light.shared.generated.resources.settings_auto_space_cjk
 import twilight_light.shared.generated.resources.settings_auto_space_cjk_desc
-import twilight_light.shared.generated.resources.settings_chat_reading_section
+import twilight_light.shared.generated.resources.settings_chat_gestures_section
+import twilight_light.shared.generated.resources.settings_chat_input_editing_section
+import twilight_light.shared.generated.resources.settings_chat_message_list_section
 import twilight_light.shared.generated.resources.settings_collapse_code_blocks
 import twilight_light.shared.generated.resources.settings_collapse_code_blocks_desc
 import twilight_light.shared.generated.resources.settings_double_tap_section
@@ -63,9 +65,10 @@ internal fun ChatInputSettingsContent(
     store: TwilightAppStore,
 ) {
     val prefs = state.chatDisplayPreferences
+    val isTouch = LocalUiDensity.current.isTouch
 
-    // 1. Reading, History & Media
-    ExpressiveSettingsGroup(title = stringResource(Res.string.settings_chat_reading_section)) {
+    // 1. Message List: Reading, History & Media
+    ExpressiveSettingsGroup(title = stringResource(Res.string.settings_chat_message_list_section)) {
         ExpressiveSwitchItem(
             title = stringResource(Res.string.settings_fold_long_messages),
             description = stringResource(Res.string.settings_fold_long_messages_desc),
@@ -122,23 +125,25 @@ internal fun ChatInputSettingsContent(
         )
     }
 
-    // 2. Composer, Formatting & Send Shortcut
+    // 2. Input & Editing: Composer, Formatting & Desktop Send Shortcut
     val sendShortcutDescription = when (prefs.sendShortcut) {
         SendShortcutMode.ENTER_TO_SEND -> stringResource(Res.string.settings_send_enter_desc)
         SendShortcutMode.CTRL_ENTER_TO_SEND -> stringResource(Res.string.settings_send_ctrl_enter_desc)
     }
-    ExpressiveSettingsGroup {
-        ExpressiveDropdownItem(
-            title = stringResource(Res.string.settings_send_shortcut_section),
-            description = sendShortcutDescription,
-            options = listOf(
-                SendShortcutMode.ENTER_TO_SEND to stringResource(Res.string.settings_send_enter),
-                SendShortcutMode.CTRL_ENTER_TO_SEND to stringResource(Res.string.settings_send_ctrl_enter),
-            ),
-            selected = prefs.sendShortcut,
-            onSelect = { mode -> store.updateChatDisplayPreferences { it.copy(sendShortcut = mode) } },
-            position = ExpressivePosition.TOP,
-        )
+    ExpressiveSettingsGroup(title = stringResource(Res.string.settings_chat_input_editing_section)) {
+        if (!isTouch) {
+            ExpressiveDropdownItem(
+                title = stringResource(Res.string.settings_send_shortcut_section),
+                description = sendShortcutDescription,
+                options = listOf(
+                    SendShortcutMode.ENTER_TO_SEND to stringResource(Res.string.settings_send_enter),
+                    SendShortcutMode.CTRL_ENTER_TO_SEND to stringResource(Res.string.settings_send_ctrl_enter),
+                ),
+                selected = prefs.sendShortcut,
+                onSelect = { mode -> store.updateChatDisplayPreferences { it.copy(sendShortcut = mode) } },
+                position = ExpressivePosition.TOP,
+            )
+        }
         ExpressiveSwitchItem(
             title = stringResource(Res.string.settings_auto_space_cjk),
             description = stringResource(Res.string.settings_auto_space_cjk_desc),
@@ -146,7 +151,7 @@ internal fun ChatInputSettingsContent(
             onCheckedChange = { enabled ->
                 store.updateChatDisplayPreferences { it.copy(autoSpaceCjk = enabled) }
             },
-            position = ExpressivePosition.MIDDLE,
+            position = if (isTouch) ExpressivePosition.TOP else ExpressivePosition.MIDDLE,
         )
         ExpressiveSwitchItem(
             title = stringResource(Res.string.settings_format_toolbar_default),
@@ -159,8 +164,8 @@ internal fun ChatInputSettingsContent(
         )
     }
 
-    // 3. Touch Gestures & Timestamp Format
-    ExpressiveSettingsGroup {
+    // 3. Gestures & Interaction
+    ExpressiveSettingsGroup(title = stringResource(Res.string.settings_chat_gestures_section)) {
         ExpressiveDropdownItem(
             title = stringResource(Res.string.settings_timestamp_section),
             options = listOf(
@@ -209,7 +214,6 @@ internal fun ChatInputSettingsContent(
         ExpressiveActionRow(
             title = stringResource(Res.string.settings_nako_clear_context),
             description = stringResource(Res.string.settings_nako_clear_context_desc),
-            icon = TwilightIcons.CleaningServices,
             position = ExpressivePosition.BOTTOM,
             onClick = store::clearCurrentNakoContext,
         )

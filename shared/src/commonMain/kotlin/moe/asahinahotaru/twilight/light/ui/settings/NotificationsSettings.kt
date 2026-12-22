@@ -215,7 +215,6 @@ internal fun NotificationsSettingsContent(
             ExpressiveActionRow(
                 title = stringResource(Res.string.settings_battery_optimization),
                 description = stringResource(Res.string.settings_battery_optimization_desc),
-                icon = TwilightIcons.Settings,
                 position = expressivePositionFor(connectionRowIdx++, connectionRowCount),
                 onClick = store::openBatteryOptimizationSettings,
             )

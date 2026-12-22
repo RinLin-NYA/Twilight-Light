@@ -95,6 +95,7 @@ fun AccountAndVoiceDock(
     modifier: Modifier = Modifier,
     startPadding: Dp = 8.dp,
     endPadding: Dp = 8.dp,
+    onBeforeOpenSettings: (() -> Unit)? = null,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val extended = LocalTwilightExtendedColors.current
@@ -185,7 +186,10 @@ fun AccountAndVoiceDock(
                         }
 
                         TwilightIconButton(
-                            onClick = { store.openSettings(SettingsTab.VOICE_AUDIO) },
+                            onClick = {
+                                onBeforeOpenSettings?.invoke()
+                                store.openSettings(SettingsTab.VOICE_AUDIO)
+                            },
                             icon = TwilightIcons.VolumeUp,
                             contentDescription = stringResource(Res.string.voice_audio_settings),
                             style = TwilightIconButtonStyle.TONAL,
@@ -517,7 +521,10 @@ fun AccountAndVoiceDock(
                     val settingsTooltip = stringResource(Res.string.nav_settings)
                     TwilightTooltip(tooltip = settingsTooltip) {
                         FilledTonalIconButton(
-                            onClick = { store.openSettings() },
+                            onClick = {
+                                onBeforeOpenSettings?.invoke()
+                                store.openSettings()
+                            },
                             shape = ButtonGroupDefaults.connectedTrailingButtonShape,
                             colors = IconButtonDefaults.filledTonalIconButtonColors(
                                 containerColor = colorScheme.surfaceContainerHighest,

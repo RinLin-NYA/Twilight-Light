@@ -20,6 +20,7 @@ data class PlatformInfo(
     val displayName: String,
     val isMobile: Boolean,
     val userAgent: String,
+    val appVersion: String = "1.0.0",
 )
 
 expect fun getPlatformInfo(): PlatformInfo

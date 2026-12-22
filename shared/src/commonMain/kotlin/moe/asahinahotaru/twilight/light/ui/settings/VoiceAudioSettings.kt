@@ -28,14 +28,15 @@ import twilight_light.shared.generated.resources.settings_voice_agc
 import twilight_light.shared.generated.resources.settings_voice_devices_section
 import twilight_light.shared.generated.resources.settings_voice_no_devices
 import twilight_light.shared.generated.resources.settings_voice_ns
+import twilight_light.shared.generated.resources.voice_audio_output_active
+import twilight_light.shared.generated.resources.voice_audio_output_deafened
 import twilight_light.shared.generated.resources.voice_input_device_section
 import twilight_light.shared.generated.resources.voice_master_volume_label
 import twilight_light.shared.generated.resources.voice_member_volumes_section
 import twilight_light.shared.generated.resources.voice_output_device_section
-import twilight_light.shared.generated.resources.voice_output_muted
-import twilight_light.shared.generated.resources.voice_output_on
 import twilight_light.shared.generated.resources.voice_refresh_devices
 import twilight_light.shared.generated.resources.voice_system_default_device
+import twilight_light.shared.generated.resources.voice_volume_default_marker
 import kotlin.math.roundToInt
 
 @Composable
@@ -54,9 +55,9 @@ internal fun VoiceAudioSettingsContent(
         trailing = {
             TwilightCompactActionChip(
                 label = stringResource(
-                    if (voice.outputMuted) Res.string.voice_output_muted else Res.string.voice_output_on,
+                    if (voice.outputMuted) Res.string.voice_audio_output_deafened else Res.string.voice_audio_output_active,
                 ),
-                icon = if (voice.outputMuted) TwilightIcons.HeadsetOff else TwilightIcons.Headphones,
+                icon = if (voice.outputMuted) TwilightIcons.VolumeOff else TwilightIcons.VolumeUp,
                 destructive = voice.outputMuted,
                 selected = voice.outputMuted,
                 onClick = store::toggleVoiceOutputMute,
@@ -70,6 +71,11 @@ internal fun VoiceAudioSettingsContent(
             valueRange = 0f..2f,
             onValueChange = store::setVoiceOutputVolume,
             position = ExpressivePosition.SINGLE,
+            scaleLabels = Triple(
+                "0%",
+                stringResource(Res.string.voice_volume_default_marker),
+                "200%",
+            ),
         )
     }
 

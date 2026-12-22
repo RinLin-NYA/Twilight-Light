@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -103,6 +104,14 @@ fun MobileBaseplate(
 
         fun closeToCenter() {
             scope.launch { offsetX.animateTo(0f, motionSpec) }
+        }
+
+        // Ensure side drawers are closed cleanly whenever Settings opens so returning from
+        // Settings lands directly on the chat canvas instead of a stuck open drawer.
+        LaunchedEffect(state.showSettingsDialog) {
+            if (state.showSettingsDialog && abs(offsetX.value) > 1f) {
+                offsetX.snapTo(0f)
+            }
         }
 
         val currentOffset = offsetX.value
@@ -190,6 +199,7 @@ fun MobileBaseplate(
                     AccountAndVoiceDock(
                         state = state,
                         store = store,
+                        onBeforeOpenSettings = ::closeToCenter,
                         modifier = Modifier
                             .fillMaxWidth()
                             .navigationBarsPadding()

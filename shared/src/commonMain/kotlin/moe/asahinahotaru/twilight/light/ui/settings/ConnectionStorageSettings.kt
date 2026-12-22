@@ -157,7 +157,6 @@ internal fun NetworkConnectionSettingsContent(
         }
         ExpressiveActionRow(
             title = stringResource(Res.string.server_menu_add),
-            icon = TwilightIcons.Add,
             position = expressivePositionFor(state.servers.size, totalServerRows),
             onClick = store::openAddServerDialog,
         )
@@ -360,25 +359,37 @@ internal fun StorageSettingsContent(
         subtitle = stringResource(Res.string.settings_export_desc),
     ) {
         ExpressiveSettingsItem(position = ExpressivePosition.SINGLE) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 FilledTonalButton(
                     enabled = !state.exportBusy,
                     onClick = { store.exportCurrentChannelHistory(ExportFormat.MARKDOWN) },
                     shape = CircleShape,
-                    modifier = Modifier.handCursor(),
+                    modifier = Modifier
+                        .weight(1f)
+                        .handCursor(),
                 ) {
-                    Text(stringResource(Res.string.settings_export_markdown))
+                    Text(
+                        text = stringResource(Res.string.settings_export_markdown),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
-                OutlinedButton(
+                FilledTonalButton(
                     enabled = !state.exportBusy,
                     onClick = { store.exportCurrentChannelHistory(ExportFormat.JSON) },
                     shape = CircleShape,
-                    modifier = Modifier.handCursor(),
+                    modifier = Modifier
+                        .weight(1f)
+                        .handCursor(),
                 ) {
-                    Text(stringResource(Res.string.settings_export_json))
+                    Text(
+                        text = stringResource(Res.string.settings_export_json),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }

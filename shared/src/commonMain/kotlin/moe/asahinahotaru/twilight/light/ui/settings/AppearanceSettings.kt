@@ -16,10 +16,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -28,6 +30,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -78,7 +81,9 @@ import twilight_light.shared.generated.resources.palette_style_neutral
 import twilight_light.shared.generated.resources.palette_style_tonal
 import twilight_light.shared.generated.resources.palette_style_vibrant
 import twilight_light.shared.generated.resources.settings_density_section
+import twilight_light.shared.generated.resources.settings_display_layout_section
 import twilight_light.shared.generated.resources.settings_font_scale_label
+import twilight_light.shared.generated.resources.settings_language_group_title
 import twilight_light.shared.generated.resources.settings_language_section
 import twilight_light.shared.generated.resources.settings_member_list_style_title
 import twilight_light.shared.generated.resources.settings_reduce_motion_desc
@@ -131,112 +136,71 @@ internal fun AppearanceSettingsContent(
         )
 
         ExpressiveSettingsItem(position = ExpressivePosition.MIDDLE) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                val presets = listOf(
-                    ThemePreset.TWILIGHT_DARK to stringResource(Res.string.theme_twilight),
-                    ThemePreset.NIGHTCORD_INDIGO to stringResource(Res.string.theme_nightcord_indigo),
-                    ThemePreset.NIGHTCORD_PLUM to stringResource(Res.string.theme_nightcord_plum),
-                    ThemePreset.ASH to stringResource(Res.string.theme_ash),
-                    ThemePreset.ONYX to stringResource(Res.string.theme_onyx),
-                    ThemePreset.MONET_DYNAMIC to stringResource(Res.string.theme_monet_dynamic),
-                    ThemePreset.CUSTOM_SEED to stringResource(Res.string.theme_custom_seed),
-                )
-                val monetSeed = platformDynamicSeedColor()
-                for ((preset, label) in presets) {
-                    val preview = previewColorSchemeFor(
-                        preset = preset,
+            val builtInPresets = listOf(
+                ThemePreset.TWILIGHT_DARK to stringResource(Res.string.theme_twilight),
+                ThemePreset.NIGHTCORD_INDIGO to stringResource(Res.string.theme_nightcord_indigo),
+                ThemePreset.NIGHTCORD_PLUM to stringResource(Res.string.theme_nightcord_plum),
+                ThemePreset.ASH to stringResource(Res.string.theme_ash),
+                ThemePreset.ONYX to stringResource(Res.string.theme_onyx),
+                ThemePreset.MONET_DYNAMIC to stringResource(Res.string.theme_monet_dynamic),
+            )
+            val monetSeed = platformDynamicSeedColor()
+
+            // Symmetric 2x3 (compact/mobile) or 3x2 (wide/desktop) built-in preset grid
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val columns = if (maxWidth >= 520.dp) 3 else 2
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    builtInPresets.chunked(columns).forEach { rowItems ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            for ((preset, label) in rowItems) {
+                                val preview = previewColorSchemeFor(
+                                    preset = preset,
+                                    darkTheme = effectiveDark,
+                                    paletteStyle = state.themePaletteStyle,
+                                    customSeedArgb = state.customSeedColorArgb,
+                                    amoledPureBlack = state.amoledPureBlack,
+                                    dynamicSeedColor = monetSeed,
+                                )
+                                val selected = state.themePreset == preset ||
+                                    (preset == ThemePreset.TWILIGHT_DARK &&
+                                        (state.themePreset == ThemePreset.LIGHT || state.themePreset == ThemePreset.PURE_BLACK))
+                                ThemePresetPreviewCard(
+                                    label = label,
+                                    preview = preview,
+                                    selected = selected,
+                                    onClick = { store.setThemePreset(preset) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            repeat(columns - rowItems.size) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+
+                    // Full-width 7th Custom Seed Color card below the preset grid (eliminates orphan tile)
+                    val customPreview = previewColorSchemeFor(
+                        preset = ThemePreset.CUSTOM_SEED,
                         darkTheme = effectiveDark,
                         paletteStyle = state.themePaletteStyle,
                         customSeedArgb = state.customSeedColorArgb,
                         amoledPureBlack = state.amoledPureBlack,
                         dynamicSeedColor = monetSeed,
                     )
-                    val selected = state.themePreset == preset ||
-                        (preset == ThemePreset.TWILIGHT_DARK &&
-                            (state.themePreset == ThemePreset.LIGHT || state.themePreset == ThemePreset.PURE_BLACK))
-                    Surface(
-                        onClick = { store.setThemePreset(preset) },
-                        modifier = Modifier
-                            .width(134.dp)
-                            .handCursor(),
-                        shape = MaterialTheme.shapes.medium,
-                        color = if (selected) colorScheme.secondaryContainer else settingsNestedControlColor(),
-                        border = BorderStroke(
-                            width = if (selected) 2.dp else 1.dp,
-                            color = if (selected) colorScheme.primary else colorScheme.outlineVariant.copy(alpha = 0.65f),
-                        ),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(34.dp)
-                                    .clip(MaterialTheme.shapes.small)
-                                    .background(preview.surfaceContainerLowest)
-                                    .padding(4.dp),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .width(18.dp)
-                                        .fillMaxHeight()
-                                        .clip(MaterialTheme.shapes.extraSmall)
-                                        .background(preview.surfaceContainerLow),
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight()
-                                        .clip(MaterialTheme.shapes.extraSmall)
-                                        .background(preview.surface),
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .width(14.dp)
-                                        .fillMaxHeight()
-                                        .clip(MaterialTheme.shapes.extraSmall)
-                                        .background(preview.primary),
-                                )
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = label,
-                                    color = if (selected) colorScheme.onSecondaryContainer else colorScheme.onSurface,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                if (selected) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(18.dp)
-                                            .clip(CircleShape)
-                                            .background(colorScheme.primary),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            imageVector = TwilightIcons.Check,
-                                            contentDescription = null,
-                                            tint = colorScheme.onPrimary,
-                                            modifier = Modifier.size(11.dp),
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    val customSelected = state.themePreset == ThemePreset.CUSTOM_SEED
+                    ThemePresetCustomFullWidthCard(
+                        label = stringResource(Res.string.theme_custom_seed),
+                        hexBadge = formatHexColor(state.customSeedColorArgb),
+                        preview = customPreview,
+                        selected = customSelected,
+                        onClick = { store.setThemePreset(ThemePreset.CUSTOM_SEED) },
+                    )
                 }
             }
         }
@@ -334,7 +298,7 @@ internal fun AppearanceSettingsContent(
     }
 
     // 2. Display Density, Member List Style, Text Scale, UI Scale & Motion
-    ExpressiveSettingsGroup {
+    ExpressiveSettingsGroup(title = stringResource(Res.string.settings_display_layout_section)) {
         ExpressiveDropdownItem(
             title = stringResource(Res.string.settings_density_section),
             options = listOf(
@@ -392,7 +356,7 @@ internal fun AppearanceSettingsContent(
     }
 
     // 3. Language
-    ExpressiveSettingsGroup {
+    ExpressiveSettingsGroup(title = stringResource(Res.string.settings_language_group_title)) {
         ExpressiveDropdownItem(
             title = stringResource(Res.string.settings_language_section),
             options = listOf(
@@ -404,5 +368,276 @@ internal fun AppearanceSettingsContent(
             onSelect = store::setAppLanguage,
             position = ExpressivePosition.SINGLE,
         )
+    }
+}
+
+@Composable
+private fun ThemePresetPreviewCard(
+    label: String,
+    preview: ColorScheme,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        modifier = modifier.handCursor(),
+        shape = MaterialTheme.shapes.medium,
+        color = if (selected) colorScheme.secondaryContainer else settingsNestedControlColor(),
+        border = BorderStroke(
+            width = if (selected) 2.dp else 1.dp,
+            color = if (selected) colorScheme.primary else colorScheme.outlineVariant.copy(alpha = 0.65f),
+        ),
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            ThemeMiniChatPreview(
+                preview = preview,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = label,
+                    color = if (selected) colorScheme.onSecondaryContainer else colorScheme.onSurface,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (selected) {
+                    Box(
+                        modifier = Modifier
+                            .size(18.dp)
+                            .clip(CircleShape)
+                            .background(colorScheme.primary),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = TwilightIcons.Check,
+                            contentDescription = null,
+                            tint = colorScheme.onPrimary,
+                            modifier = Modifier.size(11.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThemePresetCustomFullWidthCard(
+    label: String,
+    hexBadge: String,
+    preview: ColorScheme,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        modifier = Modifier
+            .fillMaxWidth()
+            .handCursor(),
+        shape = MaterialTheme.shapes.medium,
+        color = if (selected) colorScheme.secondaryContainer else settingsNestedControlColor(),
+        border = BorderStroke(
+            width = if (selected) 2.dp else 1.dp,
+            color = if (selected) colorScheme.primary else colorScheme.outlineVariant.copy(alpha = 0.65f),
+        ),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            ThemeMiniChatPreview(
+                preview = preview,
+                modifier = Modifier
+                    .width(96.dp)
+                    .height(48.dp),
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Text(
+                    text = label,
+                    color = if (selected) colorScheme.onSecondaryContainer else colorScheme.onSurface,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(preview.primary),
+                    )
+                    Text(
+                        text = hexBadge,
+                        color = if (selected) {
+                            colorScheme.onSecondaryContainer.copy(alpha = 0.78f)
+                        } else {
+                            colorScheme.onSurfaceVariant
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
+            }
+            if (selected) {
+                Box(
+                    modifier = Modifier
+                        .size(20.dp)
+                        .clip(CircleShape)
+                        .background(colorScheme.primary),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = TwilightIcons.Check,
+                        contentDescription = null,
+                        tint = colorScheme.onPrimary,
+                        modifier = Modifier.size(12.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Miniature chat workspace preview showing sidebar rail, channel strip, and accented message
+ * bubbles so every theme preset is clearly distinguishable in both Light and Dark modes.
+ */
+@Composable
+private fun ThemeMiniChatPreview(
+    preview: ColorScheme,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .clip(MaterialTheme.shapes.small)
+            .background(preview.surfaceContainer)
+            .border(
+                width = 1.dp,
+                color = preview.outlineVariant.copy(alpha = 0.55f),
+                shape = MaterialTheme.shapes.small,
+            )
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        // Mini server/channel rail
+        Column(
+            modifier = Modifier
+                .width(14.dp)
+                .fillMaxHeight()
+                .clip(MaterialTheme.shapes.extraSmall)
+                .background(preview.surfaceContainerHigh)
+                .padding(vertical = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(preview.primary),
+            )
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(preview.secondaryContainer),
+            )
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(preview.onSurfaceVariant.copy(alpha = 0.28f)),
+            )
+        }
+
+        // Mini chat surface with header strip and two distinct tinted bubbles
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .clip(MaterialTheme.shapes.extraSmall)
+                .background(preview.surface)
+                .padding(horizontal = 5.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            // Channel strip
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(5.dp)
+                        .clip(CircleShape)
+                        .background(preview.primary),
+                )
+                Box(
+                    modifier = Modifier
+                        .width(28.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(preview.onSurface.copy(alpha = 0.25f)),
+                )
+            }
+
+            // Incoming tonal bubble
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.72f)
+                    .height(9.dp)
+                    .clip(CircleShape)
+                    .background(preview.secondaryContainer),
+            )
+
+            // Outgoing primary-container bubble + primary accent pill
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.62f)
+                        .height(10.dp)
+                        .clip(CircleShape)
+                        .background(preview.primaryContainer)
+                        .padding(horizontal = 3.dp),
+                    contentAlignment = Alignment.CenterEnd,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(12.dp)
+                            .height(4.dp)
+                            .clip(CircleShape)
+                            .background(preview.primary),
+                    )
+                }
+            }
+        }
     }
 }

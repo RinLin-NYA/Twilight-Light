@@ -52,6 +52,7 @@ import moe.asahinahotaru.twilight.light.ui.components.TwilightModalDialog
 import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
 import moe.asahinahotaru.twilight.light.ui.kit.TwilightButtonDefaults
 import moe.asahinahotaru.twilight.light.ui.kit.TwilightIconButton
+import moe.asahinahotaru.twilight.light.ui.kit.TwilightStatusBadge
 import moe.asahinahotaru.twilight.light.ui.kit.copyTextToPlatformClipboard
 import moe.asahinahotaru.twilight.light.ui.kit.handCursor
 import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightExtendedColors
@@ -60,6 +61,7 @@ import twilight_light.shared.generated.resources.Res
 import twilight_light.shared.generated.resources.about_license_summary
 import twilight_light.shared.generated.resources.about_section_title
 import twilight_light.shared.generated.resources.about_spec_attribution
+import twilight_light.shared.generated.resources.about_version_label
 import twilight_light.shared.generated.resources.action_cancel
 import twilight_light.shared.generated.resources.action_clear
 import twilight_light.shared.generated.resources.action_close
@@ -82,6 +84,7 @@ import twilight_light.shared.generated.resources.settings_desktop_window_section
 import twilight_light.shared.generated.resources.settings_dev_mode
 import twilight_light.shared.generated.resources.settings_dev_mode_desc
 import twilight_light.shared.generated.resources.settings_dev_section
+import twilight_light.shared.generated.resources.settings_platform_info
 import twilight_light.shared.generated.resources.settings_reset_confirm_action
 import twilight_light.shared.generated.resources.settings_reset_confirm_body
 import twilight_light.shared.generated.resources.settings_reset_confirm_title
@@ -143,7 +146,6 @@ internal fun AdvancedSettingsContent(
         ExpressiveActionRow(
             title = stringResource(Res.string.settings_runtime_logs),
             description = stringResource(Res.string.settings_runtime_logs_desc),
-            icon = TwilightIcons.Terminal,
             trailingText = logs.size.toString(),
             position = ExpressivePosition.BOTTOM,
             onClick = { showLogsDialog = true },
@@ -471,19 +473,75 @@ internal fun AboutSettingsContent(
     platformInfo: PlatformInfo,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val versionLabel = "v${platformInfo.appVersion}"
     ExpressiveSettingsGroup(title = stringResource(Res.string.about_section_title)) {
         ExpressiveSettingsItem(position = ExpressivePosition.TOP) {
-            Text(
-                text = "Twilight Light · ${platformInfo.displayName}",
-                color = colorScheme.onSurface,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "Twilight Light",
+                    color = colorScheme.onSurface,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+                TwilightStatusBadge(
+                    text = versionLabel,
+                    containerColor = colorScheme.primaryContainer,
+                    contentColor = colorScheme.onPrimaryContainer,
+                    shape = CircleShape,
+                )
+            }
             Text(
                 text = stringResource(Res.string.about_license_summary),
                 color = colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium,
             )
+        }
+        ExpressiveSettingsItem(position = ExpressivePosition.MIDDLE) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(Res.string.about_version_label),
+                    color = colorScheme.onSurface,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Medium,
+                )
+                Text(
+                    text = versionLabel,
+                    color = colorScheme.primary,
+                    fontFamily = FontFamily.Monospace,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+        ExpressiveSettingsItem(position = ExpressivePosition.MIDDLE) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(Res.string.settings_platform_info),
+                    color = colorScheme.onSurface,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Medium,
+                )
+                Spacer(modifier = Modifier.weight(1f))
+                Text(
+                    text = platformInfo.displayName,
+                    color = colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         ExpressiveSettingsItem(position = ExpressivePosition.BOTTOM) {
             Text(
