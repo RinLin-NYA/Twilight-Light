@@ -10,6 +10,7 @@
 package moe.asahinahotaru.twilight.light.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,11 +19,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -41,7 +44,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -68,12 +73,11 @@ import moe.asahinahotaru.twilight.light.protocol.rooms.VisibilityConsentRequirem
 import moe.asahinahotaru.twilight.light.renderer.parser.SekaiResourceResolver
 import moe.asahinahotaru.twilight.light.storage.repository.AccountSlotRecord
 import moe.asahinahotaru.twilight.light.ui.icons.TwilightIcons
+import moe.asahinahotaru.twilight.light.ui.kit.LocalUiDensity
 import moe.asahinahotaru.twilight.light.ui.kit.TwilightAnimatedVisibility
 import moe.asahinahotaru.twilight.light.ui.kit.TwilightBannerTone
 import moe.asahinahotaru.twilight.light.ui.kit.TwilightButtonDefaults
-import moe.asahinahotaru.twilight.light.ui.kit.TwilightCompactActionChip
 import moe.asahinahotaru.twilight.light.ui.kit.TwilightIconButton
-import moe.asahinahotaru.twilight.light.ui.kit.TwilightIconButtonStyle
 import moe.asahinahotaru.twilight.light.ui.kit.TwilightInlineBanner
 import moe.asahinahotaru.twilight.light.ui.kit.TwilightLoadingIndicator
 import moe.asahinahotaru.twilight.light.ui.kit.TwilightSegmentedListGroup
@@ -82,10 +86,12 @@ import moe.asahinahotaru.twilight.light.ui.kit.TwilightSelectableSegmentedListIt
 import moe.asahinahotaru.twilight.light.ui.kit.animateTwilightFloatAsState
 import moe.asahinahotaru.twilight.light.ui.kit.handCursor
 import moe.asahinahotaru.twilight.light.ui.theme.LocalTwilightExtendedColors
+import moe.asahinahotaru.twilight.light.ui.theme.mediaViewerColors
 import org.jetbrains.compose.resources.stringResource
 import twilight_light.shared.generated.resources.Res
 import twilight_light.shared.generated.resources.account_guest_edit_nick
 import twilight_light.shared.generated.resources.account_switcher_subtitle
+import twilight_light.shared.generated.resources.action_back
 import twilight_light.shared.generated.resources.action_cancel
 import twilight_light.shared.generated.resources.action_close
 import twilight_light.shared.generated.resources.action_confirm
@@ -97,6 +103,7 @@ import twilight_light.shared.generated.resources.auth_sign_in_sekai_pass
 import twilight_light.shared.generated.resources.auth_sign_out
 import twilight_light.shared.generated.resources.auth_signing_in
 import twilight_light.shared.generated.resources.image_download
+import twilight_light.shared.generated.resources.image_preview_default_title
 import twilight_light.shared.generated.resources.image_reset_view
 import twilight_light.shared.generated.resources.image_rotate
 import twilight_light.shared.generated.resources.image_save_original
@@ -214,7 +221,7 @@ fun ServerProfileDialog(
         }
     }
 
-    TwilightModalDialog(
+    TwilightAdaptiveModal(
         title = stringResource(if (isEdit) Res.string.server_edit_title else Res.string.server_dialog_title),
         subtitle = stringResource(if (isEdit) Res.string.server_edit_subtitle else Res.string.server_add_subtitle),
         headerIcon = TwilightIcons.PublicGlobe,
@@ -985,7 +992,6 @@ fun VisibilityConsentDialog(
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun FullscreenImagePreviewDialog(
     imageUrl: String,
@@ -993,12 +999,14 @@ fun FullscreenImagePreviewDialog(
     onSaveOriginal: ((String) -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
-    val colorScheme = MaterialTheme.colorScheme
+    val isTouch = LocalUiDensity.current.isTouch
+    val viewerColors = remember { mediaViewerColors() }
     val uriHandler = LocalUriHandler.current
     val platformContext = LocalPlatformContext.current
     var scale by remember(imageUrl) { mutableStateOf(1f) }
     var rotation by remember(imageUrl) { mutableStateOf(0f) }
     var offset by remember(imageUrl) { mutableStateOf(Offset.Zero) }
+    var chromeVisible by remember(imageUrl) { mutableStateOf(true) }
     var showingOriginal by remember(imageUrl) { mutableStateOf(false) }
     var originalLoading by remember(imageUrl) { mutableStateOf(false) }
     var originalReady by remember(imageUrl) { mutableStateOf(false) }
@@ -1011,6 +1019,10 @@ fun FullscreenImagePreviewDialog(
     }
     val hasDistinctOriginal = previewUrl != originalUrl
     val downloadUrl = originalUrl
+    val fallbackTitle = stringResource(Res.string.image_preview_default_title)
+    val imageTitle = remember(originalUrl, fallbackTitle) {
+        extractImageFilename(originalUrl).ifBlank { fallbackTitle }
+    }
 
     val previewRequest = remember(platformContext, previewUrl) {
         ImageRequest.Builder(platformContext)
@@ -1024,6 +1036,28 @@ fun FullscreenImagePreviewDialog(
             .build()
     }
 
+    fun triggerSaveOriginal() {
+        if (onSaveOriginal != null) {
+            onSaveOriginal(originalUrl)
+        } else {
+            try {
+                uriHandler.openUri(downloadUrl)
+            } catch (_: Exception) {
+                // Ignore unhandled system URI schemes
+            }
+        }
+    }
+
+    fun toggleOriginalQuality() {
+        val next = !showingOriginal
+        showingOriginal = next
+        if (!next) {
+            originalLoading = false
+        } else if (!originalReady) {
+            originalLoading = true
+        }
+    }
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -1031,7 +1065,7 @@ fun FullscreenImagePreviewDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(colorScheme.scrim.copy(alpha = 0.90f))
+                .background(viewerColors.canvas)
                 .pointerInput(imageUrl) {
                     awaitPointerEventScope {
                         while (true) {
@@ -1040,18 +1074,31 @@ fun FullscreenImagePreviewDialog(
                                 val dy = event.changes.firstOrNull()?.scrollDelta?.y ?: 0f
                                 if (dy != 0f) {
                                     scale = (scale * if (dy < 0f) 1.15f else 0.87f).coerceIn(0.5f, 5f)
+                                    if (scale <= 1f) offset = Offset.Zero
                                 }
                             }
                         }
                     }
                 }
                 .pointerInput(imageUrl) {
+                    detectTapGestures(
+                        onTap = { chromeVisible = !chromeVisible },
+                        onDoubleTap = {
+                            if (scale > 1.05f) {
+                                scale = 1f
+                                offset = Offset.Zero
+                            } else {
+                                scale = 2.5f
+                            }
+                        },
+                    )
+                }
+                .pointerInput(imageUrl) {
                     detectTransformGestures { _, pan, zoom, _ ->
                         scale = (scale * zoom).coerceIn(0.5f, 5f)
                         offset = if (scale > 1f) offset + pan else Offset.Zero
                     }
-                }
-                .padding(24.dp),
+                },
             contentAlignment = Alignment.Center,
         ) {
             val transformModifier = Modifier
@@ -1068,7 +1115,7 @@ fun FullscreenImagePreviewDialog(
             if (!showingOriginal || !hasDistinctOriginal || !originalReady) {
                 AsyncImage(
                     model = if (hasDistinctOriginal) previewRequest else originalRequest,
-                    contentDescription = imageUrl,
+                    contentDescription = imageTitle,
                     contentScale = ContentScale.Fit,
                     modifier = transformModifier,
                 )
@@ -1076,7 +1123,7 @@ fun FullscreenImagePreviewDialog(
             if (showingOriginal && hasDistinctOriginal) {
                 AsyncImage(
                     model = originalRequest,
-                    contentDescription = imageUrl,
+                    contentDescription = imageTitle,
                     contentScale = ContentScale.Fit,
                     onLoading = {
                         originalLoading = true
@@ -1093,106 +1140,285 @@ fun FullscreenImagePreviewDialog(
                 )
             }
 
-            if (originalLoading) {
+            // Dark translucent top bar (tap canvas to show/hide)
+            TwilightAnimatedVisibility(
+                visible = chromeVisible,
+                fast = true,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth(),
+            ) {
                 Box(
                     modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = 12.dp),
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
                 ) {
-                    TwilightLoadingIndicator(size = 24.dp)
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = CircleShape,
+                        color = viewerColors.chromeContainer,
+                        contentColor = viewerColors.chromeContent,
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            TwilightIconButton(
+                                onClick = onDismiss,
+                                icon = if (isTouch) TwilightIcons.ArrowBack else TwilightIcons.Close,
+                                contentDescription = stringResource(
+                                    if (isTouch) Res.string.action_back else Res.string.action_close,
+                                ),
+                                tint = viewerColors.chromeContent,
+                                containerColor = Color.Transparent,
+                                compact = true,
+                            )
+                            Text(
+                                text = imageTitle,
+                                color = viewerColors.chromeContent,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (originalLoading) {
+                                Box(
+                                    modifier = Modifier.padding(end = 8.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    TwilightLoadingIndicator(size = 18.dp)
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
-            HorizontalFloatingToolbar(
-                expanded = true,
-                modifier = Modifier.align(Alignment.BottomCenter),
+            // Platform-adapted dark translucent bottom toolbar (tap canvas to show/hide)
+            TwilightAnimatedVisibility(
+                visible = chromeVisible,
+                fast = true,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 16.dp),
             ) {
-                TwilightIconButton(
-                    onClick = { scale = (scale / 1.25f).coerceIn(0.5f, 5f) },
-                    icon = TwilightIcons.ZoomOut,
-                    contentDescription = stringResource(Res.string.image_zoom_out),
-                    compact = true,
-                )
-                Text(
-                    text = "${(scale * 100).toInt()}%",
-                    color = colorScheme.onSurface,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
-                TwilightIconButton(
-                    onClick = { scale = (scale * 1.25f).coerceIn(0.5f, 5f) },
-                    icon = TwilightIcons.ZoomIn,
-                    contentDescription = stringResource(Res.string.image_zoom_in),
-                    compact = true,
-                )
-                TwilightIconButton(
-                    onClick = { rotation = (rotation + 90f) % 360f },
-                    icon = TwilightIcons.RotateRight,
-                    contentDescription = stringResource(Res.string.image_rotate),
-                    compact = true,
-                )
-                TwilightIconButton(
-                    onClick = {
-                        scale = 1f
-                        rotation = 0f
-                        offset = Offset.Zero
-                    },
-                    icon = TwilightIcons.FitScreen,
-                    contentDescription = stringResource(Res.string.image_reset_view),
-                    compact = true,
-                )
-                if (hasDistinctOriginal) {
-                    TwilightCompactActionChip(
-                        label = stringResource(
-                            if (showingOriginal) Res.string.image_viewing_original else Res.string.image_view_original,
-                        ),
-                        icon = TwilightIcons.HighQuality,
-                        selected = showingOriginal,
-                        onClick = {
-                            val next = !showingOriginal
-                            showingOriginal = next
-                            if (!next) {
-                                originalLoading = false
-                            } else if (!originalReady) {
-                                originalLoading = true
+                Surface(
+                    shape = CircleShape,
+                    color = viewerColors.chromeContainer,
+                    contentColor = viewerColors.chromeContent,
+                ) {
+                    if (isTouch) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            if (hasDistinctOriginal) {
+                                MediaViewerPillAction(
+                                    label = stringResource(
+                                        if (showingOriginal) Res.string.image_viewing_original else Res.string.image_view_original,
+                                    ),
+                                    icon = TwilightIcons.HighQuality,
+                                    active = showingOriginal,
+                                    activeContainer = viewerColors.chromeActiveContainer,
+                                    activeContent = viewerColors.chromeActiveContent,
+                                    contentColor = viewerColors.chromeContent,
+                                    onClick = ::toggleOriginalQuality,
+                                )
                             }
-                        },
-                    )
-                }
-                if (saveBusy) {
-                    Box(
-                        modifier = Modifier.size(34.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        TwilightLoadingIndicator(size = 18.dp)
-                    }
-                } else {
-                    TwilightIconButton(
-                        onClick = {
-                            if (onSaveOriginal != null) {
-                                onSaveOriginal(originalUrl)
-                            } else {
-                                try {
-                                    uriHandler.openUri(downloadUrl)
-                                } catch (_: Exception) {
-                                    // Ignore unhandled system URI schemes
+                            if (saveBusy) {
+                                Box(
+                                    modifier = Modifier.size(38.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    TwilightLoadingIndicator(size = 18.dp)
                                 }
+                            } else {
+                                MediaViewerPillAction(
+                                    label = stringResource(Res.string.image_download),
+                                    icon = TwilightIcons.Download,
+                                    active = false,
+                                    activeContainer = viewerColors.chromeActiveContainer,
+                                    activeContent = viewerColors.chromeActiveContent,
+                                    contentColor = viewerColors.chromeContent,
+                                    onClick = ::triggerSaveOriginal,
+                                )
                             }
-                        },
-                        icon = TwilightIcons.Download,
-                        contentDescription = stringResource(Res.string.image_save_original),
-                        compact = true,
-                    )
+                            MediaViewerPillAction(
+                                label = stringResource(Res.string.image_rotate),
+                                icon = TwilightIcons.RotateRight,
+                                active = false,
+                                activeContainer = viewerColors.chromeActiveContainer,
+                                activeContent = viewerColors.chromeActiveContent,
+                                contentColor = viewerColors.chromeContent,
+                                onClick = { rotation = (rotation + 90f) % 360f },
+                            )
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            TwilightIconButton(
+                                onClick = {
+                                    scale = (scale / 1.25f).coerceIn(0.5f, 5f)
+                                    if (scale <= 1f) offset = Offset.Zero
+                                },
+                                icon = TwilightIcons.ZoomOut,
+                                contentDescription = stringResource(Res.string.image_zoom_out),
+                                tint = viewerColors.chromeContent,
+                                containerColor = Color.Transparent,
+                                compact = true,
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .heightIn(min = 32.dp)
+                                    .padding(horizontal = 6.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "${(scale * 100).toInt()}%",
+                                    color = viewerColors.chromeContent,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                            TwilightIconButton(
+                                onClick = { scale = (scale * 1.25f).coerceIn(0.5f, 5f) },
+                                icon = TwilightIcons.ZoomIn,
+                                contentDescription = stringResource(Res.string.image_zoom_in),
+                                tint = viewerColors.chromeContent,
+                                containerColor = Color.Transparent,
+                                compact = true,
+                            )
+                            TwilightIconButton(
+                                onClick = { rotation = (rotation + 90f) % 360f },
+                                icon = TwilightIcons.RotateRight,
+                                contentDescription = stringResource(Res.string.image_rotate),
+                                tint = viewerColors.chromeContent,
+                                containerColor = Color.Transparent,
+                                compact = true,
+                            )
+                            TwilightIconButton(
+                                onClick = {
+                                    scale = 1f
+                                    rotation = 0f
+                                    offset = Offset.Zero
+                                },
+                                icon = TwilightIcons.FitScreen,
+                                contentDescription = stringResource(Res.string.image_reset_view),
+                                tint = viewerColors.chromeContent,
+                                containerColor = Color.Transparent,
+                                compact = true,
+                            )
+                            if (hasDistinctOriginal) {
+                                MediaViewerPillAction(
+                                    label = stringResource(
+                                        if (showingOriginal) Res.string.image_viewing_original else Res.string.image_view_original,
+                                    ),
+                                    icon = TwilightIcons.HighQuality,
+                                    active = showingOriginal,
+                                    activeContainer = viewerColors.chromeActiveContainer,
+                                    activeContent = viewerColors.chromeActiveContent,
+                                    contentColor = viewerColors.chromeContent,
+                                    onClick = ::toggleOriginalQuality,
+                                )
+                            }
+                            if (saveBusy) {
+                                Box(
+                                    modifier = Modifier.size(34.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    TwilightLoadingIndicator(size = 18.dp)
+                                }
+                            } else {
+                                TwilightIconButton(
+                                    onClick = ::triggerSaveOriginal,
+                                    icon = TwilightIcons.Download,
+                                    contentDescription = stringResource(Res.string.image_save_original),
+                                    tint = viewerColors.chromeContent,
+                                    containerColor = Color.Transparent,
+                                    compact = true,
+                                )
+                            }
+                        }
+                    }
                 }
-                TwilightIconButton(
-                    onClick = onDismiss,
-                    icon = TwilightIcons.Close,
-                    contentDescription = stringResource(Res.string.action_close),
-                    style = TwilightIconButtonStyle.TONAL,
-                    compact = true,
-                )
             }
         }
     }
+}
+
+@Composable
+private fun MediaViewerPillAction(
+    label: String,
+    icon: ImageVector,
+    active: Boolean,
+    activeContainer: Color,
+    activeContent: Color,
+    contentColor: Color,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = if (active) activeContainer else Color.Transparent,
+        contentColor = if (active) activeContent else contentColor,
+        modifier = Modifier.handCursor(),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(17.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+private fun extractImageFilename(url: String): String {
+    val clean = url.substringBefore('#').substringBefore('?').trimEnd('/')
+    val segment = clean.substringAfterLast('/', "")
+    if (segment.isBlank()) return ""
+    return decodePercentSafe(segment)
+}
+
+private fun decodePercentSafe(raw: String): String {
+    if ('%' !in raw) return raw
+    val bytes = ArrayList<Byte>(raw.length)
+    var i = 0
+    while (i < raw.length) {
+        val ch = raw[i]
+        if (ch == '%' && i + 2 < raw.length) {
+            val hi = raw[i + 1].digitToIntOrNull(16)
+            val lo = raw[i + 2].digitToIntOrNull(16)
+            if (hi != null && lo != null) {
+                bytes.add(((hi shl 4) or lo).toByte())
+                i += 3
+                continue
+            }
+        }
+        val encoded = ch.toString().encodeToByteArray()
+        for (b in encoded) bytes.add(b)
+        i++
+    }
+    return runCatching { bytes.toByteArray().decodeToString() }.getOrDefault(raw)
 }

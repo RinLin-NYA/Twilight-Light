@@ -54,6 +54,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -433,6 +435,8 @@ fun ChatComposerBar(
         ComposerHighlightTransformation(primaryColor)
     }
 
+    val composerFocusRequester = remember { FocusRequester() }
+
     fun insertMentionTrigger() {
         val text = textFieldState.text.toString()
         val cursor = textFieldState.selection.start.coerceIn(0, text.length)
@@ -442,12 +446,21 @@ fun ChatComposerBar(
         val updated = "$before$prefix$after"
         val nextCursor = before.length + prefix.length
         applyProgrammaticDraft(updated, nextCursor)
+        if (state.showStickerPicker) {
+            store.setShowStickerPicker(false)
+        }
+        try {
+            composerFocusRequester.requestFocus()
+            keyboardController?.show()
+        } catch (_: Exception) {
+            // Best-effort focus & keyboard request
+        }
     }
 
     val hasComposerHeader = state.replyTarget != null || showFormatToolbar || state.isInRoleplayRoom
     val composerShape = if (hasComposerHeader) MaterialTheme.shapes.large else MaterialTheme.shapes.extraLarge
     var composerCardHeightPx by remember { mutableIntStateOf(0) }
-    val popupGapPx = with(density) { 10.dp.roundToPx() }
+    val popupGapPx = with(density) { if (isTouchPlatform) 6.dp.roundToPx() else 10.dp.roundToPx() }
     val contentSizeSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntSize>()
     val horizontalInset = if (isTouchPlatform) 14.dp else 12.dp
 
@@ -511,23 +524,15 @@ fun ChatComposerBar(
                     onDismissRequest = { store.setShowStickerPicker(false) },
                     properties = PopupProperties(focusable = true),
                 ) {
-                    Box(
-                        modifier = if (isTouchPlatform) {
-                            Modifier.padding(horizontal = 12.dp)
-                        } else {
-                            Modifier
-                        },
-                    ) {
-                        StickerPickerPanel(
-                            stickers = state.stickers,
-                            loading = state.stickersLoading,
-                            onSelect = store::insertStickerIntoDraft,
-                            emojiCatalog = state.emojiCatalog,
-                            onSelectEmoji = store::insertEmojiIntoDraft,
-                            isTouchPlatform = isTouchPlatform,
-                            onDismiss = { store.setShowStickerPicker(false) },
-                        )
-                    }
+                    StickerPickerPanel(
+                        stickers = state.stickers,
+                        loading = state.stickersLoading,
+                        onSelect = store::insertStickerIntoDraft,
+                        emojiCatalog = state.emojiCatalog,
+                        onSelectEmoji = store::insertEmojiIntoDraft,
+                        isTouchPlatform = isTouchPlatform,
+                        onDismiss = { store.setShowStickerPicker(false) },
+                    )
                 }
             }
 
@@ -824,6 +829,7 @@ fun ChatComposerBar(
                                     lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = 5),
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .focusRequester(composerFocusRequester)
                                         .onPreviewKeyEvent { keyEvent ->
                                             if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
 

@@ -364,7 +364,7 @@
     <string name="server_menu_refresh">刷新房间列表</string>
     <string name="room_join_subtitle">输入房间 ID、粘贴 Nightcord 房间链接，或通过邀请加入托管房间。</string>
     <string name="room_join_tab_public">公共 / 私密房</string>
-    <string name="room_join_tab_invite">邀请加入托管房</string>
+    <string name="room_join_tab_invite">托管房间邀请</string>
     <string name="room_id_or_url_hint">房间 ID（如 nightcord-default）或完整 ?chat= 链接</string>
     <string name="room_create_subtitle">为新托管房间设置发现方式与成员状态显示规则。</string>
     <string name="room_mode_section">发现与加入方式</string>
@@ -610,4 +610,31 @@
     <string name="composer_format_spoiler">剧透遮挡</string>
     <string name="composer_format_code">行内代码</string>
     <string name="composer_format_quote">引用</string>
+    <string name="image_preview_default_title">图片预览</string>
+    <string name="search_messages_guide_desc">输入关键词搜索当前频道消息</string>
+    <string name="search_messages_filter_sender">按发送者筛选</string>
+    <string name="status_offline">离线</string>
+    <string name="inbox_empty_title">暂无新提醒</string>
+    <string name="managed_room_discoverability_section">公开大厅可见性</string>
+    <string name="managed_room_join_policy_section">加入方式</string>
+    <string name="managed_room_default_visibility_section">默认成员在线状态</string>
+    <string name="managed_room_info_section">房间信息</string>
+    <string name="managed_room_privacy_section">可见性与权限</string>
+    <string name="managed_room_actions_section">房间操作</string>
+    <string name="managed_room_invite_expiry_section">有效期</string>
+    <string name="managed_room_invite_max_uses_section">使用次数上限</string>
+    <string name="managed_room_member_actions">成员操作</string>
+    <string name="managed_room_readonly_hint">仅房主可修改房间设置，当前为只读模式。</string>
+    <string name="settings_desc_chat_input_mobile">配置消息排版、触控手势与 Nako AI</string>
+    <string name="settings_desc_voice_audio_mobile">调整语音输出音量与音频降噪处理</string>
+    <string name="settings_desc_advanced_mobile">开发者诊断、运行日志与偏好重置</string>
+    <string name="settings_display_layout_section">显示与排版</string>
+    <string name="settings_language_group_title">语言</string>
+    <string name="settings_chat_message_list_section">消息列表</string>
+    <string name="settings_chat_input_editing_section">输入与编辑</string>
+    <string name="settings_chat_gestures_section">手势与交互</string>
+    <string name="voice_audio_output_active">音频输出</string>
+    <string name="voice_audio_output_deafened">已闭音</string>
+    <string name="voice_volume_default_marker">100% 默认</string>
+    <string name="about_version_label">应用版本</string>
 </resources>

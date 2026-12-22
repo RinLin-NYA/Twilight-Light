@@ -243,6 +243,90 @@ fun contrastForegroundFor(background: Color): Color {
 }
 
 /**
+ * Dedicated dark media viewer color tokens so fullscreen image previews stay immersive and legible
+ * in both light and dark app themes without hardcoding colors in feature UI files.
+ */
+@Immutable
+data class MediaViewerColors(
+    val canvas: Color,
+    val chromeContainer: Color,
+    val chromeContent: Color,
+    val chromeSecondaryContent: Color,
+    val chromeActiveContainer: Color,
+    val chromeActiveContent: Color,
+)
+
+fun mediaViewerColors(): MediaViewerColors = MediaViewerColors(
+    canvas = Color(0xFF0A0A0E),
+    chromeContainer = Color(0xFF14141A).copy(alpha = 0.72f),
+    chromeContent = Color(0xFFF6F6FA),
+    chromeSecondaryContent = Color(0xFFC4C4D0),
+    chromeActiveContainer = Color(0xFF7B6CE6).copy(alpha = 0.34f),
+    chromeActiveContent = Color(0xFFE5E0FF),
+)
+
+enum class SettingsCategoryTone {
+    APPEARANCE,
+    CHAT,
+    NOTIFICATIONS,
+    VOICE,
+    NETWORK,
+    STORAGE,
+    ADVANCED,
+    ABOUT,
+}
+
+@Immutable
+data class SettingsCategoryBadgeColors(
+    val container: Color,
+    val content: Color,
+)
+
+/**
+ * Harmonious, distinct M3 tonal icon badge hues for Settings Home categories.
+ * Destructive `errorContainer` is intentionally excluded and reserved for destructive actions.
+ */
+@Composable
+fun settingsCategoryColors(tone: SettingsCategoryTone): SettingsCategoryBadgeColors {
+    val isDark = LocalTwilightExtendedColors.current.isDark
+    val colorScheme = MaterialTheme.colorScheme
+    return when (tone) {
+        SettingsCategoryTone.APPEARANCE -> SettingsCategoryBadgeColors(
+            container = colorScheme.primaryContainer,
+            content = colorScheme.onPrimaryContainer,
+        )
+        SettingsCategoryTone.CHAT -> SettingsCategoryBadgeColors(
+            container = if (isDark) Color(0xFF1E374B) else Color(0xFFD8EEFF),
+            content = if (isDark) Color(0xFF9AD0FA) else Color(0xFF0E5380),
+        )
+        SettingsCategoryTone.NOTIFICATIONS -> SettingsCategoryBadgeColors(
+            container = if (isDark) Color(0xFF3E3018) else Color(0xFFFFECD1),
+            content = if (isDark) Color(0xFFF3C46C) else Color(0xFF7D5200),
+        )
+        SettingsCategoryTone.VOICE -> SettingsCategoryBadgeColors(
+            container = if (isDark) Color(0xFF1A3A32) else Color(0xFFD6F3EA),
+            content = if (isDark) Color(0xFF83DBBE) else Color(0xFF0E5E48),
+        )
+        SettingsCategoryTone.NETWORK -> SettingsCategoryBadgeColors(
+            container = if (isDark) Color(0xFF282E4E) else Color(0xFFE0E5FF),
+            content = if (isDark) Color(0xFFB3C0FF) else Color(0xFF2F3F8C),
+        )
+        SettingsCategoryTone.STORAGE -> SettingsCategoryBadgeColors(
+            container = colorScheme.tertiaryContainer,
+            content = colorScheme.onTertiaryContainer,
+        )
+        SettingsCategoryTone.ADVANCED -> SettingsCategoryBadgeColors(
+            container = colorScheme.secondaryContainer,
+            content = colorScheme.onSecondaryContainer,
+        )
+        SettingsCategoryTone.ABOUT -> SettingsCategoryBadgeColors(
+            container = if (isDark) Color(0xFF2C3440) else Color(0xFFE3EAF2),
+            content = if (isDark) Color(0xFFB4C5D9) else Color(0xFF36495E),
+        )
+    }
+}
+
+/**
  * Android 16 Material 3 Expressive settings canvas color:
  * soft `surfaceContainer` in light mode so white `surfaceContainerLowest` cards stand out cleanly,
  * and `surface` in dark/AMOLED mode so `surfaceContainer` cards lift cleanly without borders.
